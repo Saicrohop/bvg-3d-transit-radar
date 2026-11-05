@@ -1,0 +1,400 @@
+"""Isolated FastAPI service for local static-GTFS journey planning."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from bvg_radar.planning.catalog import StopCatalog
+from bvg_radar.planning.local_gtfs import (
+    DirectScheduledJourney,
+    LocalGtfsDataError,
+    LocalGtfsSchedulePlanner,
+    OPERATION_UNCONFIRMED_MESSAGE,
+    ScheduledJourney,
+    ScheduledLeg,
+    ScheduledTransfer,
+    UnsupportedFrequencyService,
+    UnsupportedStopLocation,
+)
+from bvg_radar.planning.snapshot import (
+    ServiceDateOutOfCoverage,
+    SnapshotUnavailable,
+    load_snapshot_metadata,
+    require_service_date_coverage,
+)
+
+
+_INTERNAL_MESSAGE = "Internal server error"
+_DEFAULT_GTFS_DIRECTORY = Path("data/gtfs-static/GTFS")
+
+
+class _SanitizedServerErrorBoundary:
+    """Prevent Starlette's sanitized 500 from being re-raised to Uvicorn."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._app, name)
+
+    async def __call__(
+        self,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+    ) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def track_response_start(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self._app(scope, receive, track_response_start)
+        except Exception:
+            if response_started:
+                return
+            fallback = JSONResponse(
+                status_code=500,
+                content=_error_body("internal_error", _INTERNAL_MESSAGE),
+            )
+            await fallback(scope, receive, send)
+
+
+class _StopSearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=2, max_length=80, strict=True)
+    limit: int = Field(default=20, ge=1, le=50, strict=True)
+
+    @field_validator("query", mode="before")
+    @classmethod
+    def trim_query(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+
+class _JourneyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    origin_stop_id: str = Field(min_length=1, strict=True)
+    destination_stop_id: str = Field(min_length=1, strict=True)
+    service_date: str = Field(
+        pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        strict=True,
+    )
+    departure_after: str = Field(
+        pattern=r"^[0-9]{1,3}:[0-5][0-9]:[0-5][0-9]$",
+        strict=True,
+    )
+    direct_limit: int = Field(default=5, ge=1, le=20, strict=True)
+
+    @field_validator("origin_stop_id", "destination_stop_id")
+    @classmethod
+    def reject_blank_stop_ids(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("stop ID must not be blank")
+        return value
+
+    @field_validator("service_date")
+    @classmethod
+    def validate_service_date(cls, value: str) -> str:
+        try:
+            date.fromisoformat(value)
+        except ValueError as error:
+            raise ValueError("service_date must be a real calendar date") from error
+        return value
+
+
+def create_planner_app(
+    gtfs_directory: Path = _DEFAULT_GTFS_DIRECTORY,
+    manifest_path: Path | None = None,
+) -> _SanitizedServerErrorBoundary:
+    """Create the planner API without starting realtime or database services."""
+    app = FastAPI(
+        title="Static GTFS Planner",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app.state.gtfs_directory = Path(gtfs_directory)
+    app.state.manifest_path = (
+        Path(manifest_path)
+        if manifest_path is not None
+        else Path(gtfs_directory).parent / "manifest.json"
+    )
+    catalog: StopCatalog | None = None
+    planner: LocalGtfsSchedulePlanner | None = None
+
+    def get_catalog() -> StopCatalog:
+        nonlocal catalog
+        if catalog is None:
+            catalog = StopCatalog(app.state.gtfs_directory / "stops.txt")
+        return catalog
+
+    def get_planner() -> LocalGtfsSchedulePlanner:
+        nonlocal planner
+        if planner is None:
+            planner = LocalGtfsSchedulePlanner(app.state.gtfs_directory)
+        return planner
+
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_error_handler(
+        request: Request,
+        error: RequestValidationError,
+    ) -> JSONResponse:
+        del request
+        malformed_json = any(
+            detail.get("type") in {"json_invalid", "value_error.jsondecode"}
+            for detail in error.errors()
+        )
+        status_code = 400 if malformed_json else 422
+        code = "invalid_json" if malformed_json else "invalid_request"
+        message = "Malformed JSON request" if malformed_json else "Invalid request"
+        return JSONResponse(
+            status_code=status_code,
+            content={"error": {"code": code, "message": message}},
+        )
+
+    @app.exception_handler(Exception)
+    async def unexpected_exception_handler(
+        request: Request,
+        error: Exception,
+    ) -> JSONResponse:
+        del request, error
+        return JSONResponse(
+            status_code=500,
+            content=_error_body("internal_error", _INTERNAL_MESSAGE),
+        )
+
+    @app.post("/api/planner/stops/search", response_model=None)
+    def search_stops(payload: _StopSearchRequest) -> JSONResponse:
+        try:
+            metadata = load_snapshot_metadata(app.state.manifest_path)
+            matches = get_catalog().search(payload.query, limit=payload.limit)
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "snapshot": {
+                        "schedule_hash": metadata.schedule_hash,
+                        "downloaded_at": metadata.downloaded_at,
+                    },
+                    "matches": [
+                        {
+                            "stop_id": stop.stop_id,
+                            "stop_name": stop.stop_name,
+                            "location_type": stop.location_type,
+                            "parent_station_id": stop.parent_station_id,
+                            "platform_code": stop.platform_code,
+                        }
+                        for stop in matches
+                    ],
+                },
+            )
+        except (SnapshotUnavailable, LocalGtfsDataError):
+            return _error_response(
+                503,
+                "snapshot_unavailable",
+                "Static GTFS snapshot is unavailable",
+            )
+        except Exception:
+            return _error_response(500, "internal_error", _INTERNAL_MESSAGE)
+
+    @app.post("/api/planner/journeys", response_model=None)
+    def plan_journey(payload: _JourneyRequest) -> dict[str, Any] | JSONResponse:
+        try:
+            metadata = load_snapshot_metadata(app.state.manifest_path)
+            require_service_date_coverage(
+                metadata,
+                date.fromisoformat(payload.service_date),
+            )
+            catalog_instance = get_catalog()
+            origin = catalog_instance.get_stop(payload.origin_stop_id)
+            destination = catalog_instance.get_stop(payload.destination_stop_id)
+        except ServiceDateOutOfCoverage:
+            return _error_response(
+                422,
+                "service_date_out_of_coverage",
+                "Service date is outside snapshot calendar coverage",
+            )
+        except (SnapshotUnavailable, LocalGtfsDataError):
+            return _error_response(
+                503,
+                "snapshot_unavailable",
+                "Static GTFS snapshot is unavailable",
+            )
+        except Exception:
+            return _error_response(500, "internal_error", _INTERNAL_MESSAGE)
+        if origin is None or destination is None:
+            return _error_response(404, "stop_not_found", "Stop not found")
+        if origin.location_type != 0 or destination.location_type != 0:
+            return _error_response(
+                422,
+                "stop_not_boardable",
+                "Choose a boardable platform stop",
+            )
+        service_date = date.fromisoformat(payload.service_date)
+        try:
+            schedule_planner = get_planner()
+            direct_journeys = schedule_planner.find_direct_journeys(
+                origin_stop_id=payload.origin_stop_id,
+                destination_stop_id=payload.destination_stop_id,
+                service_date=service_date,
+                departure_after=payload.departure_after,
+                limit=payload.direct_limit,
+            )
+            earliest_journey = schedule_planner.find_earliest_journey(
+                origin_stop_id=payload.origin_stop_id,
+                destination_stop_id=payload.destination_stop_id,
+                service_date=service_date,
+                departure_after=payload.departure_after,
+            )
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "snapshot": {
+                        "schedule_hash": metadata.schedule_hash,
+                        "downloaded_at": metadata.downloaded_at,
+                        "calendar_min_date": metadata.calendar_min_date.isoformat(),
+                        "calendar_max_date": metadata.calendar_max_date.isoformat(),
+                    },
+                    "operation_confirmed": False,
+                    "operation_message": OPERATION_UNCONFIRMED_MESSAGE,
+                    "direct_journeys": [
+                        _serialize_direct_journey(journey, catalog_instance)
+                        for journey in direct_journeys
+                    ],
+                    "transfer_suggestion": _serialize_transfer_suggestion(
+                        earliest_journey,
+                        catalog_instance,
+                    ),
+                },
+            )
+        except UnsupportedFrequencyService:
+            return _error_response(
+                422,
+                "unsupported_frequency_service",
+                "GTFS service type not supported",
+            )
+        except UnsupportedStopLocation:
+            return _error_response(
+                422,
+                "stop_not_boardable",
+                "Choose a boardable platform stop",
+            )
+        except LocalGtfsDataError:
+            return _error_response(
+                503,
+                "snapshot_unavailable",
+                "Static GTFS snapshot is unavailable",
+            )
+        except Exception:
+            return _error_response(500, "internal_error", _INTERNAL_MESSAGE)
+
+    return _SanitizedServerErrorBoundary(app)
+
+
+def _error_body(code: str, message: str) -> dict[str, dict[str, str]]:
+    return {"error": {"code": code, "message": message}}
+
+
+def _error_response(status_code: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status_code, content=_error_body(code, message))
+
+
+def _serialize_direct_journey(
+    journey: DirectScheduledJourney,
+    catalog: StopCatalog,
+) -> dict[str, Any]:
+    origin_stop = catalog.get_stop(journey.origin_stop_id)
+    destination_stop = catalog.get_stop(journey.destination_stop_id)
+    return {
+        "trip_id": journey.trip_id,
+        "route_id": journey.route_id,
+        "route_short_name": journey.route_short_name,
+        "trip_headsign": journey.trip_headsign,
+        "direction_id": journey.direction_id,
+        "service_date": journey.service_date.isoformat(),
+        "origin_stop_id": journey.origin_stop_id,
+        "origin_stop_name": journey.origin_stop_name,
+        "origin_platform_code": (
+            origin_stop.platform_code if origin_stop is not None else None
+        ),
+        "destination_stop_id": journey.destination_stop_id,
+        "destination_stop_name": journey.destination_stop_name,
+        "destination_platform_code": (
+            destination_stop.platform_code if destination_stop is not None else None
+        ),
+        "departure_time": journey.departure_time,
+        "arrival_time": journey.arrival_time,
+        "duration_seconds": journey.duration_seconds,
+        "operation_confirmed": False,
+    }
+
+
+def _serialize_transfer_suggestion(
+    journey: ScheduledJourney | None,
+    catalog: StopCatalog,
+) -> dict[str, Any] | None:
+    if journey is None or len(journey.legs) < 2:
+        return None
+    return {
+        "service_date": journey.service_date.isoformat(),
+        "departure_time": journey.departure_time,
+        "arrival_time": journey.arrival_time,
+        "duration_seconds": journey.duration_seconds,
+        "legs": [_serialize_leg(leg, catalog) for leg in journey.legs],
+        "transfers": [_serialize_transfer(transfer) for transfer in journey.transfers],
+        "operation_confirmed": False,
+    }
+
+
+def _serialize_leg(leg: ScheduledLeg, catalog: StopCatalog) -> dict[str, Any]:
+    from_stop = catalog.get_stop(leg.from_stop_id)
+    to_stop = catalog.get_stop(leg.to_stop_id)
+    return {
+        "trip_id": leg.trip_id,
+        "route_id": leg.route_id,
+        "route_short_name": leg.route_short_name,
+        "trip_headsign": leg.trip_headsign,
+        "from_stop_id": leg.from_stop_id,
+        "from_stop_name": leg.from_stop_name,
+        "from_platform_code": (
+            from_stop.platform_code if from_stop is not None else None
+        ),
+        "to_stop_id": leg.to_stop_id,
+        "to_stop_name": leg.to_stop_name,
+        "to_platform_code": to_stop.platform_code if to_stop is not None else None,
+        "departure_time": leg.departure_time,
+        "arrival_time": leg.arrival_time,
+        "duration_seconds": leg.duration_seconds,
+    }
+
+
+def _serialize_transfer(transfer: ScheduledTransfer) -> dict[str, Any]:
+    return {
+        "from_stop_id": transfer.from_stop_id,
+        "from_stop_name": transfer.from_stop_name,
+        "to_stop_id": transfer.to_stop_id,
+        "to_stop_name": transfer.to_stop_name,
+        "transfer_type": transfer.transfer_type,
+        "min_transfer_time_seconds": transfer.min_transfer_time_seconds,
+        "scheduled_gap_seconds": transfer.scheduled_gap_seconds,
+        "pathway_traversal_seconds": transfer.pathway_traversal_seconds,
+        "pathway_stop_ids": list(transfer.pathway_stop_ids),
+        "pathway_ids": list(transfer.pathway_ids),
+        "pathway_modes": list(transfer.pathway_modes),
+    }

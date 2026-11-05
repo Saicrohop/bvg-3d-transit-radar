@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "Berlin Pulse",
+    "slug": "berlin-pulse-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true
+    },
+    "plugins": [
+      "./plugins/withLocalhostNetworkSecurity"
+    ],
+    "android": {
+      "package": "com.anonymous.berlinpulsemobile",
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.VIBRATE"
+      ]
+    }
+  }
+}

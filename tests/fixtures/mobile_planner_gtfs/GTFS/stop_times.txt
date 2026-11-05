@@ -1,0 +1,17 @@
+trip_id,stop_id,stop_sequence,arrival_time,departure_time,pickup_type,drop_off_type
+direct-early,S1,1,08:10:00,08:10:00,0,0
+direct-early,S4,2,08:30:00,08:30:00,0,0
+direct-late,S1,1,08:20:00,08:20:00,0,0
+direct-late,S4,2,08:50:00,08:50:00,0,0
+direct-overnight,S1,1,25:10:00,25:10:00,0,0
+direct-overnight,S4,2,25:40:00,25:40:00,0,0
+direct-mid,S1,1,08:40:00,08:40:00,0,0
+direct-mid,S4,2,09:00:00,09:00:00,0,0
+direct-late-2,S1,1,08:50:00,08:50:00,0,0
+direct-late-2,S4,2,09:10:00,09:10:00,0,0
+direct-last,S1,1,09:00:00,09:00:00,0,0
+direct-last,S4,2,09:20:00,09:20:00,0,0
+transfer-first,S5,1,08:10:00,08:10:00,0,0
+transfer-first,S3,2,08:20:00,08:20:00,0,0
+transfer-second,S3,1,08:30:00,08:30:00,0,0
+transfer-second,S4,2,08:50:00,08:50:00,0,0

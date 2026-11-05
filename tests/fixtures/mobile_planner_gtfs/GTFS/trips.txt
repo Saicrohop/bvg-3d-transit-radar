@@ -1,0 +1,9 @@
+route_id,service_id,trip_id,trip_headsign,direction_id
+R1,WEEKDAY,direct-early,Destination,0
+R1,WEEKDAY,direct-late,Destination,0
+R1,WEEKDAY,direct-overnight,Destination,0
+R2,WEEKDAY,direct-mid,Destination,0
+R2,WEEKDAY,direct-late-2,Destination,0
+R2,WEEKDAY,direct-last,Destination,0
+R1,WEEKDAY,transfer-first,Transfer,0
+R2,WEEKDAY,transfer-second,Destination,1

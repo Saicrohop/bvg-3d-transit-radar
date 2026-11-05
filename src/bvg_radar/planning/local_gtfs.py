@@ -1,4 +1,4 @@
-"""Experimental schedule-only routing over local GTFS transfers/pathways.
+"""Experimental schedule-only departures and routing over local GTFS.
 
 This proof of concept uses explicit GTFS transfers and station-internal paths.
 It does not route on streets, consume real-time Alerts, geocode addresses, or
@@ -22,6 +22,7 @@ OPERATION_UNCONFIRMED_MESSAGE = (
     "Há previsão de passagem, mas não conseguimos confirmar se o serviço está operando."
 )
 MAX_JOURNEY_RESULTS = 100
+MAX_DEPARTURE_RESULTS = 100
 _WEEKDAY_FIELDS = (
     "monday",
     "tuesday",
@@ -35,6 +36,10 @@ _WEEKDAY_FIELDS = (
 
 class LocalGtfsDataError(ValueError):
     """The local static GTFS files are not safe to use for schedule lookup."""
+
+
+class UnsupportedFrequencyService(LocalGtfsDataError):
+    """The planner cannot expand service described by frequencies.txt."""
 
 
 class UnsupportedStopLocation(ValueError):
@@ -56,6 +61,24 @@ class DirectScheduledJourney:
     departure_time: str
     arrival_time: str
     duration_seconds: int
+    operation_confirmed: bool = False
+    operation_message: str = OPERATION_UNCONFIRMED_MESSAGE
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduledDeparture:
+    stop_id: str
+    stop_name: str
+    trip_id: str
+    route_id: str
+    route_short_name: str | None
+    trip_headsign: str | None
+    direction_id: int | None
+    service_date: date
+    departure_time: str
+    stop_sequence: int
+    pickup_type: int
+    scheduled_wait_seconds: int
     operation_confirmed: bool = False
     operation_message: str = OPERATION_UNCONFIRMED_MESSAGE
 
@@ -189,6 +212,7 @@ class _TripTimeColumns:
         "departure_seconds",
         "pickup_types",
         "drop_off_types",
+        "stop_headsign_indexes",
         "trip_offsets",
     )
 
@@ -199,6 +223,7 @@ class _TripTimeColumns:
         self.departure_seconds = array("I")
         self.pickup_types = array("I")
         self.drop_off_types = array("I")
+        self.stop_headsign_indexes = array("I")
         self.trip_offsets = array("I", trip_offsets)
 
 
@@ -339,7 +364,7 @@ def _transfer_specificity(
 
 
 class LocalGtfsSchedulePlanner:
-    """Find schedule-only journeys over platform stops and explicit connections.
+    """Find schedule-only departures and journeys from selected platforms.
 
     Transfers require a matching GTFS rule or a timed station pathway. The
     prototype does not infer street walking or normal operation and is not a
@@ -366,6 +391,9 @@ class LocalGtfsSchedulePlanner:
         self._trip_index_by_id = {
             trip.trip_id: index for index, trip in enumerate(self._trips_by_index)
         }
+        self._stop_headsign_texts: list[str | None] = [None]
+        self._stop_headsign_index_by_text: dict[str, int] = {}
+        self._frequency_service_present: bool | None = None
         self._stop_time_index: dict[str, _StopTimeColumns] | None = None
         self._trip_time_index: _TripTimeColumns | None = None
         self._transfer_rules_by_pair = self._load_transfers()
@@ -382,6 +410,87 @@ class LocalGtfsSchedulePlanner:
         self._pathway_transfer_cache: dict[str, dict[str, _PathwayPath]] = {}
 
 
+    def find_next_scheduled_departures(
+        self,
+        *,
+        stop_id: str,
+        service_date: date,
+        departure_after: str,
+        limit: int = 10,
+    ) -> tuple[ScheduledDeparture, ...]:
+        """List scheduled platform departures, preserving pickup arrangements.
+
+        Results are static GTFS, not live predictions. `pickup_type` 2/3 is
+        retained so callers can show booking/driver-coordination requirements;
+        `pickup_type` 1 is excluded because boarding is unavailable.
+        """
+        if not isinstance(stop_id, str) or not stop_id.strip():
+            raise ValueError("stop_id must be non-empty text")
+        if type(service_date) is not date:
+            raise ValueError("service_date must be a date, not a datetime")
+        if type(limit) is not int or not 1 <= limit <= MAX_DEPARTURE_RESULTS:
+            raise ValueError(f"limit must be between 1 and {MAX_DEPARTURE_RESULTS}")
+        departure_after_seconds = parse_gtfs_time(departure_after)
+        stop = self._boardable_stop(stop_id)
+        if self._has_frequency_rows():
+            raise UnsupportedFrequencyService(
+                "The local departure board does not expand frequencies.txt service"
+            )
+
+        active_services = self._active_service_ids(service_date)
+        active_trip_indexes = {
+            index
+            for index, trip in enumerate(self._trips_by_index)
+            if trip.service_id in active_services
+        }
+        if not active_trip_indexes:
+            return ()
+        if self._stop_time_index is None:
+            self._stop_time_index = self._load_stop_time_index()
+        events = self._stop_time_index.get(stop_id)
+        trip_events = self._trip_time_index
+        if events is None:
+            return ()
+        if trip_events is None:
+            raise LocalGtfsDataError("The local stop-time index was not initialized")
+
+        first_ordered_position = bisect_left(
+            events.departure_order,
+            departure_after_seconds,
+            key=events.departure_seconds.__getitem__,
+        )
+        departures: list[ScheduledDeparture] = []
+        for ordered_position in range(first_ordered_position, len(events.departure_order)):
+            row_index = events.departure_order[ordered_position]
+            trip_index = events.trip_indexes[row_index]
+            pickup_type = events.pickup_types[row_index]
+            if trip_index not in active_trip_indexes or pickup_type == 1:
+                continue
+            trip = self._trips_by_index[trip_index]
+            event_index = events.event_indexes[row_index]
+            headsign_index = trip_events.stop_headsign_indexes[event_index]
+            stop_headsign = self._stop_headsign_texts[headsign_index]
+            departure_seconds = events.departure_seconds[row_index]
+            departures.append(
+                ScheduledDeparture(
+                    stop_id=stop.stop_id,
+                    stop_name=stop.name,
+                    trip_id=trip.trip_id,
+                    route_id=trip.route_id,
+                    route_short_name=self._routes[trip.route_id],
+                    trip_headsign=stop_headsign or trip.headsign,
+                    direction_id=trip.direction_id,
+                    service_date=service_date,
+                    departure_time=_format_gtfs_time(departure_seconds),
+                    stop_sequence=events.sequences[row_index],
+                    pickup_type=pickup_type,
+                    scheduled_wait_seconds=departure_seconds - departure_after_seconds,
+                )
+            )
+            if len(departures) == limit:
+                break
+        return tuple(departures)
+
     def find_direct_journeys(
         self,
         *,
@@ -391,7 +500,12 @@ class LocalGtfsSchedulePlanner:
         departure_after: str,
         limit: int = 5,
     ) -> tuple[DirectScheduledJourney, ...]:
-        """Return scheduled trips that serve both selected stops in order."""
+        """Return ordered static journeys for regular, boardable pickup only.
+
+        The journey searches accept GTFS `pickup_type` 0. Types 2/3 need
+        booking or driver coordination and are not surfaced as itineraries;
+        type 1 does not allow boarding.
+        """
         if not isinstance(origin_stop_id, str) or not origin_stop_id.strip():
             raise ValueError("origin_stop_id must be non-empty text")
         if not isinstance(destination_stop_id, str) or not destination_stop_id.strip():
@@ -403,6 +517,10 @@ class LocalGtfsSchedulePlanner:
         departure_after_seconds = parse_gtfs_time(departure_after)
         origin = self._boardable_stop(origin_stop_id)
         destination = self._boardable_stop(destination_stop_id)
+        if self._has_frequency_rows():
+            raise UnsupportedFrequencyService(
+                "The local direct-journey search does not expand frequencies.txt service"
+            )
         if origin_stop_id == destination_stop_id:
             return ()
 
@@ -510,7 +628,7 @@ class LocalGtfsSchedulePlanner:
         service_date: date,
         departure_after: str,
     ) -> ScheduledJourney | None:
-        """Find the earliest schedule-only route using explicit transfer rules."""
+        """Find a schedule-only route, considering only regular pickup_type 0."""
         if not isinstance(origin_stop_id, str) or not origin_stop_id.strip():
             raise ValueError("origin_stop_id must be non-empty text")
         if not isinstance(destination_stop_id, str) or not destination_stop_id.strip():
@@ -520,6 +638,10 @@ class LocalGtfsSchedulePlanner:
         departure_after_seconds = parse_gtfs_time(departure_after)
         origin = self._boardable_stop(origin_stop_id)
         destination = self._boardable_stop(destination_stop_id)
+        if self._has_frequency_rows():
+            raise UnsupportedFrequencyService(
+                "The local journey search does not expand frequencies.txt service"
+            )
         if origin_stop_id == destination_stop_id:
             return None
 
@@ -944,6 +1066,17 @@ class LocalGtfsSchedulePlanner:
             drop_off_type = 0 if drop_off_type is None else drop_off_type
             if not 0 <= pickup_type <= 3 or not 0 <= drop_off_type <= 3:
                 raise LocalGtfsDataError("Invalid pickup/drop-off type in stop_times.txt")
+            stop_headsign = _optional_text(row.get("stop_headsign"))
+            if stop_headsign == self._trips_by_index[trip_index].headsign:
+                stop_headsign = None
+            if stop_headsign is None:
+                stop_headsign_index = 0
+            else:
+                stop_headsign_index = self._stop_headsign_index_by_text.get(stop_headsign)
+                if stop_headsign_index is None:
+                    stop_headsign_index = len(self._stop_headsign_texts)
+                    self._stop_headsign_index_by_text[stop_headsign] = stop_headsign_index
+                    self._stop_headsign_texts.append(stop_headsign)
             columns = index.get(stop_id)
             if columns is None:
                 columns = _StopTimeColumns()
@@ -963,6 +1096,7 @@ class LocalGtfsSchedulePlanner:
             trip_events.departure_seconds.append(departure_seconds)
             trip_events.pickup_types.append(pickup_type)
             trip_events.drop_off_types.append(drop_off_type)
+            trip_events.stop_headsign_indexes.append(stop_headsign_index)
             event_count += 1
         for offset_index in range(current_trip_index + 1, len(self._trips_by_index) + 1):
             trip_events.trip_offsets[offset_index] = event_count
@@ -1219,6 +1353,24 @@ class LocalGtfsSchedulePlanner:
             )
             for stop_id, edges in adjacency.items()
         }
+
+    def _has_frequency_rows(self) -> bool:
+        if self._frequency_service_present is not None:
+            return self._frequency_service_present
+        if not (self._directory / "frequencies.txt").exists():
+            self._frequency_service_present = False
+            return False
+
+        rows = _read_rows(
+            self._directory,
+            "frequencies.txt",
+            ("trip_id", "start_time", "end_time", "headway_secs"),
+        )
+        try:
+            self._frequency_service_present = next(rows, None) is not None
+        finally:
+            rows.close()
+        return self._frequency_service_present
 
     def _pathway_paths_from(self, from_stop_id: str) -> dict[str, _PathwayPath]:
         cached = self._pathway_transfer_cache.get(from_stop_id)

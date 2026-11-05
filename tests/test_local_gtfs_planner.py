@@ -9,6 +9,7 @@ from bvg_radar.planning.local_gtfs import (
     OPERATION_UNCONFIRMED_MESSAGE,
     LocalGtfsSchedulePlanner,
     UnsupportedStopLocation,
+    UnsupportedFrequencyService,
 )
 
 
@@ -75,34 +76,6 @@ def _transfer_row(
     }
 
 
-def _write_pathways(directory: Path, rows: list[dict[str, str]]) -> None:
-    _write_csv(directory / "pathways.txt", PATHWAY_COLUMNS, rows)
-
-
-def _pathway_row(
-    pathway_id: str,
-    from_stop_id: str,
-    to_stop_id: str,
-    traversal_time: int | None,
-    *,
-    is_bidirectional: int = 0,
-    pathway_mode: int = 1,
-) -> dict[str, str]:
-    return {
-        "pathway_id": pathway_id,
-        "from_stop_id": from_stop_id,
-        "to_stop_id": to_stop_id,
-        "pathway_mode": str(pathway_mode),
-        "is_bidirectional": str(is_bidirectional),
-        "traversal_time": "" if traversal_time is None else str(traversal_time),
-        "length": "",
-        "stair_count": "",
-        "max_slope": "",
-        "min_width": "",
-        "signposted_as": "",
-    }
-
-
 def _pathway_row(
     pathway_id: str,
     from_stop_id: str,
@@ -152,6 +125,8 @@ def _write_gtfs(directory: Path) -> Path:
             {"route_id": "R1", "service_id": "WEEKEND", "trip_id": "weekend", "trip_headsign": "Weekend", "direction_id": "0"},
             {"route_id": "R5", "service_id": "WEEKDAY", "trip_id": "overnight", "trip_headsign": "Night", "direction_id": "0"},
             {"route_id": "R6", "service_id": "WEEKDAY", "trip_id": "no-pickup", "trip_headsign": "Restricted", "direction_id": "0"},
+            {"route_id": "R6", "service_id": "WEEKDAY", "trip_id": "phone", "trip_headsign": "Call to board", "direction_id": "0"},
+            {"route_id": "R6", "service_id": "WEEKDAY", "trip_id": "coordinate", "trip_headsign": "Meet the driver", "direction_id": "0"},
             {"route_id": "R1", "service_id": "WEEKDAY", "trip_id": "transfer-leg", "trip_headsign": "Transfer", "direction_id": "0"},
             {"route_id": "R5", "service_id": "WEEKDAY", "trip_id": "transfer-leg-2", "trip_headsign": "Second Transfer", "direction_id": "0"},
             {"route_id": "R2", "service_id": "WEEKDAY", "trip_id": "pathway-leg", "trip_headsign": "Pathway", "direction_id": "0"},
@@ -201,18 +176,20 @@ def _write_gtfs(directory: Path) -> Path:
         "weekend": ("08:15:00", "08:40:00"),
         "overnight": ("25:10:00", "25:40:00"),
         "no-pickup": ("08:28:00", "08:55:00"),
+        "phone": ("08:21:00", "08:51:00"),
+        "coordinate": ("08:23:00", "08:53:00"),
     }
     for trip_id, (departure, arrival) in schedules.items():
         stop_time_rows.extend(
             [
-                {"trip_id": trip_id, "stop_id": "S1", "stop_sequence": "1", "arrival_time": departure, "departure_time": departure, "pickup_type": "1" if trip_id == "no-pickup" else "0", "drop_off_type": "0"},
+                {"trip_id": trip_id, "stop_id": "S1", "stop_sequence": "1", "arrival_time": departure, "departure_time": departure, "pickup_type": {"no-pickup": "1", "phone": "2", "coordinate": "3"}.get(trip_id, "0"), "drop_off_type": "0"},
                 {"trip_id": trip_id, "stop_id": "S2", "stop_sequence": "2", "arrival_time": arrival, "departure_time": arrival, "pickup_type": "0", "drop_off_type": "0"},
             ]
         )
     # A pair of trips via S2 must not be reported as a direct ride to S3.
     _write_csv(
         directory / "stop_times.txt",
-        ["trip_id", "stop_id", "stop_sequence", "arrival_time", "departure_time", "pickup_type", "drop_off_type"],
+        ["trip_id", "stop_id", "stop_headsign", "stop_sequence", "arrival_time", "departure_time", "pickup_type", "drop_off_type"],
         stop_time_rows
         + [
             {"trip_id": "transfer-leg", "stop_id": "S2", "stop_sequence": "1", "arrival_time": "09:00:00", "departure_time": "09:00:00", "pickup_type": "0", "drop_off_type": "0"},
@@ -251,6 +228,29 @@ def test_finds_direct_schedule_journeys_and_labels_operation_unconfirmed(tmp_pat
     assert journeys[0].duration_seconds == 30 * 60
     assert all(journey.operation_confirmed is False for journey in journeys)
     assert all(journey.operation_message == OPERATION_UNCONFIRMED_MESSAGE for journey in journeys)
+
+
+def test_journey_search_skips_pickups_requiring_separate_arrangements(
+    tmp_path: Path,
+) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    direct = planner.find_direct_journeys(
+        origin_stop_id="S1",
+        destination_stop_id="S2",
+        service_date=SERVICE_DATE,
+        departure_after="08:21:00",
+    )
+    earliest = planner.find_earliest_journey(
+        origin_stop_id="S1",
+        destination_stop_id="S2",
+        service_date=SERVICE_DATE,
+        departure_after="08:21:00",
+    )
+
+    assert [journey.trip_id for journey in direct] == ["added", "next", "overnight"]
+    assert earliest is not None
+    assert earliest.legs[0].trip_id == "added"
 
 
 def test_direct_prototype_does_not_synthesize_a_transfer_route(tmp_path: Path) -> None:
@@ -513,7 +513,7 @@ def test_looping_trip_returns_only_its_best_direct_segment(tmp_path: Path) -> No
     with (gtfs_directory / "stop_times.txt").open("a", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(
             stream,
-            fieldnames=["trip_id", "stop_id", "stop_sequence", "arrival_time", "departure_time", "pickup_type", "drop_off_type"],
+            fieldnames=["trip_id", "stop_id", "stop_headsign", "stop_sequence", "arrival_time", "departure_time", "pickup_type", "drop_off_type"],
         )
         writer.writerows(
             [
@@ -590,6 +590,7 @@ def test_unsorted_trip_rows_fail_closed_instead_of_building_a_wrong_index(
         [
             "trip_id",
             "stop_id",
+            "stop_headsign",
             "stop_sequence",
             "arrival_time",
             "departure_time",
@@ -788,3 +789,279 @@ def test_pathway_endpoint_marked_stop_access_one_fails_closed(tmp_path: Path) ->
 
     with pytest.raises(LocalGtfsDataError, match="stop_access=1"):
         LocalGtfsSchedulePlanner(gtfs_directory)
+
+
+def test_next_scheduled_departures_respect_service_and_pickup_rules(
+    tmp_path: Path,
+) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    departures = planner.find_next_scheduled_departures(
+        stop_id="S1",
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+        limit=10,
+    )
+
+    assert [departure.trip_id for departure in departures] == [
+        "before",
+        "phone",
+        "coordinate",
+        "added",
+        "next",
+        "overnight",
+    ]
+    assert [departure.pickup_type for departure in departures] == [0, 2, 3, 0, 0, 0]
+    assert [departure.departure_time for departure in departures] == [
+        "08:20:00",
+        "08:21:00",
+        "08:23:00",
+        "08:25:00",
+        "08:30:00",
+        "25:10:00",
+    ]
+    assert departures[0].scheduled_wait_seconds == 20 * 60
+    assert departures[1].trip_headsign == "Call to board"
+    assert all(departure.operation_confirmed is False for departure in departures)
+    assert all(
+        departure.operation_message == OPERATION_UNCONFIRMED_MESSAGE
+        for departure in departures
+    )
+
+
+def test_next_scheduled_departures_keep_gtfs_service_day_after_midnight(
+    tmp_path: Path,
+) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    departures = planner.find_next_scheduled_departures(
+        stop_id="S1",
+        service_date=SERVICE_DATE,
+        departure_after="24:00:00",
+    )
+
+    assert [departure.trip_id for departure in departures] == ["overnight"]
+    assert departures[0].departure_time == "25:10:00"
+    assert departures[0].scheduled_wait_seconds == 4_200
+
+
+def test_stop_headsign_overrides_trip_headsign_on_the_selected_platform(
+    tmp_path: Path,
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    stop_times_path = gtfs_directory / "stop_times.txt"
+    with stop_times_path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    for row in rows:
+        if row["trip_id"] == "before" and row["stop_id"] == "S1":
+            row["stop_headsign"] = "Platform-specific destination"
+    _write_csv(
+        stop_times_path,
+        [
+            "trip_id",
+            "stop_id",
+            "stop_headsign",
+            "stop_sequence",
+            "arrival_time",
+            "departure_time",
+            "pickup_type",
+            "drop_off_type",
+        ],
+        rows,
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    departures = planner.find_next_scheduled_departures(
+        stop_id="S1",
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+        limit=1,
+    )
+
+    assert departures[0].trip_id == "before"
+    assert departures[0].trip_headsign == "Platform-specific destination"
+
+
+def test_departure_board_fails_closed_when_frequency_service_is_present(
+    tmp_path: Path,
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_csv(
+        gtfs_directory / "frequencies.txt",
+        ["trip_id", "start_time", "end_time", "headway_secs", "exact_times"],
+        [
+            {
+                "trip_id": "before",
+                "start_time": "08:00:00",
+                "end_time": "09:00:00",
+                "headway_secs": "600",
+                "exact_times": "0",
+            }
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    with pytest.raises(LocalGtfsDataError, match="frequencies.txt"):
+        planner.find_next_scheduled_departures(
+            stop_id="S1",
+            service_date=SERVICE_DATE,
+            departure_after="08:00:00",
+        )
+
+
+def test_next_scheduled_departures_reject_station_parent_and_invalid_limit(
+    tmp_path: Path,
+) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    with pytest.raises(UnsupportedStopLocation):
+        planner.find_next_scheduled_departures(
+            stop_id="STATION",
+            service_date=SERVICE_DATE,
+            departure_after="08:00:00",
+        )
+    with pytest.raises(ValueError, match="limit"):
+        planner.find_next_scheduled_departures(
+            stop_id="S1",
+            service_date=SERVICE_DATE,
+            departure_after="08:00:00",
+            limit=True,
+        )
+
+
+def test_direct_journey_fails_closed_when_frequency_service_is_present(
+    tmp_path: Path,
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_csv(
+        gtfs_directory / "frequencies.txt",
+        ["trip_id", "start_time", "end_time", "headway_secs", "exact_times"],
+        [
+            {
+                "trip_id": "before",
+                "start_time": "08:00:00",
+                "end_time": "09:00:00",
+                "headway_secs": "600",
+                "exact_times": "0",
+            }
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    with pytest.raises(LocalGtfsDataError, match="frequencies.txt"):
+        planner.find_direct_journeys(
+            origin_stop_id="S1",
+            destination_stop_id="S2",
+            service_date=SERVICE_DATE,
+            departure_after="08:00:00",
+        )
+
+
+def test_transfer_journey_fails_closed_when_frequency_service_is_present(
+    tmp_path: Path,
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_csv(
+        gtfs_directory / "frequencies.txt",
+        ["trip_id", "start_time", "end_time", "headway_secs", "exact_times"],
+        [
+            {
+                "trip_id": "before",
+                "start_time": "08:00:00",
+                "end_time": "09:00:00",
+                "headway_secs": "600",
+                "exact_times": "0",
+            }
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    with pytest.raises(LocalGtfsDataError, match="frequencies.txt"):
+        planner.find_earliest_journey(
+            origin_stop_id="S1",
+            destination_stop_id="S2",
+            service_date=SERVICE_DATE,
+            departure_after="08:00:00",
+        )
+
+
+@pytest.mark.parametrize("search_method", ["departures", "direct", "earliest"])
+def test_frequency_service_raises_its_typed_error(
+    tmp_path: Path,
+    search_method: str,
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_csv(
+        gtfs_directory / "frequencies.txt",
+        ["trip_id", "start_time", "end_time", "headway_secs", "exact_times"],
+        [
+            {
+                "trip_id": "before",
+                "start_time": "08:00:00",
+                "end_time": "09:00:00",
+                "headway_secs": "600",
+                "exact_times": "0",
+            }
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    with pytest.raises(UnsupportedFrequencyService):
+        if search_method == "departures":
+            planner.find_next_scheduled_departures(
+                stop_id="S1",
+                service_date=SERVICE_DATE,
+                departure_after="08:00:00",
+            )
+        elif search_method == "direct":
+            planner.find_direct_journeys(
+                origin_stop_id="S1",
+                destination_stop_id="S2",
+                service_date=SERVICE_DATE,
+                departure_after="08:00:00",
+            )
+        else:
+            planner.find_earliest_journey(
+                origin_stop_id="S1",
+                destination_stop_id="S2",
+                service_date=SERVICE_DATE,
+                departure_after="08:00:00",
+            )
+
+
+@pytest.mark.parametrize("search_method", ["direct", "earliest"])
+def test_identical_stop_journeys_still_reject_frequency_service(
+    tmp_path: Path,
+    search_method: str,
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_csv(
+        gtfs_directory / "frequencies.txt",
+        ["trip_id", "start_time", "end_time", "headway_secs", "exact_times"],
+        [
+            {
+                "trip_id": "before",
+                "start_time": "08:00:00",
+                "end_time": "09:00:00",
+                "headway_secs": "600",
+                "exact_times": "0",
+            }
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    with pytest.raises(UnsupportedFrequencyService):
+        if search_method == "direct":
+            planner.find_direct_journeys(
+                origin_stop_id="S1",
+                destination_stop_id="S1",
+                service_date=SERVICE_DATE,
+                departure_after="08:00:00",
+            )
+        else:
+            planner.find_earliest_journey(
+                origin_stop_id="S1",
+                destination_stop_id="S1",
+                service_date=SERVICE_DATE,
+                departure_after="08:00:00",
+            )

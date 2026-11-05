@@ -1,0 +1,11 @@
+stop_id,stop_name,location_type,parent_station,platform_code
+STATION,Alpha Station,1,,
+S1,Alpha Platform,0,STATION,2
+S2,Alpha Platform,0,STATION,
+ENTRANCE,Alpha Entrance,2,STATION,
+TRANSFER_STATION,Transfer Station,1,,
+S3,Transfer Platform,0,TRANSFER_STATION,3
+DEST_STATION,Destination Station,1,,
+S4,Destination Platform,0,DEST_STATION,1
+ALT_STATION,Alternate Station,1,,
+S5,Alternate Origin Platform,0,ALT_STATION,1

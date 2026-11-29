@@ -61,11 +61,20 @@ def test_recognizes_current_trip_states_missing_from_installed_binding(
     entity.id = "entity-current-state"
     descriptor = entity.trip_update.trip
     descriptor.trip_id = "trip-42"
+    descriptor.route_id = "route-7"
+    descriptor.start_date = "20260719"
+    descriptor.start_time = "08:03:00"
     descriptor.MergeFromString(bytes((0x20, wire_value)))
 
     snapshot = snapshot_from_feed(feed)
 
-    assert snapshot.trip_updates[0].schedule_relationship is expected_relationship
+    update = snapshot.trip_updates[0]
+    assert update.entity_id == "entity-current-state"
+    assert update.trip_id == "trip-42"
+    assert update.route_id == "route-7"
+    assert update.service_date == date(2026, 7, 19)
+    assert update.start_time == "08:03:00"
+    assert update.schedule_relationship is expected_relationship
 
 
 def test_preserves_deleted_feed_entity_identity() -> None:
@@ -252,6 +261,7 @@ def test_skipped_stop_does_not_supply_timing_evidence_to_estimator() -> None:
     assert normalized.to_estimator_payload() == {
         "stop_sequence": 3,
         "stop_id": "stop-3",
+        "schedule_relationship": "SKIPPED",
     }
 
 
@@ -269,6 +279,40 @@ def test_no_data_stop_does_not_supply_timing_evidence_to_estimator() -> None:
     assert update.to_estimator_payload() == {
         "stop_sequence": 3,
         "stop_id": "stop-3",
+        "schedule_relationship": "NO_DATA",
+    }
+
+
+def test_scheduled_stop_omits_default_relationship_from_estimator_payload() -> None:
+    update = StopTimeUpdate(
+        stop_sequence=3,
+        stop_id="stop-3",
+        arrival_time=None,
+        arrival_delay_seconds=None,
+        departure_time=None,
+        departure_delay_seconds=None,
+    )
+
+    assert update.to_estimator_payload() == {
+        "stop_sequence": 3,
+        "stop_id": "stop-3",
+    }
+
+
+def test_unknown_stop_relationship_remains_explicit_in_estimator_payload() -> None:
+    update = StopTimeUpdate(
+        stop_sequence=None,
+        stop_id="stop-3",
+        arrival_time=None,
+        arrival_delay_seconds=None,
+        departure_time=None,
+        departure_delay_seconds=None,
+        schedule_relationship=StopScheduleRelationship.UNKNOWN,
+    )
+
+    assert update.to_estimator_payload() == {
+        "stop_id": "stop-3",
+        "schedule_relationship": "UNKNOWN",
     }
 
 

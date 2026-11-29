@@ -22,6 +22,10 @@ SET_BASED_BATCH_MIGRATION = (
 OPTIMIZED_BATCH_MIGRATION = (
     ROOT / "supabase/migrations/20260909054609_optimize_batch_dynamic_updates.sql"
 )
+SKIP_UNSERVED_STOPS_MIGRATION = (
+    ROOT
+    / "supabase/migrations/20261021080000_skip_unserved_stops_in_trip_position_estimation.sql"
+)
 LOCAL_IMPORT = ROOT / "supabase/sql/phase_2_import_vbb_static_local.sql"
 POST_IMPORT = ROOT / "supabase/sql/phase_2_after_stop_times_import.sql"
 LOCAL_VALIDATION = ROOT / "scripts/validate_phase_2_local.sql"
@@ -49,12 +53,20 @@ def forbid(source: str, fragment: str, file_path: Path) -> None:
 
 
 def main() -> None:
+    if not SKIP_UNSERVED_STOPS_MIGRATION.is_file():
+        raise AssertionError(
+            f"Missing forward-only skipped-stop migration: "
+            f"{SKIP_UNSERVED_STOPS_MIGRATION}"
+        )
     migration = parse_psql_sql(MIGRATION)
     clamp_migration = parse_psql_sql(CLAMP_MIGRATION)
     timing_evidence_migration = parse_psql_sql(TIMING_EVIDENCE_MIGRATION)
     batch_estimation_migration = parse_psql_sql(BATCH_ESTIMATION_MIGRATION)
     set_based_batch_migration = parse_psql_sql(SET_BASED_BATCH_MIGRATION)
     optimized_batch_migration = parse_psql_sql(OPTIMIZED_BATCH_MIGRATION)
+    skip_unserved_stops_migration = " ".join(
+        parse_psql_sql(SKIP_UNSERVED_STOPS_MIGRATION).split()
+    )
     local_import = parse_psql_sql(LOCAL_IMPORT)
     post_import = parse_psql_sql(POST_IMPORT)
     local_validation = parse_psql_sql(LOCAL_VALIDATION)
@@ -143,6 +155,31 @@ def main() -> None:
         "left join lateral",
         OPTIMIZED_BATCH_MIGRATION,
     )
+
+    for fragment in (
+        "create or replace function gtfs.estimate_trip_position(",
+        "create or replace function gtfs.estimate_trip_positions_batch(",
+        "nullif(update_item ->> 'schedule_relationship', '')",
+        "nullif(update_input.value ->> 'schedule_relationship', '')",
+        "'scheduled'",
+        "schedule_relationship = 'skipped'",
+        "skipped.stop_sequence = stop_time.stop_sequence",
+        "skipped.stop_id = stop_time.stop_id",
+        "revoke all on function gtfs.estimate_trip_position",
+        "grant execute on function gtfs.estimate_trip_position",
+        "revoke all on function gtfs.estimate_trip_positions_batch",
+        "grant execute on function gtfs.estimate_trip_positions_batch",
+    ):
+        require(skip_unserved_stops_migration, fragment, SKIP_UNSERVED_STOPS_MIGRATION)
+    if skip_unserved_stops_migration.count("schedule_relationship = 'skipped'") != 2:
+        raise AssertionError(
+            "Both single and batch estimators must filter only explicit SKIPPED stops"
+        )
+    for fragment in (
+        "schedule_relationship in ('skipped', 'no_data')",
+        "schedule_relationship <> 'scheduled'",
+    ):
+        forbid(skip_unserved_stops_migration, fragment, SKIP_UNSERVED_STOPS_MIGRATION)
 
     for fragment in (
         "truncate table gtfs.stop_times, gtfs.trips, gtfs.shapes, gtfs.stops, gtfs.routes;",

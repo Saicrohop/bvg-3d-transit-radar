@@ -65,6 +65,8 @@ class MockAsyncpgPool:
                 "position_status": "estimated_from_trip_update",
                 "route_type": 2,
                 "route_short_name": "S41",
+                "trip_headsign": None,
+                "direction_id": None,
             }
         ]
 
@@ -140,6 +142,8 @@ def test_worker_enriches_s41_and_publishes_its_category_in_snapshot_json(
     event = positions[0]
     assert event["vehicle_category"] == "s_bahn"
     assert event["route_short_name"] == "S41"
+    assert "trip_headsign" not in event
+    assert "direction_id" not in event
     assert event["timing_source"] == "realtime_delay"
     assert event["delay_seconds"] == 0
     assert event["service_date"] == "2026-07-20"

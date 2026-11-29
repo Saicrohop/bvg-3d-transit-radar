@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .api.routes import router as analytics_api_router
 from .realtime.analytics import AsyncpgRouteAnalyticsRecorder
 from .realtime.postgis import PostgisTripPositionEstimator
+from .realtime.service_status import InMemoryOperationalStatusStore
 from .realtime.source import AiohttpGtfsRealtimeSource
 from .realtime.websocket import PositionWebSocketHub, SnapshotReplayError
 from .realtime.worker import TripUpdateIngestionWorker
@@ -32,6 +33,14 @@ LOCAL_API_CORS_ORIGINS = (
 )
 logger = logging.getLogger(__name__)
 AppLifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
+
+
+def _operational_source_id(feed_url: str) -> str:
+    return (
+        "vbb_gtfs_rt"
+        if feed_url == DEFAULT_VBB_GTFS_RT_URL
+        else "configured_gtfs_rt"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +160,9 @@ def create_app(settings: RealtimeServerSettings | None = None) -> FastAPI:
     position_hub = PositionWebSocketHub(
         send_timeout_seconds=effective_settings.send_timeout_seconds
     )
+    operational_status_store = InMemoryOperationalStatusStore(
+        source_id=_operational_source_id(effective_settings.feed_url)
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -171,6 +183,7 @@ def create_app(settings: RealtimeServerSettings | None = None) -> FastAPI:
                 estimator=PostgisTripPositionEstimator(pool),
                 publisher=position_hub,
                 analytics_recorder=AsyncpgRouteAnalyticsRecorder(pool),
+                operational_status_store=operational_status_store,
             )
             task = asyncio.create_task(
                 worker.run_forever(
@@ -201,10 +214,12 @@ def create_app(settings: RealtimeServerSettings | None = None) -> FastAPI:
         allow_headers=["Accept", "Content-Type"],
     )
     app.state.database_pool = None
+    app.state.operational_status_store = operational_status_store
     return app
 
 
 async def _log_ingestion_error(error: Exception) -> None:
     logger.warning(
-        "VBB TripUpdate ingestion cycle failed; retrying on next poll: %s", error
+        "VBB TripUpdate ingestion cycle failed; retrying on next poll; error_type=%s",
+        type(error).__name__,
     )

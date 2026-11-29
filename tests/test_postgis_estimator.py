@@ -14,6 +14,8 @@ class RecordingConnection:
         self.row = row or {
             "trip_id": "trip-42",
             "route_id": "route-7",
+            "trip_headsign": "Central Station",
+            "direction_id": 1,
             "shape_id": "shape-42",
             "previous_stop_id": "stop-1",
             "next_stop_id": "stop-2",
@@ -71,8 +73,11 @@ def test_postgis_estimator_passes_normalized_realtime_values_as_json() -> None:
     assert result.service_date == date(2026, 7, 19)
     assert result.is_estimated is True
     assert result.position_status == "estimated_from_trip_update"
+    assert result.trip_headsign == "Central Station"
+    assert result.direction_id == 1
     assert connection.query is not None
     assert "timing_source" in connection.query
+    assert "gtfs.trips" in connection.query
     assert connection.arguments == (
         "trip-42",
         date(2026, 7, 19),
@@ -86,6 +91,8 @@ def test_postgis_estimator_preserves_schedule_only_without_observed_delay() -> N
         {
             "trip_id": "trip-42",
             "route_id": "route-7",
+            "trip_headsign": "Central Station",
+            "direction_id": 1,
             "shape_id": "shape-42",
             "previous_stop_id": "stop-1",
             "next_stop_id": "stop-2",
@@ -163,3 +170,26 @@ def test_postgis_estimator_rejects_a_truthy_non_boolean_estimation_flag() -> Non
                 datetime(2026, 7, 19, 10, 0, tzinfo=timezone.utc),
             )
         )
+
+
+def test_postgis_estimator_suppresses_degenerate_null_bearing() -> None:
+    row = dict(RecordingConnection().row)
+    row["bearing_degrees"] = None
+    estimator = PostgisTripPositionEstimator(RecordingConnection(row))
+    update = TripUpdate(
+        entity_id="entity-42",
+        trip_id="trip-42",
+        route_id="route-7",
+        service_date=date(2026, 7, 19),
+        trip_update_timestamp=None,
+        stop_time_updates=(),
+    )
+
+    result = asyncio.run(
+        estimator.estimate(
+            update,
+            datetime(2026, 7, 19, 10, 0, tzinfo=timezone.utc),
+        )
+    )
+
+    assert result is None

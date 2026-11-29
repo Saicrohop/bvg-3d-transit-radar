@@ -117,6 +117,19 @@ def _is_position(value: object) -> bool:
             value["route_short_name"] is None
             or isinstance(value["route_short_name"], str)
         )
+        and (
+            "trip_headsign" not in value
+            or value["trip_headsign"] is None
+            or isinstance(value["trip_headsign"], str)
+        )
+        and (
+            "direction_id" not in value
+            or value["direction_id"] is None
+            or (
+                type(value["direction_id"]) is int
+                and value["direction_id"] in (0, 1)
+            )
+        )
         and all(
             _is_nonempty_text(value[field])
             for field in (

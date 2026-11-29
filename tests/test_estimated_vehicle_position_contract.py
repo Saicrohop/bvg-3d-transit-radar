@@ -134,6 +134,39 @@ def test_estimated_vehicle_position_defaults_vehicle_category_to_none() -> None:
     assert position.to_websocket_event()["route_short_name"] is None
 
 
+def test_estimated_vehicle_position_defaults_direction_metadata_to_none() -> None:
+    position = _realtime_position()
+
+    assert position.trip_headsign is None
+    assert position.direction_id is None
+    assert "trip_headsign" not in position.to_websocket_event()
+    assert "direction_id" not in position.to_websocket_event()
+
+
+def test_estimated_vehicle_position_serializes_directional_gtfs_metadata() -> None:
+    position = replace(
+        _realtime_position(),
+        trip_headsign="S+U Berlin Hauptbahnhof",
+        direction_id=0,
+    )
+
+    event = position.to_websocket_event()
+
+    assert event["trip_headsign"] == "S+U Berlin Hauptbahnhof"
+    assert event["direction_id"] == 0
+
+
+@pytest.mark.parametrize("direction_id", [-1, 2, True, "0"])
+def test_estimated_vehicle_position_rejects_invalid_gtfs_direction_id(direction_id: object) -> None:
+    with pytest.raises(ValueError, match="direction_id"):
+        replace(_realtime_position(), direction_id=direction_id)
+
+
+def test_estimated_vehicle_position_rejects_non_text_trip_headsign() -> None:
+    with pytest.raises(ValueError, match="trip_headsign"):
+        replace(_realtime_position(), trip_headsign=17)
+
+
 def test_vehicle_position_snapshot_serializes_one_versioned_cycle() -> None:
     feed_timestamp = datetime(2026, 7, 19, 9, 59, 45, tzinfo=timezone.utc)
     position = replace(_realtime_position(), feed_timestamp=feed_timestamp)

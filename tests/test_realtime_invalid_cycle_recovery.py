@@ -350,3 +350,115 @@ def test_value_error_from_extension_port_retries_original_pending_cycle(failure_
         assert len(published) == 2
 
     asyncio.run(scenario())
+
+
+def test_worker_discards_pending_cycle_after_exhausting_retry_budget():
+    async def scenario():
+        source = SequenceSource(
+            [
+                snapshot_from_feed(
+                    gtfs_realtime_pb2.FeedMessage.FromString(protobuf_trip_update())
+                ),
+                empty_snapshot(),
+            ]
+        )
+        publisher = RecordingPublisher()
+        estimator_calls = 0
+
+        class PoisonFirstSnapshotEstimator(MatchingEstimator):
+            async def estimate_many(self, updates, observed_at, max_positions=None):
+                nonlocal estimator_calls
+                estimator_calls += 1
+                raise RuntimeError("persistent estimator failure on poisoned snapshot")
+
+        worker = TripUpdateIngestionWorker(
+            source,
+            PoisonFirstSnapshotEstimator(),
+            publisher,
+            max_pending_cycle_attempts=3,
+        )
+        observed_at = datetime(2026, 7, 19, 10, tzinfo=UTC)
+
+        for attempt in range(2):
+            with pytest.raises(RuntimeError, match="persistent estimator failure"):
+                await worker.run_once(observed_at + timedelta(seconds=attempt * 15))
+            assert worker._pending_cycle is not None
+
+        with pytest.raises(RuntimeError, match="persistent estimator failure"):
+            await worker.run_once(observed_at + timedelta(seconds=30))
+        assert worker._pending_cycle is None
+        assert source.calls == 1
+        assert estimator_calls == 3
+
+        recovered = await worker.run_once(observed_at + timedelta(seconds=45))
+        assert source.calls == 2
+        assert recovered.position_snapshots_published == 1
+        assert len(publisher.events) == 1
+
+    asyncio.run(scenario())
+
+
+def test_worker_discards_pending_cycle_immediately_on_estimator_contract_error():
+    async def scenario():
+        source = SequenceSource(
+            [
+                snapshot_from_feed(
+                    gtfs_realtime_pb2.FeedMessage.FromString(protobuf_trip_update())
+                ),
+                empty_snapshot(),
+            ]
+        )
+        publisher = RecordingPublisher()
+
+        class ContractFailingEstimator(MatchingEstimator):
+            async def estimate_many(self, updates, observed_at, max_positions=None):
+                raise InvalidIngestionCycleError("deterministic estimator contract failure")
+
+        worker = TripUpdateIngestionWorker(source, ContractFailingEstimator(), publisher)
+        observed_at = datetime(2026, 7, 19, 10, tzinfo=UTC)
+
+        with pytest.raises(InvalidIngestionCycleError, match="deterministic"):
+            await worker.run_once(observed_at)
+        assert worker._pending_cycle is None
+
+        recovered = await worker.run_once(observed_at + timedelta(seconds=15))
+        assert source.calls == 2
+        assert recovered.position_snapshots_published == 1
+
+    asyncio.run(scenario())
+
+
+def test_run_forever_does_not_burst_zero_delay_polls_after_cycle_overrun(monkeypatch):
+    async def scenario():
+        source = SequenceSource([empty_snapshot(), empty_snapshot()])
+        publisher = RecordingPublisher()
+        worker = TripUpdateIngestionWorker(source, MatchingEstimator(), publisher)
+        stop_event = asyncio.Event()
+        wait_timeouts: list[float] = []
+        original_wait_for = asyncio.wait_for
+
+        async def slow_run_once(_observed_at):
+            await asyncio.sleep(0.03)
+            if len(wait_timeouts) >= 1:
+                stop_event.set()
+            return await TripUpdateIngestionWorker.run_once(worker, _observed_at)
+
+        async def recording_wait_for(awaitable, timeout):
+            wait_timeouts.append(timeout)
+            if len(wait_timeouts) >= 1:
+                stop_event.set()
+                awaitable.close()
+                return True
+            return await original_wait_for(awaitable, timeout=timeout)
+
+        monkeypatch.setattr(worker, "run_once", slow_run_once)
+        monkeypatch.setattr(asyncio, "wait_for", recording_wait_for)
+
+        await worker.run_forever(
+            interval_seconds=0.01,
+            stop_event=stop_event,
+            now=lambda: datetime(2026, 7, 19, 10, tzinfo=UTC),
+        )
+        assert wait_timeouts == [pytest.approx(0.01)]
+
+    asyncio.run(scenario())

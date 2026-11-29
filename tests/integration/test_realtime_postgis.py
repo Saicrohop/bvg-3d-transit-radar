@@ -8,7 +8,11 @@ import asyncpg
 import pytest
 
 from bvg_radar.realtime.benchmark import validate_local_database_url
-from bvg_radar.realtime.models import StopTimeUpdate, TripUpdate
+from bvg_radar.realtime.models import (
+    StopScheduleRelationship,
+    StopTimeUpdate,
+    TripUpdate,
+)
 from bvg_radar.realtime.postgis import PostgisTripPositionEstimator
 
 pytestmark = pytest.mark.integration
@@ -50,6 +54,59 @@ WHERE stop_time.shape_fraction IS NOT NULL
       - gtfs.gtfs_time_to_interval(stop_time.departure_time)
       >= INTERVAL '2 minutes'
 ORDER BY stop_time.trip_id, stop_time.stop_sequence
+LIMIT 1;
+"""
+
+SKIPPED_STOP_CANDIDATE_SQL = """
+SELECT
+    previous.trip_id,
+    trip.route_id,
+    previous.stop_id AS previous_stop_id,
+    previous.stop_sequence AS previous_stop_sequence,
+    skipped.stop_id AS skipped_stop_id,
+    skipped.stop_sequence AS skipped_stop_sequence,
+    next_stop.stop_id AS served_next_stop_id,
+    next_stop.stop_sequence AS served_next_stop_sequence,
+    CURRENT_DATE AS service_date,
+    (
+        CURRENT_DATE
+        + gtfs.gtfs_time_to_interval(previous.departure_time)
+    ) AT TIME ZONE 'Europe/Berlin' AS previous_departure_at,
+    (
+        CURRENT_DATE
+        + gtfs.gtfs_time_to_interval(skipped.arrival_time)
+    ) AT TIME ZONE 'Europe/Berlin' AS skipped_arrival_at
+FROM gtfs.stop_times AS previous
+JOIN gtfs.trips AS trip ON trip.trip_id = previous.trip_id
+JOIN LATERAL (
+    SELECT
+        candidate.stop_id,
+        candidate.stop_sequence,
+        candidate.arrival_time,
+        candidate.shape_fraction
+    FROM gtfs.stop_times AS candidate
+    WHERE candidate.trip_id = previous.trip_id
+      AND candidate.stop_sequence > previous.stop_sequence
+    ORDER BY candidate.stop_sequence
+    LIMIT 1
+) AS skipped ON TRUE
+JOIN LATERAL (
+    SELECT
+        candidate.stop_id,
+        candidate.stop_sequence,
+        candidate.shape_fraction
+    FROM gtfs.stop_times AS candidate
+    WHERE candidate.trip_id = previous.trip_id
+      AND candidate.stop_sequence > skipped.stop_sequence
+    ORDER BY candidate.stop_sequence
+    LIMIT 1
+) AS next_stop ON TRUE
+WHERE previous.shape_fraction IS NOT NULL
+  AND skipped.shape_fraction > previous.shape_fraction
+  AND next_stop.shape_fraction > skipped.shape_fraction
+  AND gtfs.gtfs_time_to_interval(skipped.arrival_time)
+      > gtfs.gtfs_time_to_interval(previous.departure_time)
+ORDER BY previous.trip_id, previous.stop_sequence
 LIMIT 1;
 """
 
@@ -216,3 +273,86 @@ async def _exercise_real_postgis_adapter(database_url: str) -> None:
 
 def test_realtime_adapter_estimates_a_position_with_local_postgis() -> None:
     asyncio.run(_exercise_real_postgis_adapter(_local_database_url()))
+
+
+async def _exercise_skipped_stop_is_not_reported_as_next_stop(
+    database_url: str,
+    identifier_field: str,
+) -> None:
+    connection = await asyncpg.connect(dsn=database_url, command_timeout=60)
+    try:
+        async with connection.transaction(readonly=True):
+            candidate = await connection.fetchrow(SKIPPED_STOP_CANDIDATE_SQL)
+            assert candidate is not None, "no three-stop increasing-shape segment exists"
+
+            observed_at = candidate["previous_departure_at"] + (
+                candidate["skipped_arrival_at"]
+                - candidate["previous_departure_at"]
+            ) / 2
+            stop_sequence = (
+                int(candidate["skipped_stop_sequence"])
+                if identifier_field == "stop_sequence"
+                else None
+            )
+            stop_id = (
+                str(candidate["skipped_stop_id"])
+                if identifier_field == "stop_id"
+                else None
+            )
+
+            def update_for(relationship: StopScheduleRelationship) -> TripUpdate:
+                return TripUpdate(
+                    entity_id=f"skipped-stop-{identifier_field}",
+                    trip_id=str(candidate["trip_id"]),
+                    route_id=str(candidate["route_id"]),
+                    service_date=candidate["service_date"],
+                    trip_update_timestamp=None,
+                    stop_time_updates=(
+                        StopTimeUpdate(
+                            stop_sequence=stop_sequence,
+                            stop_id=stop_id,
+                            arrival_time=None,
+                            arrival_delay_seconds=None,
+                            departure_time=None,
+                            departure_delay_seconds=None,
+                            schedule_relationship=relationship,
+                        ),
+                    ),
+                )
+
+            estimator = PostgisTripPositionEstimator(connection)
+            skipped_update = update_for(StopScheduleRelationship.SKIPPED)
+            skipped_single = await estimator.estimate(skipped_update, observed_at)
+            skipped_batch = await estimator.estimate_many(
+                (skipped_update,), observed_at
+            )
+            assert skipped_single is not None
+            assert skipped_batch and skipped_batch[0].next_stop_id == candidate[
+                "served_next_stop_id"
+            ]
+            assert skipped_single.next_stop_id == candidate["served_next_stop_id"]
+            assert skipped_single.next_stop_id != candidate["skipped_stop_id"]
+
+            no_data_update = update_for(StopScheduleRelationship.NO_DATA)
+            no_data_single = await estimator.estimate(no_data_update, observed_at)
+            no_data_batch = await estimator.estimate_many((no_data_update,), observed_at)
+            assert no_data_single is not None
+            assert no_data_batch
+            assert no_data_single.next_stop_id == candidate["skipped_stop_id"]
+            assert no_data_batch[0].next_stop_id == candidate["skipped_stop_id"]
+            assert no_data_single.timing_source == "schedule_only"
+            assert no_data_batch[0].timing_source == "schedule_only"
+    finally:
+        await connection.close()
+
+
+@pytest.mark.parametrize("identifier_field", ["stop_sequence", "stop_id"])
+def test_postgis_estimators_skip_only_explicitly_unserved_stops(
+    identifier_field: str,
+) -> None:
+    asyncio.run(
+        _exercise_skipped_stop_is_not_reported_as_next_stop(
+            _local_database_url(),
+            identifier_field,
+        )
+    )

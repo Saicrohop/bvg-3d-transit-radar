@@ -122,6 +122,20 @@ def test_positions_endpoint_closes_when_retained_replay_fails() -> None:
     assert websocket.close_codes == [1011]
 
 
+def test_server_settings_default_to_a_fifteen_second_poll_interval() -> None:
+    settings = RealtimeServerSettings(database_url="postgresql://local-test")
+
+    assert settings.poll_interval_seconds == 15.0
+
+
+def test_server_settings_from_environment_default_to_a_fifteen_second_poll_interval() -> None:
+    settings = RealtimeServerSettings.from_environment(
+        {"BVG_DATABASE_URL": "postgresql://local-test"}
+    )
+
+    assert settings.poll_interval_seconds == 15.0
+
+
 def test_server_settings_are_loaded_from_non_versioned_environment_values() -> None:
     settings = RealtimeServerSettings.from_environment(
         {
@@ -213,14 +227,52 @@ def test_local_api_cors_rejects_unconfigured_origins() -> None:
     assert "access-control-allow-origin" not in response.headers
 
 
+@pytest.mark.parametrize(
+    ("settings", "expected_interval_seconds"),
+    [
+        pytest.param(
+            RealtimeServerSettings(database_url="postgresql://local-test"),
+            15.0,
+            id="direct-default",
+        ),
+        pytest.param(
+            RealtimeServerSettings.from_environment(
+                {"BVG_DATABASE_URL": "postgresql://local-test"}
+            ),
+            15.0,
+            id="environment-default",
+        ),
+        pytest.param(
+            RealtimeServerSettings(
+                database_url="postgresql://local-test", poll_interval_seconds=2.5
+            ),
+            2.5,
+            id="direct-override",
+        ),
+        pytest.param(
+            RealtimeServerSettings.from_environment(
+                {
+                    "BVG_DATABASE_URL": "postgresql://local-test",
+                    "BVG_WS_POLL_INTERVAL_SECONDS": "2.5",
+                }
+            ),
+            2.5,
+            id="environment-override",
+        ),
+    ],
+)
 def test_server_lifespan_injects_batch_estimator_from_the_shared_pool(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: RealtimeServerSettings,
+    expected_interval_seconds: float,
 ) -> None:
     session = object()
     pool = FakePool()
     source = object()
     estimator = object()
     dependencies: dict[str, object] = {}
+    poll_intervals: list[float] = []
+    worker_started = asyncio.Event()
 
     class FakeClientSession:
         def __init__(self, **_arguments: object) -> None:
@@ -236,7 +288,11 @@ def test_server_lifespan_injects_batch_estimator_from_the_shared_pool(
         return pool
 
     class FakeWorker:
-        async def run_forever(self, **_arguments: object) -> None:
+        async def run_forever(
+            self, *, interval_seconds: float, **_arguments: object
+        ) -> None:
+            poll_intervals.append(interval_seconds)
+            worker_started.set()
             await server.asyncio.Event().wait()
 
     def capture_worker(**arguments: object) -> FakeWorker:
@@ -257,12 +313,12 @@ def test_server_lifespan_injects_batch_estimator_from_the_shared_pool(
     )
     monkeypatch.setattr(server, "TripUpdateIngestionWorker", capture_worker)
 
-    app = server.create_app(
-        RealtimeServerSettings(database_url="postgresql://local-test")
-    )
-    with TestClient(app):
+    app = server.create_app(settings)
+    with TestClient(app) as client:
+        client.portal.call(asyncio.wait_for, worker_started.wait(), 1.0)
         assert app.state.database_pool is pool
 
+    assert poll_intervals == [expected_interval_seconds]
     assert app.state.database_pool is None
     assert dependencies["source"] is source
     assert dependencies["estimator"] is estimator

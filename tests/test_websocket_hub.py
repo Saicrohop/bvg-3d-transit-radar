@@ -373,3 +373,24 @@ def test_websocket_hub_exposes_a_defensive_copy_of_latest_snapshot() -> None:
     latest = asyncio.run(read_latest_snapshot())
 
     assert latest == snapshot_event("cycle-latest")
+
+
+def test_websocket_hub_precomputes_isolated_active_vehicle_counts() -> None:
+    async def run() -> tuple[dict[str, int], dict[str, int]]:
+        hub = PositionWebSocketHub()
+        event = snapshot_event("cycle-counts")
+        event["positions"] = [
+            {"route_id": "route-a"},
+            {"route_id": "route-a"},
+            {"route_id": "route-b"},
+        ]
+        await hub.publish(event)
+        first_read = hub.active_vehicle_counts()
+        first_read["route-a"] = 999
+        second_read = hub.active_vehicle_counts()
+        return dict(first_read), dict(second_read)
+
+    mutated, fresh = asyncio.run(run())
+    assert mutated == {"route-a": 999, "route-b": 1}
+    assert fresh == {"route-a": 2, "route-b": 1}
+

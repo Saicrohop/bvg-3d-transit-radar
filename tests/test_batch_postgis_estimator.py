@@ -20,6 +20,8 @@ class RecordingBatchConnection:
                 "input_index": input_index,
                 "trip_id": update["trip_id"],
                 "route_id": f"route-{update['trip_id']}",
+                "trip_headsign": "Central Station",
+                "direction_id": 0,
                 "shape_id": f"shape-{update['trip_id']}",
                 "previous_stop_id": "stop-1",
                 "next_stop_id": "stop-2",
@@ -101,7 +103,10 @@ def test_batch_estimator_limits_queries_to_one_per_chunk() -> None:
     ]
     assert all(result.vehicle_category == "bus" for result in results)
     assert all(result.route_short_name == "100" for result in results)
+    assert all(result.trip_headsign == "Central Station" for result in results)
+    assert all(result.direction_id == 0 for result in results)
     assert "estimate_trip_positions_batch" in connection.calls[0][0]
+    assert "gtfs.trips" in connection.calls[0][0]
 
 
 def test_batch_estimator_stops_after_reaching_the_position_limit() -> None:
@@ -168,3 +173,24 @@ def test_batch_estimator_rejects_a_trip_id_mismatch() -> None:
                 datetime(2026, 9, 9, 10, 0, tzinfo=timezone.utc),
             )
         )
+
+
+def test_batch_estimator_suppresses_null_bearing_and_handles_missing_route_type() -> None:
+    class EdgeCaseBatchConnection(RecordingBatchConnection):
+        async def fetch(self, query: str, *arguments: object) -> list[dict[str, object]]:
+            rows = await super().fetch(query, *arguments)
+            rows[0]["bearing_degrees"] = None
+            rows[1]["route_type"] = None
+            return rows
+
+    estimator = PostgisTripPositionEstimator(EdgeCaseBatchConnection(), batch_size=8)
+    results = asyncio.run(
+        estimator.estimate_many(
+            (make_update(0), make_update(1)),
+            datetime(2026, 9, 9, 10, 0, tzinfo=timezone.utc),
+        )
+    )
+
+    assert len(results) == 1
+    assert results[0].trip_id == "trip-1"
+    assert results[0].vehicle_category is None

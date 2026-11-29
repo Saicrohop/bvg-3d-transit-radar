@@ -95,6 +95,18 @@ def test_terminal_client_prints_complete_v1_snapshots_including_authoritative_em
     assert printed == [first, empty]
 
 
+def test_terminal_client_accepts_optional_gtfs_direction_metadata():
+    event = snapshot()
+    event["positions"][0]["trip_headsign"] = "S+U Berlin Hauptbahnhof"
+    event["positions"][0]["direction_id"] = 0
+
+    count, printed = receive([json.dumps(event)])
+
+    assert count == 1
+    assert printed[0]["positions"][0]["trip_headsign"] == "S+U Berlin Hauptbahnhof"
+    assert printed[0]["positions"][0]["direction_id"] == 0
+
+
 def test_max_events_counts_envelopes_not_positions():
     first = snapshot()
     second_position = dict(first["positions"][0], trip_id="trip-43")
@@ -150,6 +162,12 @@ MALFORMED_POSITIONS = [
     ("service_date", "2026-02-30"),
     ("vehicle_category", []),
     ("route_short_name", 42),
+    ("trip_headsign", 42),
+    ("trip_headsign", {}),
+    ("direction_id", True),
+    ("direction_id", -1),
+    ("direction_id", 2),
+    ("direction_id", "0"),
 ]
 
 

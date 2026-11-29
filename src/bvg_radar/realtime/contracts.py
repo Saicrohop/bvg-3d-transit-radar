@@ -10,6 +10,7 @@ TimingSource = Literal[
     "realtime_delay",
     "schedule_only",
 ]
+DirectionId = Literal[0, 1]
 PositionStatus = Literal["estimated_from_trip_update"]
 _TIMING_SOURCES = frozenset(
     {"absolute_realtime_time", "realtime_delay", "schedule_only"}
@@ -51,6 +52,8 @@ class EstimatedVehiclePosition:
     position_status: PositionStatus
     vehicle_category: VehicleCategory | None = None
     route_short_name: str | None = None
+    trip_headsign: str | None = None
+    direction_id: DirectionId | None = None
 
     def __post_init__(self) -> None:
         if self.timing_source not in _TIMING_SOURCES:
@@ -70,10 +73,16 @@ class EstimatedVehiclePosition:
             raise ValueError("Estimated positions require is_estimated=true")
         if self.position_status != "estimated_from_trip_update":
             raise ValueError(f"Unsupported position_status: {self.position_status!r}")
+        if self.trip_headsign is not None and not isinstance(self.trip_headsign, str):
+            raise ValueError("trip_headsign must be text or None")
+        if self.direction_id is not None and (
+            type(self.direction_id) is not int or self.direction_id not in (0, 1)
+        ):
+            raise ValueError("direction_id must be GTFS value 0, 1, or None")
 
     def to_websocket_event(self) -> dict[str, object]:
         """Return the normalized position record nested in snapshot payloads."""
-        return {
+        event: dict[str, object] = {
             "type": "vehicle_position",
             "source": "trip_update_interpolation",
             "is_estimated": self.is_estimated,
@@ -100,6 +109,11 @@ class EstimatedVehiclePosition:
             "speed_mps": self.speed_mps,
             "observed_at": _utc_timestamp(self.observed_at),
         }
+        if self.trip_headsign is not None:
+            event["trip_headsign"] = self.trip_headsign
+        if self.direction_id is not None:
+            event["direction_id"] = self.direction_id
+        return event
 
 
 @dataclass(frozen=True, slots=True)

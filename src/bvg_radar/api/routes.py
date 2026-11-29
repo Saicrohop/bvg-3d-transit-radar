@@ -170,8 +170,11 @@ async def list_routes(request: Request, response: Response) -> RouteListResponse
     response.headers["Cache-Control"] = CACHE_CONTROL
     pool = _get_database_pool(request)
     hub = getattr(request.app.state, "position_hub", None)
-    snapshot = getattr(hub, "latest_snapshot", None)
-    active_counts = _active_vehicle_counts(snapshot)
+    if hasattr(hub, "active_vehicle_counts"):
+        active_counts = hub.active_vehicle_counts()
+    else:
+        snapshot = getattr(hub, "latest_snapshot", None)
+        active_counts = _active_vehicle_counts(snapshot)
 
     try:
         async with asyncio.timeout(API_QUERY_TIMEOUT_SECONDS):

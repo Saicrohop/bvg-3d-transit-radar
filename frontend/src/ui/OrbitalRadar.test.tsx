@@ -1,0 +1,413 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { createEstimatedVehiclePosition } from '../test/estimatedVehiclePositionFixture'
+
+const mapProps = vi.hoisted(() => ({ latest: null as Record<string, unknown> | null, useRealMap: false }))
+vi.mock('./LazyRadarMap', async importOriginal => {
+  const actual = await importOriginal<typeof import('./LazyRadarMap')>()
+  return {
+    LazyRadarMap: (props: Parameters<typeof actual.LazyRadarMap>[0]) => {
+      mapProps.latest = props
+      return mapProps.useRealMap ? <actual.LazyRadarMap {...props} /> : null
+    },
+  }
+})
+vi.mock('../map/MapLibreLite', () => ({
+  MapLibreLite: () => { throw new Error('CPU-only simulated Lite renderer failure') },
+}))
+vi.mock('../map/RadarMap', () => ({
+  RadarMap: () => { throw new Error('CPU-only simulated 3D renderer failure') },
+}))
+
+import { OrbitalRadar } from './OrbitalRadar'
+
+beforeEach(() => {
+  mapProps.useRealMap = false
+  vi.stubGlobal('fetch', vi.fn(async () => ({
+    ok: true,
+    json: async () => ({
+      date: '2026-10-19', most_punctual: [], least_punctual: [],
+      totals: { routes: 0, route_categories: 0, samples: 0, on_time: 0, late: 0 },
+    }),
+  })))
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+function renderRadar(vehicles: ReturnType<typeof createEstimatedVehiclePosition>[]) {
+  return render(
+    <OrbitalRadar
+      connectionStatus="open"
+      vehicles={vehicles}
+      snapshot={null}
+      rejectedMessages={0}
+      dataStatus="awaiting"
+      dataStatusReason="awaiting_snapshot"
+    />,
+  )
+}
+
+function systemMotionPreference(initial: boolean) {
+  let reduced = initial
+  const listeners = new Set<() => void>()
+  vi.stubGlobal('matchMedia', vi.fn(() => ({
+    get matches() { return reduced },
+    addEventListener: (_event: string, listener: () => void) => { listeners.add(listener) },
+    removeEventListener: (_event: string, listener: () => void) => { listeners.delete(listener) },
+  })))
+  return {
+    change(value: boolean) {
+      act(() => {
+        reduced = value
+        listeners.forEach(listener => listener())
+      })
+    },
+  }
+}
+
+describe('OrbitalRadar motion preference', () => {
+  it.each([false, true])('follows the system by default until a user chooses a motion preference (initially %s)', initial => {
+    const system = systemMotionPreference(initial)
+    renderRadar([])
+    const control = screen.getByRole('button', { name: 'Reduzir movimento' }) as HTMLButtonElement
+
+    expect(control.getAttribute('aria-pressed')).toBe(String(initial))
+    expect(mapProps.latest?.reducedMotion).toBe(initial)
+    expect(control.disabled).toBe(false)
+    system.change(!initial)
+    expect(control.getAttribute('aria-pressed')).toBe(String(!initial))
+    expect(mapProps.latest?.reducedMotion).toBe(!initial)
+    system.change(initial)
+    expect(mapProps.latest?.reducedMotion).toBe(initial)
+  })
+
+  it('allows explicit full motion when the system defaults to reduced motion', () => {
+    systemMotionPreference(true)
+    renderRadar([])
+    const control = screen.getByRole('button', { name: 'Reduzir movimento' }) as HTMLButtonElement
+
+    expect(control.getAttribute('aria-pressed')).toBe('true')
+    expect(control.textContent).toBe('Movimento reduzido')
+    expect(mapProps.latest?.reducedMotion).toBe(true)
+    expect(screen.getByRole('main').getAttribute('data-reduced-motion')).toBe('true')
+    expect(control.disabled).toBe(false)
+
+    fireEvent.click(control)
+
+    expect(control.getAttribute('aria-pressed')).toBe('false')
+    expect(control.textContent).toBe('Animações ativas')
+    expect(mapProps.latest?.reducedMotion).toBe(false)
+    expect(screen.getByRole('main').getAttribute('data-reduced-motion')).toBe('false')
+  })
+
+  it('keeps explicit full and reduced preferences across later system changes and map modes', () => {
+    const system = systemMotionPreference(true)
+    renderRadar([])
+    const control = screen.getByRole('button', { name: 'Reduzir movimento' })
+
+    fireEvent.click(control)
+    for (const mode of ['Vista 3D', 'Somente painéis', 'Mapa Lite']) {
+      fireEvent.click(screen.getByRole('button', { name: mode }))
+      system.change(false)
+      system.change(true)
+      expect(control.getAttribute('aria-pressed')).toBe('false')
+      expect(mapProps.latest?.reducedMotion).toBe(false)
+    }
+
+    fireEvent.click(control)
+    system.change(false)
+    expect(control.getAttribute('aria-pressed')).toBe('true')
+    expect(mapProps.latest?.reducedMotion).toBe(true)
+    system.change(true)
+    expect(mapProps.latest?.reducedMotion).toBe(true)
+
+    fireEvent.click(control)
+    expect(control.getAttribute('aria-pressed')).toBe('false')
+    expect(mapProps.latest?.reducedMotion).toBe(false)
+  })
+
+  it.each([false, true])('resets the session override to the current system preference on remount (%s)', initial => {
+    const system = systemMotionPreference(initial)
+    const view = renderRadar([])
+    fireEvent.click(screen.getByRole('button', { name: 'Reduzir movimento' }))
+    expect(mapProps.latest?.reducedMotion).toBe(!initial)
+    system.change(!initial)
+    system.change(initial)
+    expect(mapProps.latest?.reducedMotion).toBe(!initial)
+
+    view.unmount()
+    renderRadar([])
+    expect(screen.getByRole('button', { name: 'Reduzir movimento' }).getAttribute('aria-pressed')).toBe(String(initial))
+    expect(mapProps.latest?.reducedMotion).toBe(initial)
+    system.change(!initial)
+    expect(mapProps.latest?.reducedMotion).toBe(!initial)
+  })
+})
+
+describe('OrbitalRadar conditional map smoothing disclosure', () => {
+  it.each(['Mapa Lite', 'Vista 3D'])('describes only a configured capability when the real lazy %s renderer fails', async mode => {
+    systemMotionPreference(false)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mapProps.useRealMap = true
+    renderRadar([])
+    if (mode === 'Vista 3D') fireEvent.click(screen.getByRole('button', { name: mode }))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Cartografia indisponível')
+    const caption = screen.getByLabelText('Estado do mapa')
+    expect(caption.textContent).toContain('Suavização configurada')
+    expect(caption.textContent).toContain('até 15 s entre snapshots aceitos, só com mapa disponível')
+    expect(caption.textContent).toContain('atualidade do snapshot inalterada')
+    expect(screen.getByRole('main').getAttribute('data-reduced-motion')).toBe('false')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reduzir movimento' }))
+    expect(caption.textContent).toContain('Sem interpolação visual · posições do snapshot aceito')
+    expect(caption.textContent).not.toContain('Suavização configurada')
+    expect(screen.getByRole('alert').textContent).toContain('Cartografia indisponível')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Somente painéis' }))
+    expect(caption.textContent).not.toMatch(/suavização|interpolação/i)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('OrbitalRadar exact line and trip search', () => {
+  it('shows only exact route or trip matches, not partial identifiers', () => {
+    const s41 = createEstimatedVehiclePosition({ route_short_name: 'S41', route_id: 'route-s41', trip_id: 'trip-s41-123' })
+    const u8 = createEstimatedVehiclePosition({ route_short_name: 'U8', route_id: 'route-u8', trip_id: 'trip-u8-456' })
+    renderRadar([s41, u8])
+    const search = screen.getByRole('searchbox', { name: /Buscar linha ou viagem/ })
+
+    fireEvent.change(search, { target: { value: 'S4' } })
+    expect(screen.queryByRole('button', { name: /Selecionar linha S41/ })).toBeNull()
+    expect(screen.getByText('0 viagens nos filtros')).toBeTruthy()
+
+    fireEvent.change(search, { target: { value: 's41' } })
+    expect(screen.getByRole('button', { name: /Selecionar linha S41 do mapa/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Selecionar linha U8/ })).toBeNull()
+  })
+
+  it('focuses two selected route directions on the map after finding them separately', () => {
+    const bus100Alexander = createEstimatedVehiclePosition({
+      trip_id: 'trip-100-alexander', route_id: 'route-100', route_short_name: '100',
+      vehicle_category: 'bus', trip_headsign: 'S+U Alexanderplatz', direction_id: 0,
+    })
+    const bus100Zoo = createEstimatedVehiclePosition({
+      trip_id: 'trip-100-zoo', route_id: 'route-100', route_short_name: '100',
+      vehicle_category: 'bus', trip_headsign: 'S+U Zoologischer Garten', direction_id: 1,
+    })
+    const u2Pankow = createEstimatedVehiclePosition({
+      trip_id: 'trip-u2-pankow', route_id: 'route-u2', route_short_name: 'U2',
+      vehicle_category: 'u_bahn', trip_headsign: 'Pankow', direction_id: 0,
+    })
+    renderRadar([bus100Alexander, bus100Zoo, u2Pankow])
+    const search = screen.getByRole('searchbox', { name: /Buscar linha ou viagem/ })
+
+    fireEvent.change(search, { target: { value: '100' } })
+    fireEvent.click(screen.getByRole('button', { name: /Selecionar linha 100.*S\+U Alexanderplatz/ }))
+    expect(mapProps.latest).toMatchObject({
+      vehicles: [expect.objectContaining({ trip_id: 'trip-100-alexander' })],
+      selectedRouteIds: ['route-100'],
+    })
+
+    fireEvent.change(search, { target: { value: 'U2' } })
+    fireEvent.click(screen.getByRole('button', { name: /Selecionar linha U2.*Pankow/ }))
+
+    expect(mapProps.latest).toMatchObject({
+      vehicles: [
+        expect.objectContaining({ trip_id: 'trip-100-alexander' }),
+        expect.objectContaining({ trip_id: 'trip-u2-pankow' }),
+      ],
+      selectedRouteIds: ['route-100', 'route-u2'],
+    })
+    const displayedVehicles = mapProps.latest?.vehicles as ReturnType<typeof createEstimatedVehiclePosition>[] | undefined
+    expect(displayedVehicles?.some(vehicle => vehicle.trip_id === 'trip-100-zoo')).toBe(false)
+    expect(screen.getByRole('button', { name: /Remover linha 100, sentido S\+U Alexanderplatz do mapa/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Remover linha U2, sentido Pankow do mapa/ })).toBeTruthy()
+  })
+
+  it('allows multiple transport categories to remain visible together', () => {
+    const bus = createEstimatedVehiclePosition({ route_short_name: '100', route_id: 'route-100', vehicle_category: 'bus' })
+    const metro = createEstimatedVehiclePosition({ route_short_name: 'U2', route_id: 'route-u2', vehicle_category: 'u_bahn' })
+    const rail = createEstimatedVehiclePosition({ route_short_name: 'S41', route_id: 'route-s41', vehicle_category: 's_bahn' })
+    renderRadar([bus, metro, rail])
+
+    const buses = screen.getByRole('button', { name: 'Ônibus' })
+    const ubahn = screen.getByRole('button', { name: 'U-Bahn' })
+    fireEvent.click(buses)
+    fireEvent.click(ubahn)
+
+    expect(buses.getAttribute('aria-pressed')).toBe('true')
+    expect(ubahn.getAttribute('aria-pressed')).toBe('true')
+    expect(mapProps.latest?.vehicles).toEqual([bus, metro])
+
+    fireEvent.click(buses)
+    expect(mapProps.latest?.vehicles).toEqual([metro])
+    fireEvent.click(screen.getByRole('button', { name: 'Todos' }))
+    expect(mapProps.latest?.vehicles).toEqual([bus, metro, rail])
+  })
+
+  it('passes the focused route set to the map and marks every selected route direction', () => {
+    const first = createEstimatedVehiclePosition({ route_short_name: 'S41', route_id: 'route-s41', trip_id: 'trip-1', trip_headsign: 'S+U Gesundbrunnen', direction_id: 0 })
+    const second = createEstimatedVehiclePosition({ route_short_name: 'S41', route_id: 'route-s41', trip_id: 'trip-2', trip_headsign: 'S+U Gesundbrunnen', direction_id: 0 })
+    renderRadar([first, second])
+
+    fireEvent.click(screen.getByRole('button', { name: /Selecionar linha S41.*S\+U Gesundbrunnen/ }))
+
+    expect(mapProps.latest).toMatchObject({ selectedRouteId: 'route-s41', selectedRouteIds: ['route-s41'] })
+    const selectedRow = screen.getByRole('button', { name: /Remover linha S41 do mapa, destino\/sentido: S\+U Gesundbrunnen/ })
+    expect(selectedRow.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('trip-direction').textContent).toContain('S+U Gesundbrunnen')
+  })
+
+  it('renders the daily most- and least-punctual line tables from the read API', async () => {
+    const dailyResponse = {
+      date: '2026-10-19',
+      most_punctual: [{
+        position: 1, route_id: 'route-s41', route_short_name: 'S41', vehicle_category: 's_bahn',
+        samples: 80, on_time_ratio: 0.91, mean_delay_seconds: 16.5,
+      }],
+      least_punctual: [{
+        position: 1, route_id: 'route-u8', route_short_name: 'U8', vehicle_category: 'u_bahn',
+        samples: 60, on_time_ratio: 0.42, mean_delay_seconds: 72.25,
+      }],
+      totals: { routes: 2, route_categories: 2, samples: 140, on_time: 95, late: 45 },
+    }
+    const fetcher = vi.fn(async (_input: string) => ({
+      ok: true,
+      json: async () => dailyResponse,
+    }))
+    vi.stubGlobal('fetch', fetcher)
+    renderRadar([])
+
+    await screen.findByText(/140 amostras/)
+    const summary = screen.getByText(/Pontualidade por linha/)
+    expect(screen.queryByRole('table', { name: 'Linhas mais pontuais' })).toBeNull()
+    fireEvent.click(summary)
+    const mostPunctualTable = await screen.findByRole('table', { name: 'Linhas mais pontuais' })
+    const leastPunctualTable = screen.getByRole('table', { name: 'Linhas menos pontuais' })
+    expect(mostPunctualTable.textContent).toContain('S41')
+    expect(mostPunctualTable.textContent).toContain('91%')
+    expect(mostPunctualTable.textContent).toContain('80')
+    expect(leastPunctualTable.textContent).toContain('U8')
+    expect(leastPunctualTable.textContent).toContain('42%')
+    expect(screen.getByRole('region', { name: 'Pontualidade diária por linha' }).textContent).toContain('19/10/2026')
+    expect(screen.getByText(/≤ 60 s/)).toBeTruthy()
+    expect([...mostPunctualTable.querySelectorAll('thead th')].every(header => header.getAttribute('scope') === 'col')).toBe(true)
+    const requestUrl = new URL(fetcher.mock.calls[0][0])
+    expect(requestUrl.pathname).toBe('/api/punctuality/daily')
+    expect(requestUrl.searchParams.get('limit')).toBe('10')
+    expect(requestUrl.searchParams.get('min_samples')).toBe('40')
+  })
+
+  it('keeps empty daily rankings collapsed until the user opens the punctuality drawer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        date: '2026-10-19', most_punctual: [], least_punctual: [],
+        totals: { routes: 0, route_categories: 0, samples: 0, on_time: 0, late: 0 },
+      }),
+    })))
+    renderRadar([])
+
+    await screen.findByText('Sem dados')
+    const title = screen.getByText(/Pontualidade por linha/)
+    const summary = title.closest('summary')
+    expect(summary?.textContent).toContain('Sem dados')
+    expect(summary?.textContent).toContain('19/10/2026')
+    expect(screen.queryByRole('table', { name: 'Linhas mais pontuais' })).toBeNull()
+
+    fireEvent.click(summary!)
+    expect(await screen.findByText(/Sem rollups de pontualidade para esta data/)).toBeTruthy()
+    expect(screen.queryByRole('table', { name: 'Linhas mais pontuais' })).toBeNull()
+    expect(screen.queryByRole('table', { name: 'Linhas menos pontuais' })).toBeNull()
+    expect(document.querySelector('.punctuality-totals')).toBeNull()
+  })
+
+  it('marks malformed daily response data as unavailable', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        date: '2026-02-30', most_punctual: [], least_punctual: [],
+        totals: { routes: 0, route_categories: 0, samples: 0, on_time: 0, late: 0 },
+      }),
+    })))
+    renderRadar([])
+
+    const unavailable = await screen.findByText('API indisponível')
+    fireEvent.click(unavailable.closest('summary')!)
+    expect((await screen.findByRole('alert')).textContent).toContain('Não foi possível carregar')
+    expect(screen.queryByRole('table', { name: 'Linhas mais pontuais' })).toBeNull()
+  })
+
+  it('aborts an in-flight daily request when the table unmounts', async () => {
+    const fetcher = vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+      }),
+    )
+    vi.stubGlobal('fetch', fetcher)
+    const { unmount } = renderRadar([])
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
+    const signal = fetcher.mock.calls[0][1]?.signal
+    expect(signal?.aborted).toBe(false)
+
+    unmount()
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('retries a failed daily rankings request and recovers to the empty-data state', async () => {
+    let attempts = 0
+    const fetcher = vi.fn(async () => {
+      attempts += 1
+      if (attempts === 1) return { ok: false, json: async () => ({}) }
+      return {
+        ok: true,
+        json: async () => ({
+          date: '2026-10-19', most_punctual: [], least_punctual: [],
+          totals: { routes: 0, route_categories: 0, samples: 0, on_time: 0, late: 0 },
+        }),
+      }
+    })
+    vi.stubGlobal('fetch', fetcher)
+    renderRadar([])
+
+    const unavailable = await screen.findByText('API indisponível')
+    fireEvent.click(unavailable.closest('summary')!)
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }))
+    await screen.findByText('Sem dados')
+    const drawerTitle = screen.getByText(/Pontualidade por linha/)
+    fireEvent.click(drawerTitle.closest('summary')!)
+    expect(await screen.findByText(/Sem rollups de pontualidade para esta data/)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(attempts).toBe(2)
+  })
+
+  it('allows manual refresh after loading daily rankings and shows accurate empty threshold copy', async () => {
+    let calls = 0
+    const fetcher = vi.fn(async () => {
+      calls += 1
+      return {
+        ok: true,
+        json: async () => ({
+          date: '2026-10-19',
+          most_punctual: [],
+          least_punctual: [],
+          totals: { routes: 2, route_categories: 2, samples: 12, on_time: 10, late: 2 },
+        }),
+      }
+    })
+    vi.stubGlobal('fetch', fetcher)
+    renderRadar([])
+
+    await screen.findByText('Amostra insuficiente')
+    fireEvent.click(screen.getByText(/Pontualidade por linha/).closest('summary')!)
+
+    const emptyCells = await screen.findAllByText('Sem linhas acima do mínimo de amostras.')
+    expect(emptyCells).toHaveLength(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Atualizar pontualidade diária' }))
+    await waitFor(() => expect(calls).toBe(2))
+  })
+})

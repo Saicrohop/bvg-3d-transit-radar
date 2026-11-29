@@ -6,6 +6,26 @@ import { getBerlinTransitLineColorRgb } from '../ui/berlinTransitColors'
 export const VEHICLE_FILL_COLOR = [231, 255, 73] as const
 const VEHICLE_POSITION_TRANSITION = { getPosition: 1000 } as const
 
+export function createSelectedRouteHighlightLayer(
+  vehicles: readonly EstimatedVehiclePosition[],
+) {
+  return new ScatterplotLayer<EstimatedVehiclePosition>({
+    id: 'selected-route-trip-highlight',
+    data: vehicles,
+    getPosition: getVehiclePosition,
+    getLineColor: () => [255, 255, 255],
+    getRadius: () => 28,
+    radiusUnits: 'meters',
+    radiusMinPixels: 9,
+    radiusMaxPixels: 24,
+    filled: false,
+    stroked: true,
+    lineWidthMinPixels: 3,
+    pickable: false,
+    opacity: 1,
+  })
+}
+
 export function getVehiclePosition(
   vehicle: EstimatedVehiclePosition,
 ): [number, number] {

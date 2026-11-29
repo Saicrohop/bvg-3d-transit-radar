@@ -3,6 +3,7 @@ import type { EstimatedVehiclePosition } from '../realtime/vehiclePositions'
 
 import {
   createVehiclePointLayer,
+  createSelectedRouteHighlightLayer,
   getVehiclePosition,
   VEHICLE_FILL_COLOR,
 } from './vehiclePointLayer'
@@ -51,5 +52,19 @@ describe('createVehiclePointLayer', () => {
         route_short_name: 'S41',
       }),
     ).toEqual([173, 89, 55])
+  })
+
+  it('adds a non-pickable highlight ring for every selected-route vehicle', () => {
+    const layer = createSelectedRouteHighlightLayer([
+      { ...vehicle, trip_id: 'trip-a', route_id: 'route-s41' },
+      { ...vehicle, trip_id: 'trip-b', route_id: 'route-s41' },
+    ])
+
+    expect(layer.id).toBe('selected-route-trip-highlight')
+    const highlightedVehicles = layer.props.data as readonly EstimatedVehiclePosition[]
+    expect(highlightedVehicles.map(item => item.trip_id)).toEqual(['trip-a', 'trip-b'])
+    expect(layer.props.pickable).toBe(false)
+    expect(layer.props.filled).toBe(false)
+    expect(layer.props.stroked).toBe(true)
   })
 })

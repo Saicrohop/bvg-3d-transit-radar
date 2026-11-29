@@ -14,8 +14,8 @@ describe('RouteList line identity', () => {
     render(
       <RouteList
         vehicles={[vehicle]}
-        selectedTripId={null}
-        onSelect={vi.fn()}
+        selectedDirectionKeys={new Set()}
+        onToggleDirection={vi.fn()}
       />,
     )
 

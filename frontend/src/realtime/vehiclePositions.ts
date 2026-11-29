@@ -15,6 +15,7 @@ export const TIMING_SOURCES = [
 ] as const
 
 export type TimingSource = (typeof TIMING_SOURCES)[number]
+export type DirectionId = 0 | 1
 
 export type EstimatedVehiclePosition = Readonly<{
   type: 'vehicle_position'
@@ -36,6 +37,8 @@ export type EstimatedVehiclePosition = Readonly<{
   trip_id: string
   route_id: string
   route_short_name: string | null
+  trip_headsign?: string | null
+  direction_id?: DirectionId | null
   longitude: number
   latitude: number
   bearing_degrees: number
@@ -110,9 +113,11 @@ export function parseVehiclePositionSnapshotMessage(
 }
 
 export type EstimatedVehiclePositionPayload = Readonly<
-  Omit<EstimatedVehiclePosition, 'route_short_name' | 'vehicle_category'> & {
+  Omit<EstimatedVehiclePosition, 'route_short_name' | 'vehicle_category' | 'trip_headsign' | 'direction_id'> & {
     vehicle_category?: VehicleCategory | null
     route_short_name?: string | null
+    trip_headsign?: string | null
+    direction_id?: DirectionId | null
   }
 >
 
@@ -150,6 +155,8 @@ export function isEstimatedVehiclePosition(
     typeof event.route_id === 'string' &&
     event.route_id.length > 0 &&
     isNullableString(event.route_short_name) &&
+    (event.trip_headsign === undefined || isNullableString(event.trip_headsign)) &&
+    (event.direction_id === undefined || event.direction_id === null || isDirectionId(event.direction_id)) &&
     isFiniteNumber(event.longitude) && Math.abs(event.longitude) <= 180 &&
     isFiniteNumber(event.latitude) && Math.abs(event.latitude) <= 90 &&
     isFiniteNumber(event.bearing_degrees) &&
@@ -164,6 +171,8 @@ export function normalizeEstimatedVehiclePosition(
     ...position,
     vehicle_category: position.vehicle_category ?? null,
     route_short_name: position.route_short_name ?? null,
+    trip_headsign: normalizeTripHeadsign(position.trip_headsign),
+    direction_id: position.direction_id ?? null,
   }
 }
 
@@ -186,6 +195,8 @@ function copyPosition(position: EstimatedVehiclePosition): EstimatedVehiclePosit
     service_date: position.service_date,
     vehicle_category: position.vehicle_category,
     route_short_name: position.route_short_name,
+    trip_headsign: normalizeTripHeadsign(position.trip_headsign),
+    direction_id: position.direction_id ?? null,
     entity_id: position.entity_id,
     trip_id: position.trip_id,
     route_id: position.route_id,
@@ -280,6 +291,15 @@ function isServiceDate(value: unknown): value is string {
   }
   const parsed = Date.parse(`${value}T00:00:00Z`)
   return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value
+}
+
+function isDirectionId(value: unknown): value is DirectionId {
+  return value === 0 || value === 1
+}
+
+function normalizeTripHeadsign(value: string | null | undefined): string | null {
+  const normalized = value?.trim()
+  return normalized ? normalized : null
 }
 
 function isVehicleCategory(value: unknown): value is VehicleCategory | null {

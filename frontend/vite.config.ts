@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { assertRendererIsolation, publicModuleId } from './build/rendererBoundary.js'
 
@@ -24,4 +24,7 @@ export default defineConfig({
     },
   }],
   build: { manifest: true },
+  test: {
+    exclude: [...configDefaults.exclude, '.hermes/**'],
+  },
 })

@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 
-import { act, render } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { urbanContextStyleFixture } from '../test/urbanContextStyleFixture'
 
 const mapRuntime = vi.hoisted(() => ({
   addedLayers: [] as Array<Record<string, unknown>>,
+  addedSources: [] as string[],
+  setPaintProperty: vi.fn(),
+  setLight: vi.fn(),
+  stopSource: { setData: vi.fn() },
   cameraChanges: [] as Array<Record<string, unknown>>,
   mapOptions: [] as Array<Record<string, unknown>>,
   overlays: [] as Array<{ props: Record<string, unknown> }>,
@@ -13,6 +18,8 @@ const mapRuntime = vi.hoisted(() => ({
   bounds: { west: 13, east: 14, south: 52, north: 53 },
   boundsReads: 0,
   moveEndListeners: [] as Array<() => void>,
+  errorListeners: [] as Array<() => void>,
+  contextLostListeners: [] as Array<() => void>,
   delayLoad: false,
   loadListeners: [] as Array<() => void>,
 }))
@@ -24,6 +31,24 @@ vi.mock('maplibre-gl', () => {
     }
 
     addControl() {}
+
+    addSource(sourceId: string) {
+      mapRuntime.addedSources.push(sourceId)
+    }
+
+    getSource(sourceId: string) {
+      return sourceId === 'transit-stops' ? mapRuntime.stopSource : undefined
+    }
+
+    removeLayer() {}
+
+    removeSource() {}
+
+    off(event: string, listener: () => void) {
+      if (event === 'moveend') {
+        mapRuntime.moveEndListeners = mapRuntime.moveEndListeners.filter(item => item !== listener)
+      }
+    }
 
     getZoom() {
       return mapRuntime.zoom
@@ -49,11 +74,16 @@ vi.mock('maplibre-gl', () => {
     }
 
     getStyle() {
-      return { layers: [{ id: 'place-label', type: 'symbol' }] }
+      return { ...urbanContextStyleFixture, layers: [...urbanContextStyleFixture.layers, { id: 'place-label', type: 'symbol' }] }
     }
+
+    setPaintProperty = mapRuntime.setPaintProperty
+    setLight = mapRuntime.setLight
 
     on(event: string, listener: () => void) {
       if (event === 'moveend') mapRuntime.moveEndListeners.push(listener)
+      if (event === 'error') mapRuntime.errorListeners.push(listener)
+      if (event === 'webglcontextlost') mapRuntime.contextLostListeners.push(listener)
       if (event === 'load') {
         if (mapRuntime.delayLoad) mapRuntime.loadListeners.push(listener)
         else listener()
@@ -89,6 +119,11 @@ vi.mock('@deck.gl/mapbox', () => {
   return { MapboxOverlay: FakeMapboxOverlay }
 })
 
+vi.mock('./renderPolicy', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./renderPolicy')>()
+  return { ...actual, planVehicleRendering: vi.fn(actual.planVehicleRendering) }
+})
+
 vi.mock('./productionScenegraphLayers', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./productionScenegraphLayers')>()
   return { ...actual, createProductionScenegraphLayers: vi.fn(actual.createProductionScenegraphLayers) }
@@ -96,6 +131,7 @@ vi.mock('./productionScenegraphLayers', async (importOriginal) => {
 
 import { RadarMap } from './RadarMap'
 import { createProductionScenegraphLayers } from './productionScenegraphLayers'
+import { planVehicleRendering } from './renderPolicy'
 
 const vehicle = {
   type: 'vehicle_position' as const,
@@ -125,6 +161,10 @@ const vehicle = {
 
 beforeEach(() => {
   mapRuntime.addedLayers = []
+  mapRuntime.addedSources = []
+  mapRuntime.setPaintProperty.mockReset()
+  mapRuntime.setLight.mockReset()
+  mapRuntime.stopSource.setData.mockClear()
   mapRuntime.cameraChanges = []
   mapRuntime.mapOptions = []
   mapRuntime.overlays = []
@@ -133,12 +173,177 @@ beforeEach(() => {
   mapRuntime.bounds = { west: 13, east: 14, south: 52, north: 53 }
   mapRuntime.boundsReads = 0
   mapRuntime.moveEndListeners = []
+  mapRuntime.errorListeners = []
+  mapRuntime.contextLostListeners = []
   vi.mocked(createProductionScenegraphLayers).mockClear()
+  vi.mocked(planVehicleRendering).mockClear()
   mapRuntime.delayLoad = false
   mapRuntime.loadListeners = []
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    const bbox = new URL(input).searchParams.get('bbox')?.split(',').map(Number)
+    return { ok: true, json: async () => ({ bbox, stops: [] }) }
+  }))
 })
 
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
+
 describe('RadarMap', () => {
+  it('slides each trip over 15 seconds without a second index-based Deck transition', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    mapRuntime.zoom = 16
+    const view = render(<RadarMap vehicles={[vehicle]} />)
+    const moved = { ...vehicle, longitude: vehicle.longitude + 0.01 }
+    view.rerender(<RadarMap vehicles={[moved]} />)
+    const layers = () => mapRuntime.overlays[0].props.layers as Array<{
+      id: string, props: { transitions: unknown, data: Array<{ longitude: number }> },
+    }>
+    const longitude = () => layers().find(layer => layer.id === 'estimated-s-bahn-3d')?.props.data[0].longitude
+    expect(longitude()).toBe(vehicle.longitude)
+    const planningCalls = vi.mocked(planVehicleRendering).mock.calls.length
+    act(() => vi.advanceTimersByTime(15_000 / 2))
+    expect(longitude()).toBeCloseTo((vehicle.longitude + moved.longitude) / 2)
+    expect(layers().every(layer => JSON.stringify(layer.props.transitions) === '{}')).toBe(true)
+    act(() => vi.advanceTimersByTime(15_000 / 2))
+    expect(longitude()).toBe(moved.longitude)
+    expect(planVehicleRendering).toHaveBeenCalledTimes(planningCalls)
+    expect(mapRuntime.mapOptions).toHaveLength(1)
+    view.unmount()
+  })
+
+  it('sets native building lighting only on load without changing the calibrated vehicle lights', () => {
+    mapRuntime.delayLoad = true
+    const view = render(<RadarMap vehicles={[vehicle]} />)
+    expect(mapRuntime.setLight).not.toHaveBeenCalled()
+    act(() => mapRuntime.loadListeners[0]())
+    expect(mapRuntime.setLight).toHaveBeenCalledWith({
+      anchor: 'map', color: '#fff1d6', intensity: 0.55, position: [1.5, 210, 35],
+    })
+    const effects = mapRuntime.overlays[0].props.effects as Array<{
+      ambientLight: { intensity: number }, directionalLights: Array<{ intensity: number }>,
+    }>
+    expect(effects[0].ambientLight.intensity).toBe(1.5)
+    expect(effects[0].directionalLights[0].intensity).toBe(2)
+    view.rerender(<RadarMap vehicles={[]} />)
+    expect(mapRuntime.setLight).toHaveBeenCalledTimes(1)
+    view.unmount()
+  })
+
+  it('styles urban context once and suppresses duplicate flat buildings in the 3D renderer', () => {
+    const view = render(<RadarMap vehicles={[vehicle]} />)
+    expect(mapRuntime.setPaintProperty).toHaveBeenCalledWith('landcover', 'fill-color', expect.any(Array))
+    expect(mapRuntime.setPaintProperty).toHaveBeenCalledWith('building-top', 'fill-opacity', 0)
+    expect(mapRuntime.addedLayers.filter(layer => layer.type === 'fill-extrusion')).toHaveLength(1)
+    const paintCalls = mapRuntime.setPaintProperty.mock.calls.length
+    view.rerender(<RadarMap vehicles={[]} />)
+    expect(mapRuntime.setPaintProperty).toHaveBeenCalledTimes(paintCalls)
+    view.unmount()
+  })
+
+  it('preserves the vehicle overlay after optional urban styling fails', () => {
+    mapRuntime.setPaintProperty.mockImplementationOnce(() => { throw new Error('synthetic styling failure') })
+    const view = render(<RadarMap vehicles={[vehicle]} />)
+    expect(screen.getByText(/Estilo urbano parcialmente indisponível/)).toBeTruthy()
+    expect(mapRuntime.overlays).toHaveLength(1)
+    expect(mapRuntime.removedMaps).toBe(0)
+    view.unmount()
+  })
+
+  it('adds the same stop and station overlay to the optional MapLibre-backed renderer', () => {
+    const view = render(<RadarMap vehicles={[]} />)
+
+    expect(mapRuntime.addedSources).toContain('transit-stops')
+    expect(mapRuntime.addedLayers.map(layer => layer.id)).toEqual(expect.arrayContaining([
+      'transit-station-icons',
+      'transit-stop-icons',
+      'transit-station-mode-symbols',
+      'transit-stop-mode-symbols',
+      'transit-station-name-labels',
+    ]))
+
+    view.unmount()
+  })
+
+  it('highlights every selected-route trip in Deck and installs its MapLibre path layer', () => {
+    const secondSelectedTrip = { ...vehicle, trip_id: 'trip-43', longitude: 13.41 }
+    const otherRoute = { ...vehicle, trip_id: 'trip-u8', route_id: 'route-u8', route_short_name: 'U8' }
+    const view = render(<RadarMap vehicles={[vehicle, secondSelectedTrip, otherRoute]} selectedRouteId="route-7" />)
+    const deckLayers = mapRuntime.overlays[0].props.layers as Array<{
+      id: string
+      props: { data: Array<{ trip_id: string }> }
+    }>
+    const highlight = deckLayers.find(layer => layer.id === 'selected-route-trip-highlight')
+
+    expect(highlight?.props.data.map(item => item.trip_id)).toEqual(['trip-42', 'trip-43'])
+    expect(mapRuntime.addedSources).toContain('selected-route-path')
+    expect(mapRuntime.addedLayers.map(layer => layer.id)).toContain('selected-route-path-line')
+    view.unmount()
+  })
+
+  it('highlights all selected route IDs and requests each route path in Deck', async () => {
+    const bus100 = { ...vehicle, trip_id: 'bus100', route_id: 'route-100', route_short_name: '100', vehicle_category: 'bus' as const }
+    const u2 = { ...vehicle, trip_id: 'u2', route_id: 'route-u2', route_short_name: 'U2', vehicle_category: 'u_bahn' as const }
+    const other = { ...vehicle, trip_id: 's41', route_id: 'route-s41', route_short_name: 'S41' }
+    const request = vi.fn(async (input: string) => {
+      const url = new URL(input)
+      if (url.pathname.endsWith('/path')) {
+        const routeId = url.pathname.includes('route-100') ? 'route-100' : 'route-u2'
+        const routeName = routeId === 'route-100' ? '100' : 'U2'
+        return { ok: true, json: async () => ({
+          route_id: routeId, route_short_name: routeName,
+          vehicle_category: routeId === 'route-100' ? 'bus' : 'u_bahn',
+          shapes: [{ shape_id: `shape-${routeName}`, trip_count: 1, geojson: { type: 'LineString', coordinates: [[13.4, 52.5], [13.41, 52.51]] } }],
+        }) }
+      }
+      const bbox = url.searchParams.get('bbox')?.split(',').map(Number)
+      return { ok: true, json: async () => ({ bbox, stops: [] }) }
+    })
+    vi.stubGlobal('fetch', request)
+    const view = render(<RadarMap vehicles={[bus100, u2, other]} selectedRouteIds={['route-100', 'route-u2']} />)
+    const layers = mapRuntime.overlays[0].props.layers as Array<{
+      id: string
+      props: { data: Array<{ trip_id: string }> }
+    }>
+    const highlight = layers.find(layer => layer.id === 'selected-route-trip-highlight')
+
+    expect(highlight?.props.data.map(item => item.trip_id)).toEqual(['bus100', 'u2'])
+    await waitFor(() => expect(request.mock.calls.filter(([input]) => new URL(input).pathname.endsWith('/path'))).toHaveLength(2))
+    view.unmount()
+  })
+
+  it('shows the loading state in 3D after changing routes while a path request is pending', async () => {
+    let pathCalls = 0
+    let resolveSecondPath: (response: Response) => void = () => {}
+    const selectedPath = {
+      route_id: 'route-u8', route_short_name: 'U8', vehicle_category: 'u_bahn',
+      shapes: [{ shape_id: 'shape-u8', trip_count: 1, geojson: { type: 'LineString', coordinates: [[13.4, 52.5], [13.41, 52.51]] } }],
+    }
+    const request = vi.fn((input: string): Promise<Response> => {
+      const url = new URL(input)
+      if (url.pathname.endsWith('/path')) {
+        pathCalls += 1
+        if (pathCalls === 1) return Promise.resolve({ ok: false, json: async () => ({}) } as Response)
+        return new Promise(resolve => { resolveSecondPath = resolve })
+      }
+      const bbox = url.searchParams.get('bbox')?.split(',').map(Number)
+      return Promise.resolve({ ok: true, json: async () => ({ bbox, stops: [] }) } as Response)
+    })
+    vi.stubGlobal('fetch', request)
+    const view = render(<RadarMap vehicles={[vehicle]} selectedRouteId="route-s41" />)
+    await waitFor(() => expect(screen.getByText(/Percurso de uma ou mais linhas selecionadas indisponível/)).toBeTruthy())
+
+    view.rerender(<RadarMap vehicles={[vehicle]} selectedRouteId="route-u8" />)
+    await waitFor(() => expect(pathCalls).toBe(2))
+    expect(screen.getByText(/Carregando percursos das linhas selecionadas/)).toBeTruthy()
+    expect(screen.queryByText(/Percurso de uma ou mais linhas selecionadas indisponível/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Tentar novamente' })).toBeNull()
+
+    await act(async () => {
+      resolveSecondPath({ ok: true, json: async () => selectedPath } as Response)
+    })
+    await waitFor(() => expect(screen.queryByText(/Carregando percursos das linhas selecionadas/)).toBeNull())
+    view.unmount()
+  })
+
   it.each(['bus', 'u_bahn'] as const)('isolates %s asset failure from the other dedicated model', (failedCategory) => {
     const bus = { ...vehicle, trip_id: 'bus-trip', vehicle_category: 'bus' as const }
     const metro = { ...vehicle, trip_id: 'metro-trip', vehicle_category: 'u_bahn' as const }
@@ -187,7 +392,7 @@ describe('RadarMap', () => {
     }
     expect(mapRuntime.removedMaps).toBe(1)
   })
-  it('gates transitions by each applied layer identity across sort, churn, disappearance and label edits', () => {
+  it('keeps index-based Deck tweening disabled across sort, churn, disappearance and label edits', () => {
     mapRuntime.zoom = 14.5
     const a = { ...vehicle, trip_id: 'a' }
     const b = { ...vehicle, trip_id: 'b' }
@@ -203,20 +408,24 @@ describe('RadarMap', () => {
     expect(layers().find((layer) => layer.id === 'estimated-s-bahn-3d')?.props.data.map((item) => item.trip_id))
       .toEqual(['a', 'b'])
     view.rerender(<RadarMap vehicles={[a, bus, b, point]} />)
-    expect(layers().every((layer) => layer.props.transitions.getPosition === 1000)).toBe(true)
+    expect(layers().every((layer) => Object.keys(layer.props.transitions).length === 0)).toBe(true)
 
     const c = { ...b, trip_id: 'c' }
     view.rerender(<RadarMap vehicles={[a, bus, c, point]} />)
+    expect(layers().find(layer => layer.id === 'estimated-s-bahn-3d')?.props.data.map(item => item.trip_id))
+      .toEqual(['a', 'c'])
     expect(transitions('estimated-s-bahn-3d')).toEqual({})
     expect(transitions('vehicle-labels')).toEqual({})
-    expect(transitions('estimated-generic-vehicles-3d')).toEqual({ getPosition: 1000 })
-    expect(transitions('estimated-vehicle-points')).toEqual({ getPosition: 1000 })
+    expect(transitions('estimated-generic-vehicles-3d')).toEqual({})
+    expect(transitions('estimated-vehicle-points')).toEqual({})
     view.rerender(<RadarMap vehicles={[bus, point]} />)
+    expect(new Set(layers().flatMap(layer => layer.props.data.map(item => item.trip_id))))
+      .toEqual(new Set(['bus', 'unknown']))
     view.rerender(<RadarMap vehicles={[a, bus, c, point]} />)
     expect(transitions('estimated-s-bahn-3d')).toEqual({})
     view.rerender(<RadarMap vehicles={[{ ...a, route_short_name: 'RE100' }, bus, c, point]} />)
     expect(transitions('vehicle-labels')).toEqual({})
-    expect(transitions('estimated-s-bahn-3d')).toEqual({ getPosition: 1000 })
+    expect(transitions('estimated-s-bahn-3d')).toEqual({})
     view.unmount()
   })
 
@@ -231,26 +440,26 @@ describe('RadarMap', () => {
     expect(layers().find((layer) => layer.id === 'estimated-s-bahn-3d')?.props.data).toHaveLength(250)
     expect(layers().find((layer) => layer.id === 'estimated-vehicle-points')?.props.data).toHaveLength(10)
     expect(layers().map((layer) => layer.id)).not.toContain('vehicle-labels')
-    expect(mapRuntime.boundsReads).toBe(1)
+    expect(mapRuntime.boundsReads).toBe(2)
 
     mapRuntime.zoom = 14.5
     act(() => mapRuntime.moveEndListeners.forEach((listener) => listener()))
     expect(layers().find((layer) => layer.id === 'vehicle-labels')?.props.data).toHaveLength(100)
-    expect(mapRuntime.boundsReads).toBe(2)
+    expect(mapRuntime.boundsReads).toBe(4)
     const latest = { ...vehicle, trip_id: 'latest', longitude: 15 }
     view.rerender(<RadarMap vehicles={[latest]} />)
     expect(layers().flatMap((layer) => layer.props.data)).toEqual([])
-    expect(mapRuntime.boundsReads).toBe(2)
+    expect(mapRuntime.boundsReads).toBe(4)
 
     mapRuntime.zoom = 12.49
     mapRuntime.bounds = { west: 14.5, east: 15.5, south: 52, north: 53 }
     act(() => mapRuntime.moveEndListeners.forEach((listener) => listener()))
     expect(layers().map((layer) => layer.id)).toEqual(['estimated-vehicle-points'])
     expect(layers()[0].props.data).toEqual([latest])
-    expect(mapRuntime.boundsReads).toBe(3)
+    expect(mapRuntime.boundsReads).toBe(6)
     view.unmount()
     act(() => mapRuntime.moveEndListeners.forEach((listener) => listener()))
-    expect(mapRuntime.boundsReads).toBe(3)
+    expect(mapRuntime.boundsReads).toBe(6)
   })
 
   it('constructs no scenegraphs before map load and caps both renderers at pixel ratio 1', () => {
@@ -262,7 +471,7 @@ describe('RadarMap', () => {
     act(() => mapRuntime.loadListeners[0]())
     expect(mapRuntime.mapOptions[0].pixelRatio).toBe(1)
     expect(mapRuntime.overlays[0].props.useDevicePixels).toBe(1)
-    expect(mapRuntime.boundsReads).toBe(1)
+    expect(mapRuntime.boundsReads).toBe(2)
     const layers = mapRuntime.overlays[0].props.layers as Array<{ id: string; props: { data: unknown[] } }>
     expect(layers.map((layer) => layer.id)).toEqual(['estimated-vehicle-points', 'estimated-s-bahn-3d'])
     expect(layers[1].props.data).toEqual([expect.objectContaining({ trip_id: 'latest-trip' })])
@@ -280,7 +489,7 @@ describe('RadarMap', () => {
     view.unmount()
   })
 
-  it('disables position transitions through layer clones and restores them without recreating the map', () => {
+  it('keeps native Deck tweens disabled when reduced motion toggles without recreating the map', () => {
     const vehicles = [vehicle]
     const view = render(<RadarMap vehicles={vehicles} />)
     const overlay = mapRuntime.overlays[0]
@@ -299,7 +508,7 @@ describe('RadarMap', () => {
     expect(originalLayers.map((layer) => layer.props.transitions)).toEqual(originalLayers.map(() => ({})))
     view.rerender(<RadarMap vehicles={vehicles} reducedMotion={false} />)
     expect((overlay.props.layers as RenderedLayer[]).map((layer) => layer.props.transitions))
-      .toEqual(originalLayers.map((layer) => (layer.props.data as unknown[]).length ? { getPosition: 1000 } : {}))
+      .toEqual(originalLayers.map(() => ({})))
     expect(mapRuntime.mapOptions).toHaveLength(1)
     expect(mapRuntime.overlays).toEqual([overlay])
     view.unmount()
@@ -530,5 +739,24 @@ describe('RadarMap', () => {
     ).toEqual([vehicle, uncategorizedVehicle])
 
     view.unmount()
+  })
+
+  it('warns on map resource errors and retires the 3D renderer cleanly on WebGL context loss', () => {
+    const view = render(<RadarMap vehicles={[vehicle]} />)
+
+    act(() => {
+      mapRuntime.errorListeners.forEach(listener => listener())
+    })
+    expect(screen.getByText(/Alguns recursos do mapa não carregaram/)).toBeTruthy()
+    expect(mapRuntime.removedMaps).toBe(0)
+
+    act(() => {
+      mapRuntime.contextLostListeners.forEach(listener => listener())
+    })
+    expect(screen.getByRole('alert').textContent).toContain('Contexto gráfico perdido')
+    expect(mapRuntime.removedMaps).toBe(1)
+
+    view.unmount()
+    expect(mapRuntime.removedMaps).toBe(1)
   })
 })

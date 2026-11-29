@@ -41,7 +41,7 @@ describe('P8 snapshot message', () => {
     }))).toBeNull()
   })
 
-  it.each(Object.keys(firstPosition))('rejects the whole snapshot if one row lacks %s', (field) => {
+  it.each(Object.keys(firstPosition).filter(field => field !== 'trip_headsign' && field !== 'direction_id'))('rejects the whole snapshot if one row lacks %s', (field) => {
     const malformed: Record<string, unknown> = { ...firstPosition, trip_id: 'bad-trip' }
     delete malformed[field]
     const event = snapshot([firstPosition, createEstimatedVehiclePosition({ trip_id: 'bad-trip' })])
@@ -163,6 +163,32 @@ describe('P8 snapshot message', () => {
   it('accepts an authoritative empty snapshot', () => {
     const event = snapshot([])
     expect(parseVehiclePositionSnapshotMessage(JSON.stringify(event))).toEqual(event)
+  })
+
+  it('accepts optional GTFS direction metadata and normalizes a legacy row', () => {
+    const event = snapshot()
+    const legacyPosition: Record<string, unknown> = { ...firstPosition }
+    delete legacyPosition.trip_headsign
+    delete legacyPosition.direction_id
+
+    const parsed = parseVehiclePositionSnapshotMessage(JSON.stringify({
+      ...event,
+      positions: [legacyPosition],
+    }))
+
+    expect(parsed?.positions[0]).toMatchObject({ trip_headsign: null, direction_id: null })
+  })
+
+  it.each([
+    ['trip_headsign', 42],
+    ['trip_headsign', {}],
+    ['direction_id', true],
+    ['direction_id', -1],
+    ['direction_id', 2],
+    ['direction_id', '0'],
+  ])('rejects invalid optional direction metadata %s=%s', (field, value) => {
+    const event = snapshot([{ ...firstPosition, [field]: value }])
+    expect(parseVehiclePositionSnapshotMessage(JSON.stringify(event))).toBeNull()
   })
 
   it('accepts a complete schema-v1 snapshot', () => {

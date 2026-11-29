@@ -91,6 +91,13 @@ O endpoint pode ser substituído sem editar o código:
 export VITE_POSITIONS_WS_URL='ws://127.0.0.1:8000/ws/positions'
 ```
 
+A API read-only (`/api/stops`) usa o mesmo host do WebSocket por padrão; se estiver
+em outra origem, configure `VITE_READ_API_BASE_URL`:
+
+```bash
+export VITE_READ_API_BASE_URL='http://127.0.0.1:8000'
+```
+
 O browser deve receber apenas JSON normalizado. A URL GTFS-RT da VBB e a URL do
 banco pertencem ao backend e não devem aparecer no frontend.
 
@@ -118,8 +125,12 @@ da fonte e de autorização explícita.
 
 A existência de `RadarMap`, `ScenegraphLayer` ou arquivos `.glb` não significa
 que o aceite visual foi concluído. Os arquivos legados permanecem preservados;
-os novos modelos possuem apenas aceite estrutural/matemático CPU. O simulador
-de cidade/trânsito e Analytics são escopos futuros separados.
+os novos modelos possuem apenas aceite estrutural/matemático CPU. A tabela de
+pontualidade é somente leitura sobre `/api/punctuality/daily`: mostra rankings
+amostrados (atraso ≤60s = pontual; nulos excluídos), não uma nota oficial BVG.
+O fechamento/agendamento diário que popula esses rollups continua separado; sem
+dados consolidados, a interface mostra estado vazio. O simulador de
+cidade/trânsito segue como escopo futuro independente.
 
 ## Estrutura principal
 
@@ -128,6 +139,7 @@ de cidade/trânsito e Analytics são escopos futuros separados.
 - `src/realtime/connectionPolicy.ts` — backoff e política de atualidade;
 - `src/realtime/useEstimatedVehiclePositions.ts` — WebSocket, reconexão e estado;
 - `src/ui/OrbitalRadar.tsx` — shell, filtros e avisos de estado;
+- `src/ui/LinePunctualityTable.tsx` e `src/api/dailyPunctuality.ts` — rankings read-only diários;
 - `src/ui/LazyRadarMap.tsx` — limites dinâmicos Lite/3D/Off e isolamento de falha;
 - `src/map/mapTypes.ts` — props neutras, sem dependência runtime de renderer;
 - `src/map/MapLibreLite.tsx` e `liteVehicleLayer.ts` — adapter e conversor de pontos nativos;

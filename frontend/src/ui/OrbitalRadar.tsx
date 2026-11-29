@@ -7,7 +7,14 @@ import type { MapDisplayMode } from '../map/mapTypes'
 import { RouteList } from './RouteList'
 import { TripInspector } from './TripInspector'
 import { SnapshotTelemetry } from './SnapshotTelemetry'
+import { LinePunctualityTable } from './LinePunctualityTable'
 import { usePrefersReducedMotion } from './usePrefersReducedMotion'
+import {
+  MAX_SELECTED_ROUTE_DIRECTIONS,
+  routeDirectionKey,
+  routeDirectionLabel,
+  routeLabel,
+} from './transportPresentation'
 
 const CONNECTION_LABELS = {
   closed: 'WebSocket desconectado',
@@ -15,6 +22,12 @@ const CONNECTION_LABELS = {
   error: 'Erro na conexão WebSocket',
   open: 'WebSocket conectado',
   reconnecting: 'Reconectando ao WebSocket',
+} as const
+
+const DATA_STATUS_LABELS = {
+  awaiting: 'Aguardando dados',
+  fresh: 'Dados recentes',
+  stale: 'Dados antigos',
 } as const
 
 const DATA_STATUS_REASON_LABELS = {
@@ -32,7 +45,15 @@ const CATEGORIES = [
   ['all', 'Todos'], ['u_bahn', 'U-Bahn'], ['s_bahn', 'S-Bahn'],
   ['bus', 'Ônibus'], ['tram', 'Tram'], ['regional', 'Regional'], ['unknown', 'Sem categoria'],
 ] as const
-type CategoryFilter = VehicleCategory | 'all' | 'unknown'
+type CategoryFilter = VehicleCategory | 'unknown'
+type CategoryControl = CategoryFilter | 'all'
+type MotionPreference = 'system' | 'full' | 'reduced'
+type SelectedDirection = Readonly<{
+  key: string
+  routeId: string
+  routeLabel: string
+  directionLabel: string
+}>
 
 export function OrbitalRadar({
   connectionStatus,
@@ -47,21 +68,87 @@ export function OrbitalRadar({
       ? 'off' : 'lite',
   )
   const [panelsHidden, setPanelsHidden] = useState(false)
-  const [motionReduced, setMotionReduced] = useState(false)
+  const [motionPreference, setMotionPreference] = useState<MotionPreference>('system')
   const systemReducedMotion = usePrefersReducedMotion()
-  const reducedMotion = motionReduced || systemReducedMotion
-  const [category, setCategory] = useState<CategoryFilter>('all')
+  const reducedMotion = motionPreference === 'system' ? systemReducedMotion : motionPreference === 'reduced'
+  const [selectedCategories, setSelectedCategories] = useState<ReadonlySet<CategoryFilter>>(() => new Set())
   const [query, setQuery] = useState('')
+  const [selectedDirections, setSelectedDirections] = useState<readonly SelectedDirection[]>([])
+  const [selectionNotice, setSelectionNotice] = useState<string | null>(null)
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null)
   const [cameraTarget, setCameraTarget] = useState<{ longitude: number; latitude: number; requestId: number } | null>(null)
-  const visibleVehicles = useMemo(() => {
+  const selectedDirectionKeys = useMemo(
+    () => new Set(selectedDirections.map(direction => direction.key)),
+    [selectedDirections],
+  )
+  const filteredVehicles = useMemo(() => {
     const search = query.trim().toLocaleLowerCase()
-    return vehicles.filter(vehicle =>
-      (category === 'all' || (category === 'unknown' ? vehicle.vehicle_category === null : vehicle.vehicle_category === category)) &&
-      [vehicle.route_short_name, vehicle.route_id, vehicle.trip_id].some(value => value?.toLocaleLowerCase().includes(search)),
-    )
-  }, [vehicles, category, query])
-  const selectedVehicle = visibleVehicles.find(vehicle => vehicle.trip_id === selectedTripId) ?? null
+    return vehicles.filter(vehicle => {
+      const matchesSearch = search === '' ||
+        [vehicle.route_short_name, vehicle.route_id, vehicle.trip_id].some(
+          value => value?.trim().toLocaleLowerCase() === search,
+        )
+      const categoryId = vehicle.vehicle_category ?? 'unknown'
+      return matchesSearch && (selectedCategories.size === 0 || selectedCategories.has(categoryId))
+    })
+  }, [vehicles, selectedCategories, query])
+  const mapVehicles = useMemo(
+    () => selectedDirectionKeys.size === 0
+      ? filteredVehicles
+      : vehicles.filter(vehicle => selectedDirectionKeys.has(routeDirectionKey(vehicle))),
+    [filteredVehicles, selectedDirectionKeys, vehicles],
+  )
+  const selectedVehicle = vehicles.find(vehicle => vehicle.trip_id === selectedTripId) ?? null
+  const selectedRouteId = selectedVehicle?.route_id ?? null
+  const selectedRouteIds = useMemo(() => {
+    const selectedRoutes = [...new Set(selectedDirections.map(direction => direction.routeId))]
+    return selectedRoutes.length > 0
+      ? selectedRoutes
+      : selectedVehicle ? [selectedVehicle.route_id] : []
+  }, [selectedDirections, selectedVehicle])
+  function toggleCategory(categoryId: CategoryControl) {
+    if (categoryId === 'all') {
+      setSelectedCategories(new Set())
+      return
+    }
+    setSelectedCategories(current => {
+      const next = new Set(current)
+      if (next.has(categoryId)) next.delete(categoryId)
+      else next.add(categoryId)
+      return next
+    })
+  }
+  function toggleRouteDirection(vehicle: EstimatedVehiclePosition) {
+    const key = routeDirectionKey(vehicle)
+    if (selectedDirectionKeys.has(key)) {
+      setSelectedDirections(current => current.filter(direction => direction.key !== key))
+      if (selectedVehicle && routeDirectionKey(selectedVehicle) === key) setSelectedTripId(null)
+      setSelectionNotice(null)
+      return
+    }
+    if (selectedDirections.length >= MAX_SELECTED_ROUTE_DIRECTIONS) {
+      setSelectionNotice(`Selecione até ${MAX_SELECTED_ROUTE_DIRECTIONS} sentidos; remova um para adicionar outro.`)
+      return
+    }
+    setSelectedDirections(current => [...current, {
+      key,
+      routeId: vehicle.route_id,
+      routeLabel: routeLabel(vehicle),
+      directionLabel: routeDirectionLabel(vehicle),
+    }])
+    setSelectedTripId(vehicle.trip_id)
+    setSelectionNotice(null)
+  }
+  function removeSelectedDirection(key: string) {
+    setSelectedDirections(current => current.filter(direction => direction.key !== key))
+    if (selectedVehicle && routeDirectionKey(selectedVehicle) === key) setSelectedTripId(null)
+    setSelectionNotice(null)
+  }
+  function clearSelectedDirections() {
+    setSelectedDirections([])
+    setSelectedTripId(null)
+    setSelectionNotice(null)
+  }
   function locateVehicle(vehicle: EstimatedVehiclePosition) {
     setCameraTarget(previous => ({ longitude: vehicle.longitude, latitude: vehicle.latitude, requestId: (previous?.requestId ?? 0) + 1 }))
   }
@@ -70,52 +157,110 @@ export function OrbitalRadar({
       <header className="orbital-header">
         <div className="orbital-brand">
           <span className="brand-emblem" aria-hidden="true">B/P</span>
-          <div><p className="eyebrow">TRANSIT RADAR · ORBITAL / 01</p><h1>BERLIN <span>/</span> PULSE</h1></div>
+          <div><p className="eyebrow">BERLIN TRANSIT / NETWORK INTELLIGENCE</p><h1>BERLIN <span>/</span> PULSE</h1></div>
         </div>
-        <div className="connection-status" data-status={connectionStatus} role="status">
-          <span className="status-dot" aria-hidden="true" />{CONNECTION_LABELS[connectionStatus]}
+        <div className="runtime-status" role="status" aria-atomic="true">
+          <span className="connection-status" data-status={connectionStatus}>
+            <span className="status-dot" aria-hidden="true" />{CONNECTION_LABELS[connectionStatus]}
+          </span>
+          <span className="freshness-status" data-status={dataStatus} data-testid="header-data-status" title={DATA_STATUS_REASON_LABELS[dataStatusReason]}>
+            <span className="status-dot" aria-hidden="true" />{DATA_STATUS_LABELS[dataStatus]}
+          </span>
         </div>
-        <nav className="orbital-controls" aria-label="Visualização Orbital">
-          <button aria-label="Mapa Lite" aria-pressed={mapMode === 'lite'} onClick={() => setMapMode('lite')}>LITE / 2D</button>
-          <button aria-label="Vista 3D opcional" title="Carrega Deck e modelos 3D; maior uso de GPU" aria-pressed={mapMode === '3d'} onClick={() => setMapMode('3d')}>3D opcional</button>
+        <nav className="orbital-controls" aria-label="Modo do mapa">
+          <button aria-label="Mapa Lite" aria-pressed={mapMode === 'lite'} onClick={() => setMapMode('lite')}>2D LITE</button>
+          <button aria-label="Vista 3D" title="Ativa as camadas urbanas e modelos 3D" aria-pressed={mapMode === '3d'} onClick={() => setMapMode('3d')}>3D</button>
           <button aria-label="Somente painéis" aria-pressed={mapMode === 'off'} onClick={() => setMapMode('off')}>Sem mapa</button>
-          <button aria-pressed={panelsHidden} onClick={() => setPanelsHidden(value => !value)}>{panelsHidden ? 'Mostrar painéis' : 'Recolher painéis'}</button>
-          <button aria-label="Reduzir movimento" aria-pressed={reducedMotion} disabled={systemReducedMotion} title={systemReducedMotion ? 'Preferência de movimento reduzido do sistema' : 'Reduzir animações da interface e do mapa'} onClick={() => setMotionReduced(value => !value)}>Movimento {reducedMotion ? '−' : '+'}</button>
+          <button aria-label={panelsHidden ? 'Mostrar painéis' : 'Ocultar painéis'} aria-pressed={panelsHidden} onClick={() => setPanelsHidden(value => !value)}>{panelsHidden ? 'Mostrar painéis' : 'Ocultar painéis'}</button>
+          <button aria-label="Reduzir movimento" aria-pressed={reducedMotion} title={reducedMotion ? 'Ativar animações da interface e do mapa, mesmo com movimento reduzido no sistema' : 'Reduzir animações da interface e do mapa'} onClick={() => setMotionPreference(reducedMotion ? 'full' : 'reduced')}>{reducedMotion ? 'Movimento reduzido' : 'Animações ativas'}</button>
         </nav>
       </header>
       <section className="orbital-workspace">
         <div className="map-stage">
-          <LazyRadarMap mode={mapMode} vehicles={visibleVehicles} cameraTarget={cameraTarget} onVehicleSelect={setSelectedTripId} viewMode={mapMode === '3d' ? '3d' : '2d'} reducedMotion={reducedMotion} />
-          <div className="map-caption"><span className="eyebrow">BERLIN / CARTOGRAFIA REAL</span><b>{mapMode === '3d' ? '3D OPCIONAL · DETALHE POR ZOOM' : mapMode === 'lite' ? 'MAPLIBRE LITE / SEM MODELOS' : 'PAINÉIS / MAPA DESLIGADO'}</b><small>{visibleVehicles.length} estimativas nos filtros · não GPS</small></div>
+          <LazyRadarMap mode={mapMode} vehicles={mapVehicles} cameraTarget={cameraTarget} selectedRouteId={selectedRouteId} selectedRouteIds={selectedRouteIds} onVehicleSelect={setSelectedTripId} viewMode={mapMode === '3d' ? '3d' : '2d'} reducedMotion={reducedMotion} />
+          <div className="map-caption" aria-label="Estado do mapa">
+            <span className="eyebrow">BERLIN / MAPA DA REDE</span>
+            <b>{mapMode === '3d' ? '3D · CIDADE EM CAMADAS' : mapMode === 'lite' ? '2D LITE · SEM MODELOS 3D' : 'MAPA DESLIGADO'}</b>
+            <small>{mapVehicles.length} estimativas · não GPS</small>
+            {mapMode !== 'off' && <small>{reducedMotion ? 'Sem interpolação visual · posições do snapshot aceito' : 'Suavização configurada: até 15 s entre snapshots aceitos, só com mapa disponível; atualidade do snapshot inalterada'}</small>}
+          </div>
+          {mapMode !== 'off' && (
+            <details className="map-legend">
+              <summary><span className="legend-summary-mark" aria-hidden="true">◉</span>Legenda</summary>
+              <div className="map-legend-items">
+                {CATEGORIES.slice(1).map(([id, label]) => (
+                  <span className="map-legend-item" key={id}>
+                    <i className="legend-swatch" data-category={id} aria-hidden="true" />{label}
+                  </span>
+                ))}
+                <span className="map-legend-item"><i className="legend-route-swatch" aria-hidden="true" />Linha selecionada</span>
+                <span className="map-legend-item"><i className="legend-stop-swatch" aria-hidden="true" />Estações / paradas</span>
+              </div>
+            </details>
+          )}
         </div>
         <aside className="network-panel hardware-panel" aria-label="Rede de transporte" hidden={panelsHidden}>
           <p className="eyebrow">REDE / SNAPSHOT</p>
           <strong className="snapshot-total" data-testid="snapshot-count">{snapshot ? vehicles.length : '—'}</strong>
           <p>posições estimadas no snapshot</p>
+          {snapshot && dataStatus === 'stale' && (
+            <p className="freshness-note"><span aria-hidden="true" className="freshness-note-mark">!</span> Dados antigos — estimativas retidas, não são dados ativos.</p>
+          )}
           <label className="search-field">
             <span>Buscar linha ou viagem</span>
-            <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="S41, U8, 100 ou ID…" />
+            <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Ex.: S41, 100 ou ID" aria-label="Buscar linha ou viagem" aria-describedby="route-search-hint" />
+            <small className="route-search-hint" id="route-search-hint">Correspondência exata · selecione um sentido e repita para combinar linhas</small>
           </label>
-          <div className="category-filters" aria-label="Filtrar categoria">
-            {CATEGORIES.map(([id, label]) => <button key={id} data-category={id} aria-pressed={category === id} onClick={() => setCategory(id)}>{label}</button>)}
+          <div className="category-filters" role="group" aria-label="Filtrar categorias de transporte; múltipla seleção">
+            {CATEGORIES.map(([id, label]) => <button key={id} data-category={id} aria-pressed={id === 'all' ? selectedCategories.size === 0 : selectedCategories.has(id as CategoryFilter)} onClick={() => toggleCategory(id)}>{label}</button>)}
           </div>
-          <p className="filter-summary">{visibleVehicles.length} viagens nos filtros</p>
-          {visibleVehicles.length === 0 && <p className="empty-state">{!snapshot ? 'Aguardando o primeiro snapshot válido.' : vehicles.length === 0 ? 'Snapshot válido sem posições estimadas.' : 'Nenhuma viagem corresponde aos filtros.'}</p>}
-          <RouteList vehicles={visibleVehicles} selectedTripId={selectedVehicle?.trip_id ?? null} onSelect={setSelectedTripId} />
+          {selectedDirections.length > 0 && (
+            <section className="selected-directions" aria-label="Sentidos selecionados no mapa">
+              <div className="selected-directions-heading">
+                <span>{selectedDirections.length} {selectedDirections.length === 1 ? 'sentido' : 'sentidos'} no mapa</span>
+                <button type="button" onClick={clearSelectedDirections}>Limpar seleção</button>
+              </div>
+              <ul>
+                {selectedDirections.map(direction => (
+                  <li key={direction.key}>
+                    <button
+                      type="button"
+                      className="selected-direction-chip"
+                      aria-label={`Remover linha ${direction.routeLabel}, sentido ${direction.directionLabel} do mapa`}
+                      onClick={() => removeSelectedDirection(direction.key)}
+                    >
+                      <strong>{direction.routeLabel}</strong><span>→ {direction.directionLabel}</span><i aria-hidden="true">×</i>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {selectionNotice && <p className="selection-limit-notice" role="status">{selectionNotice}</p>}
+          <p className="filter-summary">
+            {selectedDirections.length > 0
+              ? `${mapVehicles.length} viagens em ${selectedDirections.length} sentidos selecionados`
+              : `${filteredVehicles.length} viagens nos filtros`}
+          </p>
+          {mapVehicles.length === 0 && <p className="empty-state">{selectedDirections.length > 0 ? 'Nenhuma estimativa atual para os sentidos selecionados.' : !snapshot ? 'Aguardando o primeiro snapshot válido.' : vehicles.length === 0 ? 'Snapshot válido sem posições estimadas.' : 'Nenhuma viagem corresponde aos filtros.'}</p>}
+          <RouteList vehicles={filteredVehicles} selectedDirectionKeys={selectedDirectionKeys} onToggleDirection={toggleRouteDirection} />
         </aside>
-        <aside className="inspector-panel hardware-panel" aria-label="Inspeção da viagem" hidden={panelsHidden}>
+        <aside className={`inspector-panel hardware-panel${selectedVehicle ? ' has-selection' : ' is-empty'}`} aria-label="Inspeção da viagem" hidden={panelsHidden}>
           <p className="eyebrow">INSPEÇÃO / TRIPUPDATE</p>
           <TripInspector vehicle={selectedVehicle} onLocate={locateVehicle} />
           <p className="model-notice">Lite usa pontos nativos do mapa, sem Deck ou GLBs. O 3D opcional carrega modelos apenas por escolha explícita. Sem mapa mantém os painéis e a conexão; Lite ainda usa GPU.</p>
         </aside>
-        <div className="bottom-console">
+        <div className="bottom-console" hidden={panelsHidden}>
           {snapshot && connectionStatus !== 'open' && <p className="transport-warning" role="status">{connectionStatus === 'reconnecting' ? 'Último snapshot preservado; reconectando automaticamente.' : 'Último snapshot preservado; a conexão está indisponível.'}</p>}
-          {snapshot && dataStatus === 'stale' && <p className="transport-warning" role="status">Dados antigos: {DATA_STATUS_REASON_LABELS[dataStatusReason]}; as posições permanecem visíveis, mas não são dados ativos.</p>}
           {rejectedMessages > 0 && <p className="transport-warning" role="status">{rejectedMessages} mensagens rejeitadas; apenas snapshots válidos alteram o mapa.</p>}
           <SnapshotTelemetry snapshot={snapshot} dataStatus={dataStatus} dataStatusReason={dataStatusReason} />
+          <LinePunctualityTable />
         </div>
       </section>
-      <footer className="orbital-footer"><span className="estimate-disclosure">Estimativa por TripUpdate · não é GPS</span><span>Cartografia 3D ≠ simulador de trânsito · conexão não garante atualidade do feed</span></footer>
+      <footer className="orbital-footer">
+        <span className="estimate-disclosure">Estimativa por TripUpdate · não é GPS</span>
+        <span>{mapMode === '3d' ? '3D cartográfico · não simula o trânsito' : mapMode === 'lite' ? '2D Lite · mapa de rede, sem modelos 3D' : 'Mapa oculto · dados e painéis continuam ativos'}</span>
+      </footer>
     </main>
   )
 }

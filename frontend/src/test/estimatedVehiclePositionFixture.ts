@@ -15,6 +15,8 @@ export function createEstimatedVehiclePosition(
     service_date: '2026-07-19',
     vehicle_category: 's_bahn',
     route_short_name: 'S41',
+    trip_headsign: null,
+    direction_id: null,
     entity_id: 'entity-42',
     trip_id: 'trip-42',
     route_id: 'route-7',

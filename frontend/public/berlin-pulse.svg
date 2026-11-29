@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect x="3" y="3" width="58" height="58" rx="12" fill="#081119" stroke="#51ead9" stroke-width="2"/>
+  <text x="32" y="25" text-anchor="middle" fill="#f1f6fa" font-family="Segoe UI,Arial,sans-serif" font-size="16" font-weight="700" letter-spacing="1">BP</text>
+  <path d="M9 43h11l5-9 7 15 7-12 4 6h12" fill="none" stroke="#d7f77a" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"/>
+  <circle cx="55" cy="43" r="2.5" fill="#ff6fb4"/>
+</svg>

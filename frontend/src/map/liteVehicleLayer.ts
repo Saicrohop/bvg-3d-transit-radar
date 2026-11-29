@@ -11,9 +11,9 @@ export const LITE_VEHICLE_LAYER: CircleLayerSpecification = {
   paint: {
     'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 3, 16, 6],
     'circle-color': ['get', 'route_color'],
-    'circle-stroke-color': '#080917',
-    'circle-stroke-width': 1,
-    'circle-opacity': 0.95,
+    'circle-stroke-color': ['case', ['get', 'is_highlighted'], '#ffffff', '#080917'],
+    'circle-stroke-width': ['case', ['get', 'is_highlighted'], 3, 1],
+    'circle-opacity': ['case', ['get', 'is_highlighted'], 1, 0.84],
   },
 }
 
@@ -22,11 +22,16 @@ type LiteVehicleProperties = {
   category: string
   route_short_name: string | null
   route_color: string
+  is_highlighted: boolean
 }
 
 export function createLiteVehicleData(
   vehicles: readonly EstimatedVehiclePosition[],
+  selectedRouteIds: string | readonly string[] | null = null,
 ): FeatureCollection<Point, LiteVehicleProperties> {
+  const selectedRoutes = new Set(
+    typeof selectedRouteIds === 'string' ? [selectedRouteIds] : selectedRouteIds ?? [],
+  )
   return {
     type: 'FeatureCollection',
     features: vehicles.map(vehicle => ({
@@ -40,6 +45,7 @@ export function createLiteVehicleData(
           vehicle.route_short_name,
           vehicle.vehicle_category,
         ),
+        is_highlighted: selectedRoutes.has(vehicle.route_id),
       },
     })),
   }

@@ -1,10 +1,8 @@
 import './App.css'
 
+import { POSITIONS_WS_URL } from './config'
 import { useEstimatedVehiclePositions } from './realtime/useEstimatedVehiclePositions'
 import { OrbitalRadar } from './ui/OrbitalRadar'
-
-const POSITIONS_WS_URL =
-  import.meta.env.VITE_POSITIONS_WS_URL ?? 'ws://127.0.0.1:8000/ws/positions'
 
 function RealtimeRadarView() {
   const state = useEstimatedVehiclePositions(POSITIONS_WS_URL)

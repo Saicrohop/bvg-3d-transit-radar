@@ -36,7 +36,7 @@ export function SnapshotTelemetry({
       data-status-reason={dataStatusReason}
     >
       <div className="telemetry-heading">
-        <span className="eyebrow">VBB / PUBLICAÇÃO AUTORITATIVA</span>
+        <span className="eyebrow">VBB · FEED</span>
         <span className="telemetry-state" data-testid="data-status">
           {DATA_STATUS_LABELS[dataStatus]}
         </span>

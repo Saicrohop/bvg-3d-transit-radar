@@ -1065,3 +1065,78 @@ def test_identical_stop_journeys_still_reject_frequency_service(
                 service_date=SERVICE_DATE,
                 departure_after="08:00:00",
             )
+
+
+def test_direct_and_transfer_journeys_prefer_boarding_stop_headsign(
+    tmp_path: Path,
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    stop_times_path = gtfs_directory / "stop_times.txt"
+    with stop_times_path.open("r", encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    for row in rows:
+        if row["trip_id"] == "before" and row["stop_id"] == "S1":
+            row["stop_headsign"] = "Direct Stop Headsign"
+        if row["trip_id"] == "added" and row["stop_id"] == "S1":
+            row["stop_headsign"] = "First Leg Stop Headsign"
+        if row["trip_id"] == "transfer-leg" and row["stop_id"] == "S2":
+            row["stop_headsign"] = "Transfer Leg Stop Headsign"
+    _write_csv(
+        stop_times_path,
+        [
+            "trip_id",
+            "stop_id",
+            "stop_headsign",
+            "stop_sequence",
+            "arrival_time",
+            "departure_time",
+            "pickup_type",
+            "drop_off_type",
+        ],
+        rows,
+    )
+    _write_transfers(
+        gtfs_directory,
+        [_transfer_row("S2", "S2", 2, min_transfer_time=300)],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    direct = planner.find_direct_journeys(
+        origin_stop_id="S1",
+        destination_stop_id="S2",
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+    )
+    earliest = planner.find_earliest_journey(
+        origin_stop_id="S1",
+        destination_stop_id="S3",
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+    )
+
+    assert direct[0].trip_id == "before"
+    assert direct[0].trip_headsign == "Direct Stop Headsign"
+    assert earliest is not None
+    assert earliest.legs[0].trip_id == "added"
+    assert earliest.legs[0].trip_headsign == "First Leg Stop Headsign"
+    assert earliest.legs[1].trip_headsign == "Transfer Leg Stop Headsign"
+
+
+def test_planner_lazy_index_initialization_is_thread_safe(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    def query(_: int) -> tuple[str, ...]:
+        journeys = planner.find_direct_journeys(
+            origin_stop_id="S1",
+            destination_stop_id="S2",
+            service_date=SERVICE_DATE,
+            departure_after="08:24:00",
+        )
+        return tuple(journey.trip_id for journey in journeys)
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        results = list(executor.map(query, range(12)))
+
+    assert all(result == ("added", "next", "overnight") for result in results)

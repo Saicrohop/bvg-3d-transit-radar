@@ -724,3 +724,31 @@ def test_planning_requests_and_results_are_not_written_to_application_logs(
     assert search_response.status_code == journey_response.status_code == 200
     for private_value in ("Alpha", "S1", "S4", "direct-early", "08:10:00"):
         assert private_value not in caplog.text
+
+
+def test_planner_api_reloads_catalog_when_snapshot_hash_changes(tmp_path: Path) -> None:
+    import json
+
+    fixture = tmp_path / "snapshot"
+    shutil.copytree(GTFS_DIRECTORY.parent, fixture)
+    manifest_path = fixture / "manifest.json"
+    stops_path = fixture / "GTFS" / "stops.txt"
+    app = create_planner_app(fixture / "GTFS", manifest_path)
+
+    initial = _post(app, "/api/planner/stops/search", json={"query": "Alpha"})
+    assert initial.status_code == 200
+    assert len(initial.json()["matches"]) == 2
+
+    stops_text = stops_path.read_text(encoding="utf-8").replace(
+        "Alpha Platform", "Renamed Platform"
+    )
+    stops_path.write_text(stops_text, encoding="utf-8")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["archive_sha256"] = "b" * 64
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    refreshed = _post(app, "/api/planner/stops/search", json={"query": "Renamed"})
+    assert refreshed.status_code == 200
+    assert refreshed.json()["snapshot"]["schedule_hash"] == "b" * 64
+    assert len(refreshed.json()["matches"]) == 2
+

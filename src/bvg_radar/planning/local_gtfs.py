@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from heapq import heappop, heappush
 from pathlib import Path
+import threading
 from typing import Iterator
 
 OPERATION_UNCONFIRMED_MESSAGE = (
@@ -408,6 +409,21 @@ class LocalGtfsSchedulePlanner:
         }
         self._pathways_by_from = self._load_pathways()
         self._pathway_transfer_cache: dict[str, dict[str, _PathwayPath]] = {}
+        self._index_lock = threading.Lock()
+
+    def _ensure_stop_time_index(
+        self,
+    ) -> tuple[dict[str, _StopTimeColumns], _TripTimeColumns]:
+        stop_index = self._stop_time_index
+        trip_events = self._trip_time_index
+        if stop_index is not None and trip_events is not None:
+            return stop_index, trip_events
+        with self._index_lock:
+            if self._stop_time_index is None:
+                self._stop_time_index = self._load_stop_time_index()
+            if self._trip_time_index is None:
+                raise LocalGtfsDataError("The local stop-time index was not initialized")
+            return self._stop_time_index, self._trip_time_index
 
 
     def find_next_scheduled_departures(
@@ -445,14 +461,10 @@ class LocalGtfsSchedulePlanner:
         }
         if not active_trip_indexes:
             return ()
-        if self._stop_time_index is None:
-            self._stop_time_index = self._load_stop_time_index()
-        events = self._stop_time_index.get(stop_id)
-        trip_events = self._trip_time_index
+        stop_time_index, trip_events = self._ensure_stop_time_index()
+        events = stop_time_index.get(stop_id)
         if events is None:
             return ()
-        if trip_events is None:
-            raise LocalGtfsDataError("The local stop-time index was not initialized")
 
         first_ordered_position = bisect_left(
             events.departure_order,
@@ -533,10 +545,9 @@ class LocalGtfsSchedulePlanner:
         if not active_trip_indexes:
             return ()
 
-        if self._stop_time_index is None:
-            self._stop_time_index = self._load_stop_time_index()
-        origin_events = self._stop_time_index.get(origin_stop_id)
-        destination_events = self._stop_time_index.get(destination_stop_id)
+        stop_time_index, trip_events = self._ensure_stop_time_index()
+        origin_events = stop_time_index.get(origin_stop_id)
+        destination_events = stop_time_index.get(destination_stop_id)
         if origin_events is None or destination_events is None:
             return ()
 
@@ -553,7 +564,7 @@ class LocalGtfsSchedulePlanner:
         for events in destination_by_trip.values():
             events.sort(key=lambda event: event[0])
 
-        origin_by_trip: dict[int, list[tuple[int, int]]] = defaultdict(list)
+        origin_by_trip: dict[int, list[tuple[int, int, int]]] = defaultdict(list)
         for index, trip_index in enumerate(origin_events.trip_indexes):
             departure_seconds = origin_events.departure_seconds[index]
             if (
@@ -562,13 +573,17 @@ class LocalGtfsSchedulePlanner:
                 and origin_events.pickup_types[index] == 0
             ):
                 origin_by_trip[trip_index].append(
-                    (origin_events.sequences[index], departure_seconds)
+                    (
+                        origin_events.sequences[index],
+                        departure_seconds,
+                        origin_events.event_indexes[index],
+                    )
                 )
 
         journeys: list[DirectScheduledJourney] = []
         for trip_index, origin_events_for_trip in origin_by_trip.items():
-            best_journey: tuple[int, int, int, int] | None = None
-            for origin_sequence, departure_seconds in origin_events_for_trip:
+            best_journey: tuple[int, int, int, int, int] | None = None
+            for origin_sequence, departure_seconds, origin_event_index in origin_events_for_trip:
                 for destination_sequence, arrival_seconds, drop_off_type in (
                     destination_by_trip.get(trip_index, ())
                 ):
@@ -583,13 +598,16 @@ class LocalGtfsSchedulePlanner:
                         departure_seconds,
                         destination_sequence,
                         origin_sequence,
+                        origin_event_index,
                     )
                     if best_journey is None or candidate < best_journey:
                         best_journey = candidate
             if best_journey is None:
                 continue
-            arrival_seconds, departure_seconds = best_journey[:2]
+            arrival_seconds, departure_seconds, _, _, origin_event_index = best_journey
             trip = self._trips_by_index[trip_index]
+            headsign_index = trip_events.stop_headsign_indexes[origin_event_index]
+            stop_headsign = self._stop_headsign_texts[headsign_index]
             journeys.append(
                 DirectScheduledJourney(
                     origin_stop_id=origin.stop_id,
@@ -599,7 +617,7 @@ class LocalGtfsSchedulePlanner:
                     trip_id=trip.trip_id,
                     route_id=trip.route_id,
                     route_short_name=self._routes[trip.route_id],
-                    trip_headsign=trip.headsign,
+                    trip_headsign=stop_headsign or trip.headsign,
                     direction_id=trip.direction_id,
                     service_date=service_date,
                     departure_time=_format_gtfs_time(departure_seconds),
@@ -654,12 +672,8 @@ class LocalGtfsSchedulePlanner:
         if not active_trip_indexes:
             return None
 
-        if self._stop_time_index is None:
-            self._stop_time_index = self._load_stop_time_index()
-        trip_events = self._trip_time_index
-        if trip_events is None:
-            raise LocalGtfsDataError("The local stop-time index was not initialized")
-        origin_events = self._stop_time_index.get(origin_stop_id)
+        stop_time_index, trip_events = self._ensure_stop_time_index()
+        origin_events = stop_time_index.get(origin_stop_id)
         if origin_events is None:
             return None
 
@@ -753,7 +767,7 @@ class LocalGtfsSchedulePlanner:
                 continue
             transfer_options = self._transfer_options_from(current_stop.stop_id)
             for to_stop_id, rules, pathway in transfer_options:
-                target_events = self._stop_time_index.get(to_stop_id)
+                target_events = stop_time_index.get(to_stop_id)
                 if target_events is None:
                     continue
                 first_departure = bisect_left(
@@ -1001,11 +1015,13 @@ class LocalGtfsSchedulePlanner:
         to_stop = self._stops_by_index[trip_events.stop_indexes[end_event]]
         departure_seconds = trip_events.departure_seconds[board_event]
         arrival_seconds = trip_events.arrival_seconds[end_event]
+        headsign_index = trip_events.stop_headsign_indexes[board_event]
+        stop_headsign = self._stop_headsign_texts[headsign_index]
         return ScheduledLeg(
             trip_id=trip.trip_id,
             route_id=trip.route_id,
             route_short_name=self._routes[trip.route_id],
-            trip_headsign=trip.headsign,
+            trip_headsign=stop_headsign or trip.headsign,
             from_stop_id=from_stop.stop_id,
             from_stop_name=from_stop.name,
             to_stop_id=to_stop.stop_id,
@@ -1357,23 +1373,27 @@ class LocalGtfsSchedulePlanner:
     def _has_frequency_rows(self) -> bool:
         if self._frequency_service_present is not None:
             return self._frequency_service_present
-        if not (self._directory / "frequencies.txt").exists():
-            self._frequency_service_present = False
-            return False
+        with self._index_lock:
+            if self._frequency_service_present is not None:
+                return self._frequency_service_present
+            if not (self._directory / "frequencies.txt").exists():
+                self._frequency_service_present = False
+                return False
 
-        rows = _read_rows(
-            self._directory,
-            "frequencies.txt",
-            ("trip_id", "start_time", "end_time", "headway_secs"),
-        )
-        try:
-            self._frequency_service_present = next(rows, None) is not None
-        finally:
-            rows.close()
-        return self._frequency_service_present
+            rows = _read_rows(
+                self._directory,
+                "frequencies.txt",
+                ("trip_id", "start_time", "end_time", "headway_secs"),
+            )
+            try:
+                self._frequency_service_present = next(rows, None) is not None
+            finally:
+                rows.close()
+            return self._frequency_service_present
 
     def _pathway_paths_from(self, from_stop_id: str) -> dict[str, _PathwayPath]:
-        cached = self._pathway_transfer_cache.get(from_stop_id)
+        with self._index_lock:
+            cached = self._pathway_transfer_cache.get(from_stop_id)
         if cached is not None:
             return cached
 
@@ -1423,7 +1443,8 @@ class LocalGtfsSchedulePlanner:
                 pathway_ids=tuple(edge.pathway_id for edge in path_edges),
                 pathway_modes=tuple(edge.pathway_mode for edge in path_edges),
             )
-        self._pathway_transfer_cache[from_stop_id] = paths
+        with self._index_lock:
+            self._pathway_transfer_cache[from_stop_id] = paths
         return paths
 
     def _transfer_options_from(

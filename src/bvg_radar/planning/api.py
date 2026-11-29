@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+import threading
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -136,20 +137,32 @@ def create_planner_app(
         if manifest_path is not None
         else Path(gtfs_directory).parent / "manifest.json"
     )
+    cache_lock = threading.Lock()
+    cached_schedule_hash: str | None = None
     catalog: StopCatalog | None = None
     planner: LocalGtfsSchedulePlanner | None = None
 
-    def get_catalog() -> StopCatalog:
-        nonlocal catalog
-        if catalog is None:
-            catalog = StopCatalog(app.state.gtfs_directory / "stops.txt")
-        return catalog
+    def get_catalog(schedule_hash: str) -> StopCatalog:
+        nonlocal cached_schedule_hash, catalog, planner
+        with cache_lock:
+            if cached_schedule_hash != schedule_hash:
+                catalog = None
+                planner = None
+                cached_schedule_hash = schedule_hash
+            if catalog is None:
+                catalog = StopCatalog(app.state.gtfs_directory / "stops.txt")
+            return catalog
 
-    def get_planner() -> LocalGtfsSchedulePlanner:
-        nonlocal planner
-        if planner is None:
-            planner = LocalGtfsSchedulePlanner(app.state.gtfs_directory)
-        return planner
+    def get_planner(schedule_hash: str) -> LocalGtfsSchedulePlanner:
+        nonlocal cached_schedule_hash, catalog, planner
+        with cache_lock:
+            if cached_schedule_hash != schedule_hash:
+                catalog = None
+                planner = None
+                cached_schedule_hash = schedule_hash
+            if planner is None:
+                planner = LocalGtfsSchedulePlanner(app.state.gtfs_directory)
+            return planner
 
     @app.exception_handler(RequestValidationError)
     async def request_validation_error_handler(
@@ -184,7 +197,10 @@ def create_planner_app(
     def search_stops(payload: _StopSearchRequest) -> JSONResponse:
         try:
             metadata = load_snapshot_metadata(app.state.manifest_path)
-            matches = get_catalog().search(payload.query, limit=payload.limit)
+            matches = get_catalog(metadata.schedule_hash).search(
+                payload.query,
+                limit=payload.limit,
+            )
             return JSONResponse(
                 status_code=200,
                 content={
@@ -221,7 +237,7 @@ def create_planner_app(
                 metadata,
                 date.fromisoformat(payload.service_date),
             )
-            catalog_instance = get_catalog()
+            catalog_instance = get_catalog(metadata.schedule_hash)
             origin = catalog_instance.get_stop(payload.origin_stop_id)
             destination = catalog_instance.get_stop(payload.destination_stop_id)
         except ServiceDateOutOfCoverage:
@@ -248,7 +264,7 @@ def create_planner_app(
             )
         service_date = date.fromisoformat(payload.service_date)
         try:
-            schedule_planner = get_planner()
+            schedule_planner = get_planner(metadata.schedule_hash)
             direct_journeys = schedule_planner.find_direct_journeys(
                 origin_stop_id=payload.origin_stop_id,
                 destination_stop_id=payload.destination_stop_id,

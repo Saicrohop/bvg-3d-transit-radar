@@ -11,7 +11,8 @@ import {
 } from 'react-native';
 import { useI18n } from '../i18n';
 import { searchStations } from '../stations/searchStations';
-import { APP_BACKGROUND, MODE_ORDER, lineColor, readableTextColor } from '../theme/modes';
+import { APP_BACKGROUND, MODE_ORDER } from '../theme/modes';
+import { LineChip } from './LineChip';
 import type { Station, StationLine } from '../types/planner';
 
 const MAX_CHIPS = 6;
@@ -37,12 +38,7 @@ function LineChips({ lines }: { lines: StationLine[] }) {
   return (
     <View style={styles.chips}>
       {shown.map((line, index) => {
-        const fill = lineColor(line.mode, line.color);
-        return (
-          <View key={`${line.short_name}-${index}`} style={[styles.chip, { backgroundColor: fill }]}>
-            <Text style={[styles.chipText, { color: readableTextColor(fill) }]}>{line.short_name}</Text>
-          </View>
-        );
+        return <LineChip key={`${line.short_name}-${index}`} name={line.short_name} mode={line.mode} color={line.color} />;
       })}
       {extra > 0 && (
         <View style={[styles.chip, styles.moreChip]}>

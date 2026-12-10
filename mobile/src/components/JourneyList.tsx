@@ -1,0 +1,174 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useI18n, type Translator } from '../i18n';
+import { berlinNow, departureCountdown, type Countdown } from '../time/berlinTime';
+import type {
+  JourneySearchResponse,
+  ScheduledJourney,
+  TransferSuggestion,
+} from '../types/planner';
+import { LineChip } from './LineChip';
+
+export type JourneyItem =
+  | { kind: 'direct'; journey: ScheduledJourney }
+  | { kind: 'transfer'; suggestion: TransferSuggestion };
+
+export type JourneyListProps = {
+  response: JourneySearchResponse;
+  now: Date;
+  onOpen(item: JourneyItem): void;
+};
+
+/** GTFS times may pass 24:00:00; show HH:MM of the next day with a "+1" marker. */
+export function formatGtfsTime(time: string): string {
+  const [h, m] = time.split(':').map(Number);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const days = Math.floor(h / 24);
+  const base = `${pad(h % 24)}:${pad(m)}`;
+  return days > 0 ? `${base} +${days}` : base;
+}
+
+function countdownText(c: Countdown, t: Translator): string | null {
+  switch (c.kind) {
+    case 'minutes':
+      return t('inMinutes', { minutes: c.minutes });
+    case 'now':
+      return t('departingNow');
+    case 'departed':
+      return t('departed');
+    default:
+      return null;
+  }
+}
+
+function countdownLabel(c: Countdown, t: Translator): string | null {
+  return c.kind === 'minutes' ? t('departsInA11y', { minutes: c.minutes }) : countdownText(c, t);
+}
+
+type CardProps = {
+  chips: { name: string; mode: ScheduledJourney['route_mode']; color: string | null }[];
+  headsign: string | null;
+  platform: string | null | undefined;
+  departure: string;
+  arrival: string;
+  durationSeconds: number;
+  countdown: Countdown;
+  onPress(): void;
+};
+
+function Card(p: CardProps) {
+  const { t } = useI18n();
+  const dep = formatGtfsTime(p.departure);
+  const arr = formatGtfsTime(p.arrival);
+  const minutes = Math.round(p.durationSeconds / 60);
+  const platform = p.platform ? t('platform', { platform: p.platform }) : null;
+  const text = countdownText(p.countdown, t);
+  const label = [
+    p.chips.map((c) => c.name).join(', '),
+    p.headsign,
+    `${dep} → ${arr}`,
+    `${minutes} min`,
+    platform,
+    countdownLabel(p.countdown, t),
+  ]
+    .filter((x): x is string => !!x)
+    .join(', ');
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={p.onPress}
+      style={[styles.card, p.countdown.kind === 'departed' && styles.departed]}
+    >
+      <View style={styles.row}>
+        <View style={styles.chips}>
+          {p.chips.map((c, i) => (
+            <LineChip key={`${c.name}-${i}`} name={c.name} mode={c.mode} color={c.color} />
+          ))}
+        </View>
+        {p.headsign ? <Text style={styles.headsign} numberOfLines={1}>{`→ ${p.headsign}`}</Text> : null}
+        {text ? <Text style={styles.countdown}>{text}</Text> : null}
+      </View>
+      <Text style={styles.meta}>
+        {[`${dep} → ${arr}`, `${minutes} min`, platform].filter(Boolean).join(' · ')}
+      </Text>
+    </Pressable>
+  );
+}
+
+export function JourneyList({ response, now, onOpen }: JourneyListProps) {
+  const { t } = useI18n();
+  const direct = [...response.direct_journeys].sort((a, b) => a.departure_time.localeCompare(b.departure_time));
+  const suggestion =
+    response.transfer_suggestion && response.transfer_suggestion.legs.length > 1
+      ? response.transfer_suggestion
+      : null;
+
+  const suggestionCard = suggestion ? (
+    <Card
+      chips={suggestion.legs.map((l) => ({ name: l.route_short_name ?? '?', mode: l.route_mode, color: l.route_color }))}
+      headsign={null}
+      platform={suggestion.legs[0].from_platform_code}
+      departure={suggestion.departure_time}
+      arrival={suggestion.arrival_time}
+      durationSeconds={suggestion.duration_seconds}
+      countdown={departureCountdown(now, suggestion.service_date, suggestion.departure_time)}
+      onPress={() => onOpen({ kind: 'transfer', suggestion })}
+    />
+  ) : null;
+
+  if (direct.length === 0) {
+    return (
+      <View style={styles.list}>
+        {suggestion ? (
+          <>
+            <Text style={styles.heading}>{t('noDirectButTransfer')}</Text>
+            {suggestionCard}
+          </>
+        ) : (
+          <Text style={styles.message}>{t('noJourneys', { time: berlinNow(now).time })}</Text>
+        )}
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.list}>
+      <Text style={styles.heading} accessibilityRole="header">{t('directJourneys')}</Text>
+      {direct.map((j) => (
+        <Card
+          key={`${j.trip_id}-${j.service_date}-${j.departure_time}`}
+          chips={[{ name: j.route_short_name ?? '?', mode: j.route_mode, color: j.route_color }]}
+          headsign={j.trip_headsign}
+          platform={j.origin_platform_code}
+          departure={j.departure_time}
+          arrival={j.arrival_time}
+          durationSeconds={j.duration_seconds}
+          countdown={departureCountdown(now, j.service_date, j.departure_time)}
+          onPress={() => onOpen({ kind: 'direct', journey: j })}
+        />
+      ))}
+      {suggestion ? (
+        <>
+          <Text style={styles.heading}>{t('transferSuggestion')}</Text>
+          {suggestionCard}
+        </>
+      ) : (
+        <Text style={styles.message}>{t('transferSuggestionNote')}</Text>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  list: { gap: 8 },
+  heading: { color: '#F2F7F8', fontSize: 15, fontWeight: '600', marginTop: 8 },
+  message: { color: '#C8D3D5', fontSize: 14, padding: 8 },
+  card: { minHeight: 56, padding: 12, borderRadius: 12, backgroundColor: '#0F2327', gap: 4, justifyContent: 'center' },
+  departed: { opacity: 0.5 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  chips: { flexDirection: 'row', gap: 4 },
+  headsign: { flex: 1, color: '#F2F7F8', fontSize: 16 },
+  countdown: { color: '#F2F7F8', fontSize: 14, fontWeight: '700' },
+  meta: { color: '#C8D3D5', fontSize: 13 },
+});

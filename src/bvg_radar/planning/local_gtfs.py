@@ -1341,9 +1341,12 @@ class LocalGtfsSchedulePlanner:
                 field="traversal_time",
                 filename="pathways.txt",
             )
-            if traversal_seconds is None:
+            # GTFS requires a positive traversal_time. A zero value carries no
+            # usable timing, so it is skipped like a missing one instead of
+            # making the whole snapshot unavailable; negative values still fail.
+            if traversal_seconds is None or traversal_seconds == 0:
                 continue
-            if traversal_seconds <= 0:
+            if traversal_seconds < 0:
                 raise LocalGtfsDataError("traversal_time must be positive")
             adjacency[from_stop_id].append(
                 _PathwayEdge(

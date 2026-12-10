@@ -746,6 +746,42 @@ def test_missing_pathway_traversal_time_is_not_guessed(tmp_path: Path) -> None:
     assert journey is None
 
 
+def test_zero_pathway_traversal_time_is_ignored_like_a_missing_time(
+    tmp_path: Path,
+) -> None:
+    # The VBB snapshot of 2026-12-10 ships two zero-length walkways with
+    # traversal_time=0; they must not make the whole snapshot unavailable.
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_pathways(
+        gtfs_directory,
+        [
+            _pathway_row("timed", "S2", "PATH_NODE", 30),
+            _pathway_row("zero", "PATH_NODE", "S5", 0),
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    journey = planner.find_earliest_journey(
+        origin_stop_id="S1",
+        destination_stop_id="S4",
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+    )
+
+    assert journey is None
+
+
+def test_negative_pathway_traversal_time_still_fails_closed(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_pathways(
+        gtfs_directory,
+        [_pathway_row("negative", "S2", "PATH_NODE", -5)],
+    )
+
+    with pytest.raises(LocalGtfsDataError, match="traversal_time"):
+        LocalGtfsSchedulePlanner(gtfs_directory)
+
+
 def test_prohibited_transfer_rule_cannot_be_bypassed_by_a_pathway(
     tmp_path: Path,
 ) -> None:

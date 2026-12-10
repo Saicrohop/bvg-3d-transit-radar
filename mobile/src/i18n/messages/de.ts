@@ -35,6 +35,7 @@ export const de: Partial<Record<MessageKey, string>> = {
   platform: 'Gleis {platform}',
   transferAt: 'Umstieg in {station}',
   scheduledGap: 'geplante Wartezeit {minutes} Min.',
+  durationMinutes: '{minutes} Min.',
   back: 'Zurück',
   mapAttribution: '© OpenStreetMap contributors © CARTO',
 };

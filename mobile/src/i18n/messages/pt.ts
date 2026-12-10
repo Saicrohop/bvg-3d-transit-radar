@@ -34,6 +34,7 @@ export const pt: Partial<Record<MessageKey, string>> = {
   platform: 'Plataforma {platform}',
   transferAt: 'Troca em {station}',
   scheduledGap: 'espera programada de {minutes} min',
+  durationMinutes: '{minutes} min',
   back: 'Voltar',
   mapAttribution: '© OpenStreetMap contributors © CARTO',
 };

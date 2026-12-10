@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useI18n, type Translator } from '../i18n';
-import { berlinNow, departureCountdown, type Countdown } from '../time/berlinTime';
+import { departureCountdown, type Countdown } from '../time/berlinTime';
 import type {
   JourneySearchResponse,
   ScheduledJourney,
@@ -16,6 +16,8 @@ export type JourneyItem =
 export type JourneyListProps = {
   response: JourneySearchResponse;
   now: Date;
+  /** The departure_after the screen searched for ("HH:MM" or "HH:MM:SS"). */
+  searchedDepartureAfter: string;
   onOpen(item: JourneyItem): void;
 };
 
@@ -60,14 +62,14 @@ function Card(p: CardProps) {
   const { t } = useI18n();
   const dep = formatGtfsTime(p.departure);
   const arr = formatGtfsTime(p.arrival);
-  const minutes = Math.round(p.durationSeconds / 60);
+  const duration = t('durationMinutes', { minutes: Math.round(p.durationSeconds / 60) });
   const platform = p.platform ? t('platform', { platform: p.platform }) : null;
   const text = countdownText(p.countdown, t);
   const label = [
     p.chips.map((c) => c.name).join(', '),
     p.headsign,
     `${dep} → ${arr}`,
-    `${minutes} min`,
+    duration,
     platform,
     countdownLabel(p.countdown, t),
   ]
@@ -90,13 +92,13 @@ function Card(p: CardProps) {
         {text ? <Text style={styles.countdown}>{text}</Text> : null}
       </View>
       <Text style={styles.meta}>
-        {[`${dep} → ${arr}`, `${minutes} min`, platform].filter(Boolean).join(' · ')}
+        {[`${dep} → ${arr}`, duration, platform].filter(Boolean).join(' · ')}
       </Text>
     </Pressable>
   );
 }
 
-export function JourneyList({ response, now, onOpen }: JourneyListProps) {
+export function JourneyList({ response, now, searchedDepartureAfter, onOpen }: JourneyListProps) {
   const { t } = useI18n();
   const direct = [...response.direct_journeys].sort((a, b) => a.departure_time.localeCompare(b.departure_time));
   const suggestion =
@@ -126,7 +128,7 @@ export function JourneyList({ response, now, onOpen }: JourneyListProps) {
             {suggestionCard}
           </>
         ) : (
-          <Text style={styles.message}>{t('noJourneys', { time: berlinNow(now).time })}</Text>
+          <Text style={styles.message}>{t('noJourneys', { time: searchedDepartureAfter.slice(0, 5) })}</Text>
         )}
       </View>
     );

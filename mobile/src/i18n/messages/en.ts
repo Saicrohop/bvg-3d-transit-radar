@@ -32,6 +32,7 @@ export const en = {
   platform: 'Platform {platform}',
   transferAt: 'Transfer at {station}',
   scheduledGap: 'scheduled gap {minutes} min',
+  durationMinutes: '{minutes} min',
   back: 'Back',
   mapAttribution: '© OpenStreetMap contributors © CARTO',
 } as const;

@@ -71,10 +71,16 @@ const response = (over: Partial<JourneySearchResponse> = {}): JourneySearchRespo
   ...over,
 });
 
-function renderList(r: JourneySearchResponse, onOpen = jest.fn(), locale: Locale = 'en') {
+function renderList(
+  r: JourneySearchResponse,
+  onOpen = jest.fn(),
+  locale: Locale = 'en',
+  now: Date = NOW,
+  searchedDepartureAfter = '21:45:00',
+) {
   render(
     <I18nProvider locale={locale}>
-      <JourneyList response={r} now={NOW} onOpen={onOpen} />
+      <JourneyList response={r} now={now} searchedDepartureAfter={searchedDepartureAfter} onOpen={onOpen} />
     </I18nProvider>,
   );
   return onOpen;
@@ -146,6 +152,13 @@ describe('JourneyList', () => {
     expect(
       screen.getByText('No scheduled journey between these stations after 21:45. This does not indicate a cancellation.'),
     ).toBeTruthy();
+  });
+
+  it('empty state names the searched time, not the current time', () => {
+    // 14:12 Berlin now, but the user searched for 18:30.
+    renderList(response({ direct_journeys: [] }), jest.fn(), 'en', new Date('2026-12-11T13:12:00Z'), '18:30:00');
+    expect(screen.getByText(/after 18:30\./)).toBeTruthy();
+    expect(screen.queryByText(/14:12/)).toBeNull();
   });
 
   it('sorts direct journeys by departure', () => {

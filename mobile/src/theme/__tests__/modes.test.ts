@@ -1,4 +1,4 @@
-import { APP_BACKGROUND, MODE_COLORS, MODE_ORDER, lineColor } from '../modes';
+import { APP_BACKGROUND, MODE_COLORS, MODE_ORDER, lineColor, readableTextColor } from '../modes';
 
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((i) => {
@@ -29,5 +29,20 @@ describe('mode colours', () => {
 
   it.each([null, '', 'FF0000', '#F00', '#GGGGGG', 'red'])('lineColor falls back for %p', (c) => {
     expect(lineColor('bus', c)).toBe(MODE_COLORS.bus);
+  });
+});
+
+describe('readableTextColor', () => {
+  it('uses dark text on light fills and light text on dark fills', () => {
+    expect(readableTextColor('#FFFFFF')).toBe('#071316');
+    expect(readableTextColor('#F2C14E')).toBe('#071316');
+    expect(readableTextColor('#000000')).toBe('#FFFFFF');
+    expect(readableTextColor('#0B3D91')).toBe('#FFFFFF');
+  });
+
+  it('reaches AA contrast for every mode colour', () => {
+    for (const color of Object.values(MODE_COLORS)) {
+      expect(contrast(color, readableTextColor(color))).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

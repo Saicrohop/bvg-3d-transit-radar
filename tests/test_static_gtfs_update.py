@@ -1282,3 +1282,78 @@ def test_update_static_gtfs_preserves_current_snapshot_when_gate_fails(
         "snapshot": "old"
     }
     assert not list(tmp_path.glob(".GTFS.staging-*"))
+
+
+def test_update_static_gtfs_without_realtime_gate_never_fetches_realtime(
+    tmp_path: Path,
+) -> None:
+    session = _CombinedSession(
+        {
+            "https://example.test/static.zip": _CombinedResponse(
+                _archive_bytes(_valid_members()),
+                content_type="application/zip",
+            ),
+        }
+    )
+
+    result = asyncio.run(
+        static_gtfs.update_static_gtfs(
+            session=session,
+            static_url="https://example.test/static.zip",
+            realtime_url="https://example.test/realtime",
+            archive_path=tmp_path / "download.zip",
+            output_dir=tmp_path / "GTFS",
+            manifest_path=tmp_path / "manifest.json",
+            downloaded_at_utc="2026-09-03T09:00:00Z",
+            minimum_scheduled_match=0.99,
+            now_utc=TEST_NOW_UTC,
+            sample_limit=5,
+            realtime_gate=False,
+        )
+    )
+
+    assert result.compatibility_report is None
+    assert result.manifest["compatibility"] == {
+        "checked_at_utc": "2026-09-03T12:00:00Z",
+        "reason": "realtime_gate_skipped",
+        "status": "not_checked",
+    }
+    assert result.manifest == json.loads(
+        (tmp_path / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert (tmp_path / "GTFS" / "trips.txt").is_file()
+
+
+def test_update_static_gtfs_without_realtime_gate_still_rejects_invalid_archive(
+    tmp_path: Path,
+) -> None:
+    members = _valid_members()
+    del members["stop_times.txt"]
+    session = _CombinedSession(
+        {
+            "https://example.test/static.zip": _CombinedResponse(
+                _archive_bytes(members),
+                content_type="application/zip",
+            ),
+        }
+    )
+
+    with pytest.raises(static_gtfs.StaticGtfsUpdateError):
+        asyncio.run(
+            static_gtfs.update_static_gtfs(
+                session=session,
+                static_url="https://example.test/static.zip",
+                realtime_url="https://example.test/realtime",
+                archive_path=tmp_path / "download.zip",
+                output_dir=tmp_path / "GTFS",
+                manifest_path=tmp_path / "manifest.json",
+                downloaded_at_utc="2026-09-03T09:00:00Z",
+                minimum_scheduled_match=0.99,
+                now_utc=TEST_NOW_UTC,
+                sample_limit=5,
+                realtime_gate=False,
+            )
+        )
+
+    assert not (tmp_path / "GTFS").exists()
+    assert not (tmp_path / "manifest.json").exists()

@@ -21,6 +21,9 @@ export const twoLegSuggestionFixture: TransferSuggestion = {
       departure_time: '08:02:00',
       arrival_time: '08:06:00',
       duration_seconds: 240,
+      route_mode: 'u_bahn',
+      route_color: '#9C2D91',
+      path_stops: [],
     },
     {
       trip_id: 's1-2',
@@ -34,6 +37,9 @@ export const twoLegSuggestionFixture: TransferSuggestion = {
       departure_time: '08:12:00',
       arrival_time: '08:20:00',
       duration_seconds: 480,
+      route_mode: 's_bahn',
+      route_color: null,
+      path_stops: [],
     },
   ],
   transfers: [

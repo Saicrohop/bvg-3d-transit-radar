@@ -38,6 +38,24 @@ function relativeLuminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+/** WCAG contrast ratio between two #RRGGBB colours (1 to 21, order-independent). */
+export function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Approximate background of the Carto dark-matter basemap. */
+export const MAP_BACKGROUND = '#0E0E0E';
+
+/** Minimum contrast (WCAG non-text) for a route line on the basemap. */
+const MAP_LINE_MIN_CONTRAST = 3;
+
+/** Route line colour on the map: lineColor, or the mode colour if that is too dark for the basemap. */
+export function mapLineColor(mode: TransitMode, routeColor: string | null): string {
+  const color = lineColor(mode, routeColor);
+  return contrastRatio(color, MAP_BACKGROUND) >= MAP_LINE_MIN_CONTRAST ? color : MODE_COLORS[mode];
+}
+
 const DARK_TEXT = '#071316';
 const LIGHT_TEXT = '#FFFFFF';
 

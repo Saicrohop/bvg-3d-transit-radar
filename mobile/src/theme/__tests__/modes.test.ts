@@ -1,4 +1,13 @@
-import { APP_BACKGROUND, MODE_COLORS, MODE_ORDER, lineColor, readableTextColor } from '../modes';
+import {
+  APP_BACKGROUND,
+  MAP_BACKGROUND,
+  MODE_COLORS,
+  MODE_ORDER,
+  contrastRatio,
+  lineColor,
+  mapLineColor,
+  readableTextColor,
+} from '../modes';
 
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((i) => {
@@ -44,5 +53,28 @@ describe('readableTextColor', () => {
     for (const color of Object.values(MODE_COLORS)) {
       expect(contrast(color, readableTextColor(color))).toBeGreaterThanOrEqual(4.5);
     }
+  });
+});
+
+describe('map line colours', () => {
+  it('contrastRatio follows the WCAG formula', () => {
+    expect(contrastRatio('#FFFFFF', '#000000')).toBeCloseTo(21, 5);
+    expect(contrastRatio('#000000', '#FFFFFF')).toBeCloseTo(21, 5);
+    expect(contrastRatio('#0E0E0E', '#0E0E0E')).toBeCloseTo(1, 5);
+  });
+
+  it('keeps a route colour with at least 3:1 contrast on the dark basemap', () => {
+    expect(MAP_BACKGROUND).toBe('#0E0E0E');
+    expect(mapLineColor('u_bahn', '#FFD800')).toBe('#FFD800');
+  });
+
+  it('falls back to the mode colour when the route colour is too dark for the basemap', () => {
+    expect(contrastRatio('#9C2D91', MAP_BACKGROUND)).toBeLessThan(3);
+    expect(mapLineColor('u_bahn', '#9C2D91')).toBe(MODE_COLORS.u_bahn);
+    expect(mapLineColor('bus', null)).toBe(MODE_COLORS.bus);
+  });
+
+  it.each(MODE_ORDER)('%s mode colour reaches 3:1 on the basemap', (mode) => {
+    expect(contrastRatio(MODE_COLORS[mode], MAP_BACKGROUND)).toBeGreaterThanOrEqual(3);
   });
 });

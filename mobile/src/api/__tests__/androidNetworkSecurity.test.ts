@@ -32,6 +32,16 @@ describe('Android loopback network security', () => {
     ]));
   });
 
+  it('registers the MapLibre plugin and blocks the location permissions its manifest declares', () => {
+    const appConfig = JSON.parse(fileSystem.readFileSync(pathModule.join(__dirname, '../../../app.json'), 'utf8'));
+    expect(appConfig.expo.plugins ?? []).toContain('@maplibre/maplibre-react-native');
+    expect(appConfig.expo.android?.blockedPermissions ?? []).toEqual(expect.arrayContaining([
+      'android.permission.ACCESS_FINE_LOCATION',
+      'android.permission.ACCESS_COARSE_LOCATION',
+      'android.permission.ACCESS_BACKGROUND_LOCATION',
+    ]));
+  });
+
   it('allows cleartext only for localhost and blocks it by default', () => {
     const configPath = pathModule.join(__dirname, '../../../plugins/network_security_config.xml');
     const xml = fileSystem.existsSync(configPath) ? fileSystem.readFileSync(configPath, 'utf8') : '';

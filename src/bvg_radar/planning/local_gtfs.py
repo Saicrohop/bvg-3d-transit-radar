@@ -24,13 +24,10 @@ OPERATION_UNCONFIRMED_MESSAGE = (
 )
 MAX_JOURNEY_RESULTS = 100
 MAX_DEPARTURE_RESULTS = 100
-# Earliest-journey passes widen this window after departure_after; None is
-# the unbounded search and keeps answers identical when a pass was cut short.
-_EARLIEST_SEARCH_HORIZON_OFFSETS_SECONDS: tuple[int | None, ...] = (
-    3600,
-    4 * 3600,
-    None,
-)
+# The earliest-journey search only returns journeys arriving at most this long
+# after departure_after; it first tries a shorter window to stay fast.
+EARLIEST_JOURNEY_MAX_HORIZON_SECONDS = 4 * 3600
+_EARLIEST_SEARCH_HORIZON_OFFSETS_SECONDS = (3600, EARLIEST_JOURNEY_MAX_HORIZON_SECONDS)
 _WEEKDAY_FIELDS = (
     "monday",
     "tuesday",
@@ -840,7 +837,11 @@ class LocalGtfsSchedulePlanner:
         service_date: date,
         departure_after: str,
     ) -> ScheduledJourney | None:
-        """Find a schedule-only route, considering only regular pickup_type 0."""
+        """Find a schedule-only route, considering only regular pickup_type 0.
+
+        Returns None when no journey arrives within
+        EARLIEST_JOURNEY_MAX_HORIZON_SECONDS of departure_after.
+        """
         _require_stop_id(origin_stop_id, "origin_stop_id")
         _require_stop_id(destination_stop_id, "destination_stop_id")
         return self._earliest_journey_between(
@@ -861,7 +862,8 @@ class LocalGtfsSchedulePlanner:
         """Earliest-arrival route from any origin platform to any destination one.
 
         One label-setting pass seeds every origin platform; sets must be
-        non-empty, disjoint boardable platforms.
+        non-empty, disjoint boardable platforms. Returns None when no journey
+        arrives within EARLIEST_JOURNEY_MAX_HORIZON_SECONDS of departure_after.
         """
         origins, destinations = _disjoint_stop_id_sets(
             origin_stop_ids, destination_stop_ids
@@ -912,15 +914,12 @@ class LocalGtfsSchedulePlanner:
             self._stop_index_by_id[stop_id] for stop_id in destination_stop_ids
         )
 
-        # Labels are popped in arrival order, so a pass that only keeps labels
-        # arriving by a horizon pops exactly what the unbounded search would
-        # pop up to that time. Widen the horizon only if the pass was cut short.
+        # Labels are popped in arrival order and every label is pruned by its
+        # arrival time, so a pass that finds a destination within its horizon
+        # has found the earliest arrival overall. Widen the horizon only if the
+        # pass was cut short; journeys arriving after the last one are dropped.
         for horizon_offset in _EARLIEST_SEARCH_HORIZON_OFFSETS_SECONDS:
-            horizon_seconds = (
-                None
-                if horizon_offset is None
-                else departure_after_seconds + horizon_offset
-            )
+            horizon_seconds = departure_after_seconds + horizon_offset
             truncated = False
             labels: list[_SearchLabel] = []
             best_label_by_state: dict[tuple[int, int], int] = {}
@@ -935,10 +934,8 @@ class LocalGtfsSchedulePlanner:
                     first_origin_row, len(origin_events.departure_order)
                 ):
                     row_index = origin_events.departure_order[ordered_position]
-                    if (
-                        horizon_seconds is not None
-                        and origin_events.departure_seconds[row_index] > horizon_seconds
-                    ):
+                    # Departure > horizon implies arrival > horizon.
+                    if origin_events.departure_seconds[row_index] > horizon_seconds:
                         truncated = True
                         break
                     trip_index = origin_events.trip_indexes[row_index]
@@ -1038,11 +1035,7 @@ class LocalGtfsSchedulePlanner:
                         len(target_events.departure_order),
                     ):
                         row_index = target_events.departure_order[ordered_position]
-                        if (
-                            horizon_seconds is not None
-                            and target_events.departure_seconds[row_index]
-                            > horizon_seconds
-                        ):
+                        if target_events.departure_seconds[row_index] > horizon_seconds:
                             truncated = True
                             break
                         next_trip_index = target_events.trip_indexes[row_index]
@@ -1122,7 +1115,7 @@ class LocalGtfsSchedulePlanner:
         labels: list[_SearchLabel],
         best_label_by_state: dict[tuple[int, int], int],
         queue: list[tuple[int, int, int, int, int, int]],
-        horizon_seconds: int | None,
+        horizon_seconds: int,
     ) -> bool:
         """Queue a label; return False only when it arrives after the horizon."""
         trip_events = self._trip_time_index
@@ -1130,7 +1123,7 @@ class LocalGtfsSchedulePlanner:
             raise LocalGtfsDataError("The local stop-time index was not initialized")
         event_index = trip_events.trip_offsets[label.trip_index] + label.position
         arrival_seconds = trip_events.arrival_seconds[event_index]
-        if horizon_seconds is not None and arrival_seconds > horizon_seconds:
+        if arrival_seconds > horizon_seconds:
             return False
         state = (label.trip_index, label.position)
         existing_id = best_label_by_state.get(state)

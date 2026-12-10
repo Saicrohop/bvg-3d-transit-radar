@@ -1509,20 +1509,64 @@ def test_earliest_between_stops_at_first_reached_destination_platform(
     assert journey.arrival_time == "08:50:00"
 
 
-@pytest.mark.parametrize("departure_after", ["08:31:00", "21:30:00", "24:30:00"])
-def test_earliest_journey_far_after_departure_time_is_still_found(
+@pytest.mark.parametrize("departure_after", ["24:30:00", "21:40:00"])
+def test_earliest_journey_beyond_first_window_is_found_within_four_hours(
     tmp_path: Path, departure_after: str
 ) -> None:
+    # "overnight" arrives at 25:40: 1h10 after 24:30 (needs the second, 4 h
+    # window) and exactly 4 h after 21:40 (the inclusive horizon boundary).
     planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
 
-    journey = planner.find_earliest_journey_between(
-        origin_stop_ids=("S1",),
-        destination_stop_ids=("S2",),
+    for journey in (
+        planner.find_earliest_journey_between(
+            origin_stop_ids=("S1",),
+            destination_stop_ids=("S2",),
+            service_date=SERVICE_DATE,
+            departure_after=departure_after,
+        ),
+        planner.find_earliest_journey(
+            origin_stop_id="S1",
+            destination_stop_id="S2",
+            service_date=SERVICE_DATE,
+            departure_after=departure_after,
+        ),
+    ):
+        assert journey is not None
+        assert journey.legs[0].trip_id == "overnight"
+        assert journey.departure_time == "25:10:00"
+        assert journey.arrival_time == "25:40:00"
+
+
+@pytest.mark.parametrize("departure_after", ["21:39:59", "08:31:00"])
+def test_earliest_journey_arriving_after_four_hour_horizon_is_not_returned(
+    tmp_path: Path, departure_after: str
+) -> None:
+    # The only remaining S1 -> S2 trip arrives at 25:40, 4h00m01 or more after.
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    assert (
+        planner.find_earliest_journey_between(
+            origin_stop_ids=("S1",),
+            destination_stop_ids=("S2",),
+            service_date=SERVICE_DATE,
+            departure_after=departure_after,
+        )
+        is None
+    )
+    assert (
+        planner.find_earliest_journey(
+            origin_stop_id="S1",
+            destination_stop_id="S2",
+            service_date=SERVICE_DATE,
+            departure_after=departure_after,
+        )
+        is None
+    )
+    # The direct-journey search has no horizon.
+    direct = planner.find_direct_journeys(
+        origin_stop_id="S1",
+        destination_stop_id="S2",
         service_date=SERVICE_DATE,
         departure_after=departure_after,
     )
-
-    assert journey is not None
-    assert journey.legs[0].trip_id == "overnight"
-    assert journey.departure_time == "25:10:00"
-    assert journey.arrival_time == "25:40:00"
+    assert [journey.trip_id for journey in direct] == ["overnight"]

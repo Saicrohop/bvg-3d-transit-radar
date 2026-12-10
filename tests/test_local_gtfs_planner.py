@@ -8,6 +8,8 @@ from bvg_radar.planning.local_gtfs import (
     LocalGtfsDataError,
     OPERATION_UNCONFIRMED_MESSAGE,
     LocalGtfsSchedulePlanner,
+    RouteDetails,
+    StopRecord,
     UnsupportedStopLocation,
     UnsupportedFrequencyService,
 )
@@ -104,11 +106,11 @@ def _write_gtfs(directory: Path) -> Path:
     directory.mkdir()
     _write_csv(
         directory / "routes.txt",
-        ["route_id", "route_short_name"],
+        ["route_id", "route_short_name", "route_type", "route_color"],
         [
-            {"route_id": "R1", "route_short_name": "X1"},
-            {"route_id": "R2", "route_short_name": "X2"},
-            {"route_id": "R3", "route_short_name": "X3"},
+            {"route_id": "R1", "route_short_name": "X1", "route_type": "400", "route_color": "ff0000"},
+            {"route_id": "R2", "route_short_name": "X2", "route_type": "109", "route_color": ""},
+            {"route_id": "R3", "route_short_name": "X3", "route_type": "3", "route_color": "zz12"},
             {"route_id": "R4", "route_short_name": "X4"},
             {"route_id": "R5", "route_short_name": "X5"},
             {"route_id": "R6", "route_short_name": "X6"},
@@ -135,9 +137,9 @@ def _write_gtfs(directory: Path) -> Path:
     )
     _write_csv(
         directory / "stops.txt",
-        ["stop_id", "stop_name", "location_type", "parent_station"],
+        ["stop_id", "stop_name", "location_type", "parent_station", "stop_lat", "stop_lon"],
         [
-            {"stop_id": "S1", "stop_name": "Start Platform", "location_type": "0", "parent_station": "STATION"},
+            {"stop_id": "S1", "stop_name": "Start Platform", "location_type": "0", "parent_station": "STATION", "stop_lat": "52.5", "stop_lon": "13.4"},
             {"stop_id": "S2", "stop_name": "Destination Platform", "location_type": "0", "parent_station": "DEST_STATION"},
             {"stop_id": "S3", "stop_name": "Transfer Platform", "location_type": "0", "parent_station": "OTHER_STATION"},
             {"stop_id": "S4", "stop_name": "Final Platform", "location_type": "0", "parent_station": "FINAL_STATION"},
@@ -815,7 +817,7 @@ def test_pathway_endpoint_marked_stop_access_one_fails_closed(tmp_path: Path) ->
         row["stop_access"] = "1" if row["stop_id"] == "PATH_NODE" else "0"
     _write_csv(
         stops_path,
-        ["stop_id", "stop_name", "location_type", "parent_station", "stop_access"],
+        ["stop_id", "stop_name", "location_type", "parent_station", "stop_access", "stop_lat", "stop_lon"],
         rows,
     )
     _write_pathways(
@@ -1176,3 +1178,91 @@ def test_planner_lazy_index_initialization_is_thread_safe(tmp_path: Path) -> Non
         results = list(executor.map(query, range(12)))
 
     assert all(result == ("added", "next", "overnight") for result in results)
+
+
+def test_route_details_exposes_type_and_normalised_color(tmp_path: Path) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    assert planner.route_details("R1") == RouteDetails(
+        route_id="R1", short_name="X1", route_type=400, color="#FF0000"
+    )
+    assert planner.route_details("R2").color is None
+    assert planner.route_details("R3").color is None
+
+
+def test_stop_records_include_coordinates(tmp_path: Path) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    records = {record.stop_id: record for record in planner.stop_records()}
+
+    assert records["S1"] == StopRecord(
+        stop_id="S1",
+        name="Start Platform",
+        location_type=0,
+        parent_station="STATION",
+        lat=52.5,
+        lon=13.4,
+    )
+    assert records["S2"].lat is None
+    assert records["S2"].lon is None
+
+
+def test_stop_records_reject_out_of_range_latitude(tmp_path: Path) -> None:
+    directory = _write_gtfs(tmp_path / "GTFS")
+    stops_path = directory / "stops.txt"
+    stops_path.write_text(
+        stops_path.read_text(encoding="utf-8").replace(",52.5,13.4", ",91,13.4"),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(LocalGtfsDataError):
+        LocalGtfsSchedulePlanner(directory)
+
+
+def test_served_route_ids_by_stop_ignores_no_pickup_no_dropoff(tmp_path: Path) -> None:
+    directory = _write_gtfs(tmp_path / "GTFS")
+    _write_csv(
+        directory / "trips.txt",
+        ["route_id", "service_id", "trip_id", "trip_headsign", "direction_id"],
+        [
+            {"route_id": "R1", "service_id": "WEEKDAY", "trip_id": "t1", "trip_headsign": "", "direction_id": "0"},
+            {"route_id": "R2", "service_id": "WEEKDAY", "trip_id": "t2", "trip_headsign": "", "direction_id": "0"},
+        ],
+    )
+    _write_csv(
+        directory / "stop_times.txt",
+        ["trip_id", "stop_id", "stop_sequence", "arrival_time", "departure_time", "pickup_type", "drop_off_type"],
+        [
+            {"trip_id": "t1", "stop_id": "S1", "stop_sequence": "1", "arrival_time": "08:00:00", "departure_time": "08:00:00", "pickup_type": "0", "drop_off_type": "0"},
+            {"trip_id": "t2", "stop_id": "S1", "stop_sequence": "1", "arrival_time": "08:10:00", "departure_time": "08:10:00", "pickup_type": "1", "drop_off_type": "1"},
+            {"trip_id": "t2", "stop_id": "S2", "stop_sequence": "2", "arrival_time": "08:20:00", "departure_time": "08:20:00", "pickup_type": "1", "drop_off_type": "0"},
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(directory)
+
+    served = planner.served_route_ids_by_stop()
+
+    assert served["S1"] == frozenset({"R1"})
+    assert served["S2"] == frozenset({"R2"})
+    assert planner.served_route_ids_by_stop() is served
+
+
+def test_warm_up_builds_index_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+    assert planner._stop_time_index is None
+    original = planner._load_stop_time_index
+    calls = []
+
+    def counting_loader():
+        calls.append(1)
+        return original()
+
+    monkeypatch.setattr(planner, "_load_stop_time_index", counting_loader)
+
+    planner.warm_up()
+    planner.warm_up()
+
+    assert planner._stop_time_index is not None
+    assert len(calls) == 1

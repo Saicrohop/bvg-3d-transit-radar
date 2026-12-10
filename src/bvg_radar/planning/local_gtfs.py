@@ -17,7 +17,7 @@ from datetime import date, datetime
 from heapq import heappop, heappush
 from pathlib import Path
 import threading
-from typing import Iterator
+from typing import Iterator, Mapping
 
 OPERATION_UNCONFIRMED_MESSAGE = (
     "Há previsão de passagem, mas não conseguimos confirmar se o serviço está operando."
@@ -149,12 +149,32 @@ class _Trip:
 
 
 @dataclass(frozen=True, slots=True)
+class RouteDetails:
+    route_id: str
+    short_name: str | None
+    route_type: int | None
+    color: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class StopRecord:
+    stop_id: str
+    name: str
+    location_type: int
+    parent_station: str | None
+    lat: float | None
+    lon: float | None
+
+
+@dataclass(frozen=True, slots=True)
 class _Stop:
     stop_id: str
     name: str
     location_type: int
     parent_station: str | None
     stop_access: int | None
+    lat: float | None
+    lon: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -343,6 +363,29 @@ def _optional_text(value: str | None) -> str | None:
     return value if value else None
 
 
+def _optional_coordinate(
+    value: str | None, *, field: str, limit: float
+) -> float | None:
+    if value is None or value.strip() == "":
+        return None
+    try:
+        coordinate = float(value)
+    except ValueError as error:
+        raise LocalGtfsDataError(f"Invalid {field} in stops.txt") from error
+    if not -limit <= coordinate <= limit:
+        raise LocalGtfsDataError(f"Invalid {field} in stops.txt")
+    return coordinate
+
+
+def _normalised_route_color(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = value.strip().lstrip("#")
+    if len(text) != 6 or any(char not in "0123456789abcdefABCDEF" for char in text):
+        return None
+    return f"#{text.upper()}"
+
+
 def _transfer_specificity(
     from_trip_id: str | None,
     to_trip_id: str | None,
@@ -374,6 +417,7 @@ class LocalGtfsSchedulePlanner:
 
     def __init__(self, gtfs_directory: Path) -> None:
         self._directory = Path(gtfs_directory)
+        self._route_details: dict[str, RouteDetails] = {}
         self._routes = self._load_routes()
         self._stops = self._load_stops()
         self._stops_by_index = tuple(self._stops.values())
@@ -410,6 +454,54 @@ class LocalGtfsSchedulePlanner:
         self._pathways_by_from = self._load_pathways()
         self._pathway_transfer_cache: dict[str, dict[str, _PathwayPath]] = {}
         self._index_lock = threading.Lock()
+        self._served_route_ids: dict[str, frozenset[str]] | None = None
+
+    def warm_up(self) -> None:
+        """Build the stop-time index now so the first query is not slow."""
+        self._ensure_stop_time_index()
+
+    def route_details(self, route_id: str) -> RouteDetails:
+        details = self._route_details.get(route_id)
+        if details is None:
+            raise ValueError(f"Unknown GTFS route_id: {route_id}")
+        return details
+
+    def stop_records(self) -> tuple[StopRecord, ...]:
+        return tuple(
+            StopRecord(
+                stop_id=stop.stop_id,
+                name=stop.name,
+                location_type=stop.location_type,
+                parent_station=stop.parent_station,
+                lat=stop.lat,
+                lon=stop.lon,
+            )
+            for stop in self._stops_by_index
+        )
+
+    def served_route_ids_by_stop(self) -> Mapping[str, frozenset[str]]:
+        """Route ids with at least one boardable or alightable event per stop."""
+        served = self._served_route_ids
+        if served is not None:
+            return served
+        _, trip_events = self._ensure_stop_time_index()
+        with self._index_lock:
+            if self._served_route_ids is None:
+                collected: dict[str, set[str]] = defaultdict(set)
+                offsets = trip_events.trip_offsets
+                for trip_index, trip in enumerate(self._trips_by_index):
+                    for event in range(offsets[trip_index], offsets[trip_index + 1]):
+                        if (
+                            trip_events.pickup_types[event] == 0
+                            or trip_events.drop_off_types[event] == 0
+                        ):
+                            stop = self._stops_by_index[trip_events.stop_indexes[event]]
+                            collected[stop.stop_id].add(trip.route_id)
+                self._served_route_ids = {
+                    stop_id: frozenset(route_ids)
+                    for stop_id, route_ids in collected.items()
+                }
+            return self._served_route_ids
 
     def _ensure_stop_time_index(
         self,
@@ -1137,7 +1229,16 @@ class LocalGtfsSchedulePlanner:
             route_id = row.get("route_id", "")
             if not route_id or route_id in routes:
                 raise LocalGtfsDataError("Blank or duplicate route_id in routes.txt")
-            routes[route_id] = _optional_text(row.get("route_short_name"))
+            short_name = _optional_text(row.get("route_short_name"))
+            routes[route_id] = short_name
+            self._route_details[route_id] = RouteDetails(
+                route_id=route_id,
+                short_name=short_name,
+                route_type=_optional_integer(
+                    row.get("route_type"), field="route_type", filename="routes.txt"
+                ),
+                color=_normalised_route_color(row.get("route_color")),
+            )
         return routes
 
     def _load_stops(self) -> dict[str, _Stop]:
@@ -1168,6 +1269,8 @@ class LocalGtfsSchedulePlanner:
                 location_type=0 if location_type is None else location_type,
                 parent_station=_optional_text(row.get("parent_station")),
                 stop_access=stop_access,
+                lat=_optional_coordinate(row.get("stop_lat"), field="stop_lat", limit=90),
+                lon=_optional_coordinate(row.get("stop_lon"), field="stop_lon", limit=180),
             )
         return stops
 

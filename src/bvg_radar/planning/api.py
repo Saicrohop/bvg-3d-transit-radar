@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import date
+import logging
 from pathlib import Path
 import threading
 from typing import Any
@@ -10,7 +13,9 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from starlette.concurrency import run_in_threadpool
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from bvg_radar.planning.catalog import StopCatalog
@@ -21,20 +26,28 @@ from bvg_radar.planning.local_gtfs import (
     OPERATION_UNCONFIRMED_MESSAGE,
     ScheduledJourney,
     ScheduledLeg,
+    ScheduledPathStop,
     ScheduledTransfer,
     UnsupportedFrequencyService,
     UnsupportedStopLocation,
 )
+from bvg_radar.planning.modes import route_mode
 from bvg_radar.planning.snapshot import (
     ServiceDateOutOfCoverage,
+    SnapshotMetadata,
     SnapshotUnavailable,
     load_snapshot_metadata,
     require_service_date_coverage,
 )
+from bvg_radar.planning.stations import Station, build_station_directory
 
 
 _INTERNAL_MESSAGE = "Internal server error"
 _DEFAULT_GTFS_DIRECTORY = Path("data/gtfs-static/GTFS")
+_GZIP_MINIMUM_SIZE_BYTES = 1024
+_STOP_NOT_FOUND = "stop_not_found"
+_STOP_NOT_BOARDABLE = "stop_not_boardable"
+_LOGGER = logging.getLogger(__name__)
 
 
 class _SanitizedServerErrorBoundary:
@@ -89,10 +102,16 @@ class _StopSearchRequest(BaseModel):
 
 
 class _JourneyRequest(BaseModel):
+    """Each side names exactly one platform stop_id or one station_id."""
+
     model_config = ConfigDict(extra="forbid")
 
-    origin_stop_id: str = Field(min_length=1, strict=True)
-    destination_stop_id: str = Field(min_length=1, strict=True)
+    origin_stop_id: str | None = Field(default=None, min_length=1, strict=True)
+    origin_station_id: str | None = Field(default=None, min_length=1, strict=True)
+    destination_stop_id: str | None = Field(default=None, min_length=1, strict=True)
+    destination_station_id: str | None = Field(
+        default=None, min_length=1, strict=True
+    )
     service_date: str = Field(
         pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
         strict=True,
@@ -103,11 +122,16 @@ class _JourneyRequest(BaseModel):
     )
     direct_limit: int = Field(default=5, ge=1, le=20, strict=True)
 
-    @field_validator("origin_stop_id", "destination_stop_id")
+    @field_validator(
+        "origin_stop_id",
+        "origin_station_id",
+        "destination_stop_id",
+        "destination_station_id",
+    )
     @classmethod
-    def reject_blank_stop_ids(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("stop ID must not be blank")
+    def reject_blank_ids(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("stop and station IDs must not be blank")
         return value
 
     @field_validator("service_date")
@@ -119,18 +143,55 @@ class _JourneyRequest(BaseModel):
             raise ValueError("service_date must be a real calendar date") from error
         return value
 
+    @model_validator(mode="after")
+    def require_one_id_per_side(self) -> _JourneyRequest:
+        for stop_id, station_id in (
+            (self.origin_stop_id, self.origin_station_id),
+            (self.destination_stop_id, self.destination_station_id),
+        ):
+            if (stop_id is None) == (station_id is None):
+                raise ValueError("give exactly one stop_id or station_id per side")
+        return self
+
+
+class _StationDirectory:
+    """Stations of one snapshot, in response order and indexed by station_id."""
+
+    def __init__(self, stations: tuple[Station, ...]) -> None:
+        self.stations = stations
+        self._by_id = {station.station_id: station for station in stations}
+
+    def get(self, station_id: str) -> Station | None:
+        return self._by_id.get(station_id)
+
 
 def create_planner_app(
     gtfs_directory: Path = _DEFAULT_GTFS_DIRECTORY,
     manifest_path: Path | None = None,
+    *,
+    warm_on_startup: bool = False,
 ) -> _SanitizedServerErrorBoundary:
-    """Create the planner API without starting realtime or database services."""
+    """Create the planner API without starting realtime or database services.
+
+    With ``warm_on_startup`` the catalog, planner, stop-time index and station
+    directory are loaded before the server accepts connections. A missing or
+    corrupt snapshot does not stop startup; requests then answer 503.
+    """
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if warm_on_startup:
+            await run_in_threadpool(warm_caches)
+        yield
+
     app = FastAPI(
         title="Static GTFS Planner",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        lifespan=lifespan,
     )
+    app.add_middleware(GZipMiddleware, minimum_size=_GZIP_MINIMUM_SIZE_BYTES)
     app.state.gtfs_directory = Path(gtfs_directory)
     app.state.manifest_path = (
         Path(manifest_path)
@@ -141,28 +202,81 @@ def create_planner_app(
     cached_schedule_hash: str | None = None
     catalog: StopCatalog | None = None
     planner: LocalGtfsSchedulePlanner | None = None
+    station_directory: _StationDirectory | None = None
+
+    def forget_other_snapshot(schedule_hash: str) -> None:
+        # Caller holds cache_lock.
+        nonlocal cached_schedule_hash, catalog, planner, station_directory
+        if cached_schedule_hash != schedule_hash:
+            catalog = None
+            planner = None
+            station_directory = None
+            cached_schedule_hash = schedule_hash
+
+    def cached_planner() -> LocalGtfsSchedulePlanner:
+        # Caller holds cache_lock.
+        nonlocal planner
+        if planner is None:
+            planner = LocalGtfsSchedulePlanner(app.state.gtfs_directory)
+        return planner
 
     def get_catalog(schedule_hash: str) -> StopCatalog:
-        nonlocal cached_schedule_hash, catalog, planner
+        nonlocal catalog
         with cache_lock:
-            if cached_schedule_hash != schedule_hash:
-                catalog = None
-                planner = None
-                cached_schedule_hash = schedule_hash
+            forget_other_snapshot(schedule_hash)
             if catalog is None:
                 catalog = StopCatalog(app.state.gtfs_directory / "stops.txt")
             return catalog
 
     def get_planner(schedule_hash: str) -> LocalGtfsSchedulePlanner:
-        nonlocal cached_schedule_hash, catalog, planner
         with cache_lock:
-            if cached_schedule_hash != schedule_hash:
-                catalog = None
-                planner = None
-                cached_schedule_hash = schedule_hash
-            if planner is None:
-                planner = LocalGtfsSchedulePlanner(app.state.gtfs_directory)
-            return planner
+            forget_other_snapshot(schedule_hash)
+            return cached_planner()
+
+    def get_station_directory(schedule_hash: str) -> _StationDirectory:
+        """One directory per snapshot serves /stations and station-id lookups."""
+        nonlocal station_directory
+        with cache_lock:
+            forget_other_snapshot(schedule_hash)
+            if station_directory is None:
+                schedule_planner = cached_planner()
+                station_directory = _StationDirectory(
+                    build_station_directory(
+                        schedule_planner.stop_records(),
+                        schedule_planner.served_route_ids_by_stop(),
+                        schedule_planner.route_details,
+                    )
+                )
+            return station_directory
+
+    def warm_caches() -> None:
+        try:
+            metadata = load_snapshot_metadata(app.state.manifest_path)
+            get_catalog(metadata.schedule_hash)
+            get_planner(metadata.schedule_hash).warm_up()
+            get_station_directory(metadata.schedule_hash)
+        except (SnapshotUnavailable, LocalGtfsDataError):
+            _LOGGER.warning(
+                "Static GTFS snapshot unavailable; planner warm-up skipped"
+            )
+
+    def resolve_side(
+        stop_id: str | None,
+        station_id: str | None,
+        schedule_hash: str,
+        catalog_instance: StopCatalog,
+    ) -> tuple[str, ...] | str:
+        """Return the side's platform stop ids, or an error code."""
+        if station_id is not None:
+            station = get_station_directory(schedule_hash).get(station_id)
+            return _STOP_NOT_FOUND if station is None else station.child_stop_ids
+        assert stop_id is not None
+        stop = catalog_instance.get_stop(stop_id)
+        if stop is None:
+            return _STOP_NOT_FOUND
+        if stop.location_type != 0:
+            return _STOP_NOT_BOARDABLE
+        return (stop_id,)
 
     @app.exception_handler(RequestValidationError)
     async def request_validation_error_handler(
@@ -229,6 +343,29 @@ def create_planner_app(
         except Exception:
             return _error_response(500, "internal_error", _INTERNAL_MESSAGE)
 
+    @app.get("/api/planner/stations", response_model=None)
+    def list_stations() -> JSONResponse:
+        try:
+            metadata = load_snapshot_metadata(app.state.manifest_path)
+            directory = get_station_directory(metadata.schedule_hash)
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "snapshot": _serialize_snapshot(metadata),
+                    "stations": [
+                        _serialize_station(station) for station in directory.stations
+                    ],
+                },
+            )
+        except (SnapshotUnavailable, LocalGtfsDataError):
+            return _error_response(
+                503,
+                "snapshot_unavailable",
+                "Static GTFS snapshot is unavailable",
+            )
+        except Exception:
+            return _error_response(500, "internal_error", _INTERNAL_MESSAGE)
+
     @app.post("/api/planner/journeys", response_model=None)
     def plan_journey(payload: _JourneyRequest) -> dict[str, Any] | JSONResponse:
         try:
@@ -238,8 +375,18 @@ def create_planner_app(
                 date.fromisoformat(payload.service_date),
             )
             catalog_instance = get_catalog(metadata.schedule_hash)
-            origin = catalog_instance.get_stop(payload.origin_stop_id)
-            destination = catalog_instance.get_stop(payload.destination_stop_id)
+            origin = resolve_side(
+                payload.origin_stop_id,
+                payload.origin_station_id,
+                metadata.schedule_hash,
+                catalog_instance,
+            )
+            destination = resolve_side(
+                payload.destination_stop_id,
+                payload.destination_station_id,
+                metadata.schedule_hash,
+                catalog_instance,
+            )
         except ServiceDateOutOfCoverage:
             return _error_response(
                 422,
@@ -254,48 +401,52 @@ def create_planner_app(
             )
         except Exception:
             return _error_response(500, "internal_error", _INTERNAL_MESSAGE)
-        if origin is None or destination is None:
-            return _error_response(404, "stop_not_found", "Stop not found")
-        if origin.location_type != 0 or destination.location_type != 0:
+        if _STOP_NOT_FOUND in (origin, destination):
+            return _error_response(404, _STOP_NOT_FOUND, "Stop not found")
+        if _STOP_NOT_BOARDABLE in (origin, destination):
             return _error_response(
                 422,
-                "stop_not_boardable",
+                _STOP_NOT_BOARDABLE,
                 "Choose a boardable platform stop",
             )
+        assert isinstance(origin, tuple) and isinstance(destination, tuple)
         service_date = date.fromisoformat(payload.service_date)
         try:
             schedule_planner = get_planner(metadata.schedule_hash)
-            direct_journeys = schedule_planner.find_direct_journeys(
-                origin_stop_id=payload.origin_stop_id,
-                destination_stop_id=payload.destination_stop_id,
-                service_date=service_date,
-                departure_after=payload.departure_after,
-                limit=payload.direct_limit,
-            )
-            earliest_journey = schedule_planner.find_earliest_journey(
-                origin_stop_id=payload.origin_stop_id,
-                destination_stop_id=payload.destination_stop_id,
-                service_date=service_date,
-                departure_after=payload.departure_after,
-            )
+            direct_journeys: tuple[DirectScheduledJourney, ...] = ()
+            earliest_journey: ScheduledJourney | None = None
+            # Overlapping sides (same station or shared platform) have no
+            # journey, matching the single-stop origin == destination result.
+            if set(origin).isdisjoint(destination):
+                direct_journeys = schedule_planner.find_direct_journeys_between(
+                    origin_stop_ids=origin,
+                    destination_stop_ids=destination,
+                    service_date=service_date,
+                    departure_after=payload.departure_after,
+                    limit=payload.direct_limit,
+                )
+                earliest_journey = schedule_planner.find_earliest_journey_between(
+                    origin_stop_ids=origin,
+                    destination_stop_ids=destination,
+                    service_date=service_date,
+                    departure_after=payload.departure_after,
+                )
             return JSONResponse(
                 status_code=200,
                 content={
-                    "snapshot": {
-                        "schedule_hash": metadata.schedule_hash,
-                        "downloaded_at": metadata.downloaded_at,
-                        "calendar_min_date": metadata.calendar_min_date.isoformat(),
-                        "calendar_max_date": metadata.calendar_max_date.isoformat(),
-                    },
+                    "snapshot": _serialize_snapshot(metadata),
                     "operation_confirmed": False,
                     "operation_message": OPERATION_UNCONFIRMED_MESSAGE,
                     "direct_journeys": [
-                        _serialize_direct_journey(journey, catalog_instance)
+                        _serialize_direct_journey(
+                            journey, catalog_instance, schedule_planner
+                        )
                         for journey in direct_journeys
                     ],
                     "transfer_suggestion": _serialize_transfer_suggestion(
                         earliest_journey,
                         catalog_instance,
+                        schedule_planner,
                     ),
                 },
             )
@@ -331,9 +482,65 @@ def _error_response(status_code: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status_code, content=_error_body(code, message))
 
 
+def _serialize_snapshot(metadata: SnapshotMetadata) -> dict[str, str]:
+    return {
+        "schedule_hash": metadata.schedule_hash,
+        "downloaded_at": metadata.downloaded_at,
+        "calendar_min_date": metadata.calendar_min_date.isoformat(),
+        "calendar_max_date": metadata.calendar_max_date.isoformat(),
+    }
+
+
+def _serialize_station(station: Station) -> dict[str, Any]:
+    return {
+        "station_id": station.station_id,
+        "name": station.name,
+        "child_stop_ids": list(station.child_stop_ids),
+        "lines": [
+            {"short_name": line.short_name, "mode": line.mode, "color": line.color}
+            for line in station.lines
+        ],
+    }
+
+
+def _serialize_route_and_path(
+    planner: LocalGtfsSchedulePlanner,
+    *,
+    route_id: str,
+    trip_id: str,
+    from_stop_id: str,
+    to_stop_id: str,
+    departure_time: str,
+) -> dict[str, Any]:
+    details = planner.route_details(route_id)
+    path = planner.scheduled_path(
+        trip_id=trip_id,
+        from_stop_id=from_stop_id,
+        to_stop_id=to_stop_id,
+        departure_time=departure_time,
+    )
+    return {
+        "route_mode": route_mode(details.route_type),
+        "route_color": details.color,
+        "path_stops": [_serialize_path_stop(stop) for stop in path],
+    }
+
+
+def _serialize_path_stop(stop: ScheduledPathStop) -> dict[str, Any]:
+    return {
+        "stop_id": stop.stop_id,
+        "stop_name": stop.stop_name,
+        "lat": stop.lat,
+        "lon": stop.lon,
+        "arrival_time": stop.arrival_time,
+        "departure_time": stop.departure_time,
+    }
+
+
 def _serialize_direct_journey(
     journey: DirectScheduledJourney,
     catalog: StopCatalog,
+    planner: LocalGtfsSchedulePlanner,
 ) -> dict[str, Any]:
     origin_stop = catalog.get_stop(journey.origin_stop_id)
     destination_stop = catalog.get_stop(journey.destination_stop_id)
@@ -358,12 +565,21 @@ def _serialize_direct_journey(
         "arrival_time": journey.arrival_time,
         "duration_seconds": journey.duration_seconds,
         "operation_confirmed": False,
+        **_serialize_route_and_path(
+            planner,
+            route_id=journey.route_id,
+            trip_id=journey.trip_id,
+            from_stop_id=journey.origin_stop_id,
+            to_stop_id=journey.destination_stop_id,
+            departure_time=journey.departure_time,
+        ),
     }
 
 
 def _serialize_transfer_suggestion(
     journey: ScheduledJourney | None,
     catalog: StopCatalog,
+    planner: LocalGtfsSchedulePlanner,
 ) -> dict[str, Any] | None:
     if journey is None or len(journey.legs) < 2:
         return None
@@ -372,13 +588,17 @@ def _serialize_transfer_suggestion(
         "departure_time": journey.departure_time,
         "arrival_time": journey.arrival_time,
         "duration_seconds": journey.duration_seconds,
-        "legs": [_serialize_leg(leg, catalog) for leg in journey.legs],
+        "legs": [_serialize_leg(leg, catalog, planner) for leg in journey.legs],
         "transfers": [_serialize_transfer(transfer) for transfer in journey.transfers],
         "operation_confirmed": False,
     }
 
 
-def _serialize_leg(leg: ScheduledLeg, catalog: StopCatalog) -> dict[str, Any]:
+def _serialize_leg(
+    leg: ScheduledLeg,
+    catalog: StopCatalog,
+    planner: LocalGtfsSchedulePlanner,
+) -> dict[str, Any]:
     from_stop = catalog.get_stop(leg.from_stop_id)
     to_stop = catalog.get_stop(leg.to_stop_id)
     return {
@@ -397,6 +617,14 @@ def _serialize_leg(leg: ScheduledLeg, catalog: StopCatalog) -> dict[str, Any]:
         "departure_time": leg.departure_time,
         "arrival_time": leg.arrival_time,
         "duration_seconds": leg.duration_seconds,
+        **_serialize_route_and_path(
+            planner,
+            route_id=leg.route_id,
+            trip_id=leg.trip_id,
+            from_stop_id=leg.from_stop_id,
+            to_stop_id=leg.to_stop_id,
+            departure_time=leg.departure_time,
+        ),
     }
 
 

@@ -5,18 +5,24 @@ Loading and warming the snapshot takes about a minute and a lot of memory, so
 the planner is built once per module.
 """
 
+import asyncio
+import gzip
 import math
 import os
 import time
 from datetime import date
 from pathlib import Path
 
+import httpx2
 import pytest
 
+from bvg_radar.planning import api
 from bvg_radar.planning.local_gtfs import LocalGtfsSchedulePlanner
 from bvg_radar.planning.stations import build_station_directory
 
 SNAPSHOT_DIRECTORY = Path(__file__).resolve().parents[1] / "data" / "gtfs-static" / "GTFS"
+MANIFEST_PATH = SNAPSHOT_DIRECTORY.parent / "manifest.json"
+STATIONS_GZIP_BUDGET_BYTES = 1_500_000
 SERVICE_DATE = date(2026, 12, 15)
 NOLLENDORFPLATZ = "de:11000:900056102"
 ALEXANDERPLATZ = "de:11000:900100003"
@@ -98,3 +104,43 @@ def test_station_query_p95_under_two_seconds(
 
     assert p95 <= P95_BUDGET_SECONDS
     assert "U2" in direct_route_names
+
+
+def test_stations_payload_under_budget(
+    planner: LocalGtfsSchedulePlanner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Reuse the module's warmed planner instead of loading the snapshot again.
+    monkeypatch.setattr(api, "LocalGtfsSchedulePlanner", lambda directory: planner)
+    app = api.create_planner_app(SNAPSHOT_DIRECTORY, MANIFEST_PATH)
+
+    async def fetch() -> httpx2.Response:
+        transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx2.AsyncClient(
+            transport=transport, base_url="http://planner.test"
+        ) as client:
+            return await client.get(
+                "/api/planner/stations", headers={"Accept-Encoding": "gzip"}
+            )
+
+    started = time.perf_counter()
+    response = asyncio.run(fetch())
+    elapsed = time.perf_counter() - started
+
+    assert response.status_code == 200
+    assert response.headers["content-encoding"] == "gzip"
+    body = response.content
+    compressed_size = len(gzip.compress(body))
+    stations = {station["station_id"]: station for station in response.json()["stations"]}
+    print(
+        f"\n/stations: {len(stations)} stations, raw={len(body)} bytes, "
+        f"gzip={compressed_size} bytes (budget {STATIONS_GZIP_BUDGET_BYTES}), "
+        f"wire={response.headers.get('content-length')} bytes, first call {elapsed:.2f}s"
+    )
+
+    assert compressed_size <= STATIONS_GZIP_BUDGET_BYTES
+    nollendorfplatz_lines = stations[NOLLENDORFPLATZ]["lines"]
+    assert {"short_name": "U2", "mode": "u_bahn"} in [
+        {"short_name": line["short_name"], "mode": line["mode"]}
+        for line in nollendorfplatz_lines
+    ]

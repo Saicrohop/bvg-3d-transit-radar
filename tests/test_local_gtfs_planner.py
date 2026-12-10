@@ -540,6 +540,96 @@ def test_looping_trip_returns_only_its_best_direct_segment(tmp_path: Path) -> No
     assert loop_journeys[0].arrival_time == "08:40:00"
 
 
+def _add_path_trips(gtfs_directory: Path) -> None:
+    with (gtfs_directory / "trips.txt").open("a", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(
+            stream,
+            fieldnames=["route_id", "service_id", "trip_id", "trip_headsign", "direction_id"],
+        )
+        writer.writerows(
+            [
+                {"route_id": "R1", "service_id": "WEEKDAY", "trip_id": "path", "trip_headsign": "Path", "direction_id": "0"},
+                {"route_id": "R1", "service_id": "WEEKDAY", "trip_id": "path-loop", "trip_headsign": "Loop", "direction_id": "0"},
+            ]
+        )
+    with (gtfs_directory / "stop_times.txt").open("a", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(
+            stream,
+            fieldnames=["trip_id", "stop_id", "stop_headsign", "stop_sequence", "arrival_time", "departure_time", "pickup_type", "drop_off_type"],
+        )
+        rows = [
+            ("path", "S1", 1, "24:00:00", "24:05:00"),
+            ("path", "S2", 2, "24:10:00", "24:11:00"),
+            ("path", "S3", 3, "24:20:00", "24:21:00"),
+            ("path-loop", "S1", 1, "07:00:00", "07:01:00"),
+            ("path-loop", "S2", 2, "07:10:00", "07:11:00"),
+            ("path-loop", "S1", 3, "07:20:00", "07:21:00"),
+            ("path-loop", "S2", 4, "07:30:00", "07:31:00"),
+        ]
+        writer.writerows(
+            {"trip_id": trip, "stop_id": stop, "stop_sequence": str(sequence), "arrival_time": arrival, "departure_time": departure, "pickup_type": "0", "drop_off_type": "0"}
+            for trip, stop, sequence, arrival, departure in rows
+        )
+
+
+def test_scheduled_path_includes_endpoints_in_sequence_order(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _add_path_trips(gtfs_directory)
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    path = planner.scheduled_path(
+        trip_id="path", from_stop_id="S1", to_stop_id="S3", departure_time="24:05:00"
+    )
+
+    assert [p.stop_id for p in path] == ["S1", "S2", "S3"]
+    assert [p.stop_name for p in path] == [
+        "Start Platform",
+        "Destination Platform",
+        "Transfer Platform",
+    ]
+    assert [(p.lat, p.lon) for p in path] == [(52.5, 13.4), (None, None), (None, None)]
+    assert [p.arrival_time for p in path] == ["24:00:00", "24:10:00", "24:20:00"]
+    assert [p.departure_time for p in path] == ["24:05:00", "24:11:00", "24:21:00"]
+
+
+def test_scheduled_path_on_loop_trip_uses_matching_departure(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _add_path_trips(gtfs_directory)
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    path = planner.scheduled_path(
+        trip_id="path-loop", from_stop_id="S1", to_stop_id="S2", departure_time="07:21:00"
+    )
+
+    assert [p.departure_time for p in path] == ["07:21:00", "07:31:00"]
+    assert [p.stop_id for p in path] == ["S1", "S2"]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"trip_id": "nope", "from_stop_id": "S1", "to_stop_id": "S3", "departure_time": "24:05:00"},
+        {"trip_id": "path", "from_stop_id": "nope", "to_stop_id": "S3", "departure_time": "24:05:00"},
+        {"trip_id": "path", "from_stop_id": "S1", "to_stop_id": "nope", "departure_time": "24:05:00"},
+        {"trip_id": "path", "from_stop_id": "S1", "to_stop_id": "S3", "departure_time": "24:06:00"},
+        {"trip_id": "path", "from_stop_id": "S3", "to_stop_id": "S1", "departure_time": "24:21:00"},
+        {"trip_id": "", "from_stop_id": "S1", "to_stop_id": "S3", "departure_time": "24:05:00"},
+        {"trip_id": "path", "from_stop_id": " ", "to_stop_id": "S3", "departure_time": "24:05:00"},
+        {"trip_id": "path", "from_stop_id": "S1", "to_stop_id": "", "departure_time": "24:05:00"},
+        {"trip_id": "path", "from_stop_id": "S1", "to_stop_id": "S3", "departure_time": ""},
+    ],
+)
+def test_scheduled_path_unknown_trip_or_stop_raises_value_error(
+    tmp_path: Path, arguments: dict[str, str]
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _add_path_trips(gtfs_directory)
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    with pytest.raises(ValueError):
+        planner.scheduled_path(**arguments)
+
+
 def test_route_specific_prohibition_overrides_generic_timed_rule(tmp_path: Path) -> None:
     gtfs_directory = _write_gtfs(tmp_path / "GTFS")
     _write_transfers(

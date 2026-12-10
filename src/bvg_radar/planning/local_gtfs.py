@@ -104,6 +104,16 @@ class ScheduledLeg:
 
 
 @dataclass(frozen=True, slots=True)
+class ScheduledPathStop:
+    stop_id: str
+    stop_name: str
+    lat: float | None
+    lon: float | None
+    arrival_time: str
+    departure_time: str
+
+
+@dataclass(frozen=True, slots=True)
 class ScheduledTransfer:
     from_stop_id: str
     from_stop_name: str
@@ -556,6 +566,75 @@ class LocalGtfsSchedulePlanner:
             if self._trip_time_index is None:
                 raise LocalGtfsDataError("The local stop-time index was not initialized")
             return self._stop_time_index, self._trip_time_index
+
+    def scheduled_path(
+        self,
+        *,
+        trip_id: str,
+        from_stop_id: str,
+        to_stop_id: str,
+        departure_time: str,
+    ) -> tuple[ScheduledPathStop, ...]:
+        """List the scheduled stops a trip passes between boarding and alighting.
+
+        The boarding event is the one at `from_stop_id` whose formatted
+        departure equals `departure_time`; the path ends at the first later
+        event at `to_stop_id`. Both endpoints are included.
+        """
+        for name, value in (
+            ("trip_id", trip_id),
+            ("from_stop_id", from_stop_id),
+            ("to_stop_id", to_stop_id),
+            ("departure_time", departure_time),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty text")
+        trip_index = self._trip_index_by_id.get(trip_id)
+        if trip_index is None:
+            raise ValueError(f"Unknown GTFS trip_id: {trip_id}")
+        from_index = self._stop_index_by_id.get(from_stop_id)
+        if from_index is None:
+            raise ValueError(f"Unknown GTFS stop_id: {from_stop_id}")
+        to_index = self._stop_index_by_id.get(to_stop_id)
+        if to_index is None:
+            raise ValueError(f"Unknown GTFS stop_id: {to_stop_id}")
+
+        _, trip_events = self._ensure_stop_time_index()
+        start = trip_events.trip_offsets[trip_index]
+        end = trip_events.trip_offsets[trip_index + 1]
+        stop_indexes = trip_events.stop_indexes
+        board_event = next(
+            (
+                event
+                for event in range(start, end)
+                if stop_indexes[event] == from_index
+                and _format_gtfs_time(trip_events.departure_seconds[event]) == departure_time
+            ),
+            None,
+        )
+        if board_event is None:
+            raise ValueError("No scheduled boarding matches the trip, stop and departure time")
+        alight_event = next(
+            (event for event in range(board_event + 1, end) if stop_indexes[event] == to_index),
+            None,
+        )
+        if alight_event is None:
+            raise ValueError("The trip does not reach to_stop_id after boarding")
+
+        path: list[ScheduledPathStop] = []
+        for event in range(board_event, alight_event + 1):
+            stop = self._stops_by_index[stop_indexes[event]]
+            path.append(
+                ScheduledPathStop(
+                    stop_id=stop.stop_id,
+                    stop_name=stop.name,
+                    lat=stop.lat,
+                    lon=stop.lon,
+                    arrival_time=_format_gtfs_time(trip_events.arrival_seconds[event]),
+                    departure_time=_format_gtfs_time(trip_events.departure_seconds[event]),
+                )
+            )
+        return tuple(path)
 
 
     def find_next_scheduled_departures(

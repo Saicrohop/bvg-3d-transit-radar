@@ -11,6 +11,7 @@ export const de: Partial<Record<MessageKey, string>> = {
   today: 'Heute',
   tomorrow: 'Morgen',
   findJourneys: 'Verbindungen suchen',
+  scheduledTimes: 'Fahrplanzeiten',
   searching: 'Suche läuft…',
   searchStation: 'Haltestelle suchen',
   noStationMatch: 'Keine Haltestelle passt zu deiner Suche.',
@@ -30,6 +31,7 @@ export const de: Partial<Record<MessageKey, string>> = {
   nowOutOfCoverage: 'Die aktuelle Zeit liegt außerhalb des verfügbaren Fahrplans, der bis {date} reicht.',
   plannerUnavailable:
     'Der lokale Planer ist nicht erreichbar. Läuft er auf dem Computer und ist er per USB verbunden?',
+  searchFailed: 'Der Planer konnte diese Suche nicht beantworten. Versuche es erneut.',
   unsupportedService: 'Dieser Dienst hat keinen festen Fahrplan und kann hier nicht geplant werden.',
   scheduleUnavailable: 'Es ist kein Fahrplanstand verfügbar. Aktualisiere den Stand und versuche es erneut.',
   platform: 'Gleis {platform}',

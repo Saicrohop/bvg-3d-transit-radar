@@ -1,5 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { AppState } from 'react-native';
 import { PlanJourneyScreen } from '../PlanJourneyScreen';
 import { PlannerApiError } from '../../api/plannerClient';
 import { I18nProvider } from '../../i18n';
@@ -74,6 +75,17 @@ async function pickStation(field: 'From' | 'To', station: Station) {
 async function chooseRoute(origin = NOLLENDORF, destination = ALEXANDER) {
   await pickStation('From', origin);
   await pickStation('To', destination);
+}
+
+const PLANNER_UNAVAILABLE = 'The local planner is unavailable. Is it running on the computer and connected over USB?';
+const SEARCH_FAILED = 'The planner could not answer this search. Try again.';
+
+function renderWithClient(client: { getStations: jest.Mock; planStationJourneys: jest.Mock }) {
+  render(
+    <I18nProvider locale="en">
+      <PlanJourneyScreen client={client} onOpenJourney={jest.fn()} />
+    </I18nProvider>,
+  );
 }
 
 function findButton() {
@@ -242,7 +254,8 @@ describe('PlanJourneyScreen', () => {
     fireEvent.press(screen.getByRole('button', { name: 'From' }));
     expect(await screen.findByText('The station list is not available right now.')).toBeTruthy();
 
-    fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    const retries = screen.getAllByRole('button', { name: 'Try again' });
+    fireEvent.press(retries[retries.length - 1]);
 
     expect(await screen.findByText(ZOO.name)).toBeTruthy();
     expect(failingClient.getStations).toHaveBeenCalledTimes(2);
@@ -271,7 +284,6 @@ describe('PlanJourneyScreen', () => {
     ],
     ['unsupported_frequency_service', 'This service has no fixed timetable and cannot be planned here.'],
     ['snapshot_unavailable', 'No schedule snapshot is available. Update the snapshot and try again.'],
-    ['invalid_request', 'The local planner is unavailable. Is it running on the computer and connected over USB?'],
   ])('maps the %s error to its message', async (code, message) => {
     const { client } = setup();
     client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError(code, 'server text', 400));
@@ -299,5 +311,178 @@ describe('PlanJourneyScreen', () => {
     expect(await screen.findByText('Direct journeys')).toBeTruthy();
     expect(client.planStationJourneys).toHaveBeenCalledTimes(2);
     expect(client.planStationJourneys.mock.calls[1][0]).toEqual(client.planStationJourneys.mock.calls[0][0]);
+  });
+
+  it.each(['internal_error', 'invalid_response', 'request_failed', 'invalid_request', 'something_new'])(
+    'shows the generic search failure with a retry for %s',
+    async (code) => {
+      const { client } = setup();
+      client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError(code, 'server text', 500));
+      await chooseRoute();
+
+      fireEvent.press(findButton());
+
+      expect(await screen.findByText(SEARCH_FAILED)).toBeTruthy();
+      expect(screen.queryByText(PLANNER_UNAVAILABLE)).toBeNull();
+      fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByText('Direct journeys')).toBeTruthy();
+      expect(client.planStationJourneys).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('reloads the station list and shows the generic message when a station is not found', async () => {
+    const { client } = setup();
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError('stop_not_found', 'Stop not found', 404));
+    await chooseRoute();
+
+    fireEvent.press(findButton());
+
+    expect(await screen.findByText(SEARCH_FAILED)).toBeTruthy();
+    expect(client.getStations).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a station-list failure on the plan screen with a retry, without opening the picker', async () => {
+    const client = {
+      getStations: jest
+        .fn()
+        .mockRejectedValueOnce(new PlannerApiError('network_unavailable', 'offline', 0))
+        .mockResolvedValueOnce(stationsResponse),
+      planStationJourneys: jest.fn(),
+    };
+    renderWithClient(client);
+
+    expect(await screen.findByText(PLANNER_UNAVAILABLE)).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('button', { name: 'Other time' })).toBeTruthy();
+    expect(screen.queryByText(PLANNER_UNAVAILABLE)).toBeNull();
+    expect(client.getStations).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries the station list automatically with a growing delay while the planner warms up', async () => {
+    const offline = new PlannerApiError('network_unavailable', 'offline', 0);
+    const client = {
+      getStations: jest
+        .fn()
+        .mockRejectedValueOnce(offline)
+        .mockRejectedValueOnce(offline)
+        .mockResolvedValueOnce(stationsResponse),
+      planStationJourneys: jest.fn(),
+    };
+    renderWithClient(client);
+    expect(await screen.findByText(PLANNER_UNAVAILABLE)).toBeTruthy();
+
+    await act(async () => {
+      jest.advanceTimersByTime(1_999);
+    });
+    expect(client.getStations).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(client.getStations).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      jest.advanceTimersByTime(3_999);
+    });
+    expect(client.getStations).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      jest.advanceTimersByTime(1);
+    });
+    expect(client.getStations).toHaveBeenCalledTimes(3);
+    expect(await screen.findByRole('button', { name: 'Other time' })).toBeTruthy();
+    expect(screen.queryByText(PLANNER_UNAVAILABLE)).toBeNull();
+  });
+
+  it('stops retrying automatically after about 90 seconds but keeps the manual retry', async () => {
+    const client = {
+      getStations: jest.fn().mockRejectedValue(new PlannerApiError('network_unavailable', 'offline', 0)),
+      planStationJourneys: jest.fn(),
+    };
+    renderWithClient(client);
+    expect(await screen.findByText(PLANNER_UNAVAILABLE)).toBeTruthy();
+
+    for (let second = 0; second < 300; second += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(1_000);
+      });
+    }
+    const automaticCalls = client.getStations.mock.calls.length;
+    expect(automaticCalls).toBeGreaterThan(4);
+    expect(automaticCalls).toBeLessThan(10);
+
+    fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    expect(client.getStations).toHaveBeenCalledTimes(automaticCalls + 1);
+  });
+
+  it('reloads the station list when a journey response comes from another snapshot', async () => {
+    const { client } = setup();
+    client.planStationJourneys.mockResolvedValueOnce({
+      ...directJourneyFixture,
+      snapshot: { ...directJourneyFixture.snapshot, schedule_hash: 'ffffffff' },
+    });
+    await chooseRoute();
+
+    fireEvent.press(findButton());
+
+    expect(await screen.findByText('Direct journeys')).toBeTruthy();
+    expect(client.getStations).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not reload the station list when the journey snapshot matches', async () => {
+    const { client } = setup();
+    await chooseRoute();
+
+    fireEvent.press(findButton());
+
+    expect(await screen.findByText('Direct journeys')).toBeTruthy();
+    expect(client.getStations).toHaveBeenCalledTimes(1);
+  });
+
+  it('reloads the station list when the app becomes active, at most once per 10 minutes', async () => {
+    const listeners: ((state: string) => void)[] = [];
+    // Swapped by hand: restoring a spy would also drop the preset's own AppState mock.
+    const original = AppState.addEventListener;
+    AppState.addEventListener = ((_: string, listener: (state: string) => void) => {
+      listeners.push(listener);
+      return { remove: jest.fn() };
+    }) as never;
+    try {
+      const { client } = setup();
+      expect(await screen.findByRole('button', { name: 'Other time' })).toBeTruthy();
+      const becomeActive = async () => {
+        await act(async () => {
+          listeners.forEach((listener) => listener('active'));
+        });
+      };
+
+      await becomeActive();
+      expect(client.getStations).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        jest.advanceTimersByTime(10 * 60_000);
+      });
+      await becomeActive();
+      expect(client.getStations).toHaveBeenCalledTimes(2);
+
+      await becomeActive();
+      expect(client.getStations).toHaveBeenCalledTimes(2);
+    } finally {
+      AppState.addEventListener = original;
+    }
+  });
+
+  it('offers a retry on the out-of-coverage alert that reloads the station list', async () => {
+    jest.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+    const { client } = setup();
+    expect(await screen.findByText(/outside the available schedule/)).toBeTruthy();
+
+    fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+
+    await act(async () => {});
+    expect(client.getStations).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a localized "Scheduled times" subtitle under the title', () => {
+    setup();
+    expect(screen.getByText('Scheduled times')).toBeTruthy();
   });
 });

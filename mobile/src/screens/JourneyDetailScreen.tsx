@@ -15,7 +15,10 @@ export type JourneyDetailScreenProps = {
   onBack(): void;
 };
 
-/** Route map on the upper half, scrollable stop timeline below. No location features. */
+/**
+ * Route map on the upper half, a fixed schedule notice, then the scrollable
+ * stop timeline. No location features.
+ */
 export function JourneyDetailScreen({ item, snapshot, onBack }: JourneyDetailScreenProps) {
   const { t } = useI18n();
   const legs = useMemo(() => journeyItemToMapLegs(item), [item]);
@@ -28,8 +31,11 @@ export function JourneyDetailScreen({ item, snapshot, onBack }: JourneyDetailScr
       <View style={styles.mapHalf}>
         <RouteMap legs={legs} />
       </View>
-      <ScrollView style={styles.details} contentContainerStyle={styles.detailsContent}>
+      {/* Outside the ScrollView so the uncertainty notice never scrolls away. */}
+      <View style={styles.notice}>
         <ScheduleNotice snapshot={snapshot} compact={false} />
+      </View>
+      <ScrollView style={styles.details} contentContainerStyle={styles.detailsContent}>
         <StopTimeline item={item} />
       </ScrollView>
     </View>
@@ -41,6 +47,7 @@ const styles = StyleSheet.create({
   back: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 16, alignSelf: 'flex-start' },
   backText: { color: '#F2F7F8', fontSize: 16, fontWeight: '600' },
   mapHalf: { flex: 1 },
+  notice: { paddingHorizontal: 16, paddingTop: 12 },
   details: { flex: 1 },
   detailsContent: { padding: 16, gap: 16 },
 });

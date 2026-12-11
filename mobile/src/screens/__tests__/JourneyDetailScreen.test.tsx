@@ -77,6 +77,22 @@ describe('JourneyDetailScreen', () => {
     expect(screen.getByText(`Schedule snapshot ${snapshot.schedule_hash} · 2026-10-18`)).toBeTruthy();
   });
 
+  it('keeps the schedule notice outside the scrolling timeline', () => {
+    renderDetail(transferItem);
+    const typesAbove = (text: string) => {
+      const types: string[] = [];
+      for (let node = screen.getByText(text).parent; node; node = node.parent) {
+        if (typeof node.type === 'string') types.push(node.type);
+      }
+      return types;
+    };
+    expect(typesAbove('A departure is scheduled, but we cannot confirm the service is running.')).not.toContain(
+      'RCTScrollView',
+    );
+    // The stop timeline itself still scrolls.
+    expect(typesAbove('U Bülowstraße')).toContain('RCTScrollView');
+  });
+
   it('falls back to boarding and alighting stops when path stops are missing', () => {
     renderDetail({ kind: 'direct', journey: { ...directJourneyFixture.direct_journeys[0] } });
     expect(screen.getByText('U Nollendorfplatz (Berlin)')).toBeTruthy();

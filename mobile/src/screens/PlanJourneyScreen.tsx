@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { PlannerApiError } from '../api/plannerClient';
 import type { PlannerClient } from '../api/plannerClient';
 import { DepartureChooser, type DepartureChoice } from '../components/DepartureChooser';
@@ -26,10 +26,28 @@ type SearchError = { key: MessageKey; withCoverageDate: boolean; retryable: bool
 type SearchResult = { response: JourneySearchResponse; departureAfter: string };
 
 const DIRECT_LIMIT = 5;
+/** Automatic station-list retries after a failure: about 90 s, the planner's warm-up time. */
+const STATION_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 30_000, 30_000];
+/** Returning to the app reloads the station list at most this often. */
+const STATION_REFRESH_INTERVAL_MS = 10 * 60_000;
+
+function errorCode(error: unknown): string | null {
+  return error instanceof PlannerApiError ? error.code : null;
+}
+
+function stationsErrorKey(error: unknown): MessageKey {
+  switch (errorCode(error)) {
+    case 'network_unavailable':
+      return 'plannerUnavailable';
+    case 'snapshot_unavailable':
+      return 'scheduleUnavailable';
+    default:
+      return 'stationsUnavailable';
+  }
+}
 
 function searchError(error: unknown): SearchError {
-  const code = error instanceof PlannerApiError ? error.code : null;
-  switch (code) {
+  switch (errorCode(error)) {
     case 'service_date_out_of_coverage':
       return { key: 'outOfCoverage', withCoverageDate: true, retryable: false };
     case 'network_unavailable':
@@ -39,7 +57,8 @@ function searchError(error: unknown): SearchError {
     case 'snapshot_unavailable':
       return { key: 'scheduleUnavailable', withCoverageDate: false, retryable: false };
     default:
-      return { key: 'plannerUnavailable', withCoverageDate: false, retryable: false };
+      // internal_error, invalid_response, request_failed, invalid_request, stop_not_found, unknown codes.
+      return { key: 'searchFailed', withCoverageDate: false, retryable: true };
   }
 }
 
@@ -54,7 +73,7 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
   const now = useNow();
 
   const [stationList, setStationList] = useState<StationListResponse | null>(null);
-  const [stationsError, setStationsError] = useState(false);
+  const [stationsError, setStationsError] = useState<MessageKey | null>(null);
   const [origin, setOrigin] = useState<Station | undefined>();
   const [destination, setDestination] = useState<Station | undefined>();
   const [departure, setDeparture] = useState<DepartureChoice>({ kind: 'now' });
@@ -63,26 +82,52 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
   const [error, setError] = useState<SearchError | null>(null);
   const requestSeq = useRef(0);
   const stationsSeq = useRef(0);
+  const stationsRetryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const lastStationsLoad = useRef(0);
 
-  const loadStations = useCallback(() => {
-    const seq = ++stationsSeq.current;
-    setStationsError(false);
-    client.getStations().then(
-      (response) => {
-        if (stationsSeq.current === seq) setStationList(response);
-      },
-      () => {
-        if (stationsSeq.current === seq) setStationsError(true);
-      },
-    );
-  }, [client]);
+  /** Loads the station list; after a failure, retries on its own with a growing delay. */
+  const loadStations = useCallback(
+    (attempt = 0) => {
+      const seq = ++stationsSeq.current;
+      clearTimeout(stationsRetryTimer.current);
+      lastStationsLoad.current = Date.now();
+      setStationsError(null);
+      client.getStations().then(
+        (response) => {
+          if (stationsSeq.current === seq) setStationList(response);
+        },
+        (caught: unknown) => {
+          if (stationsSeq.current !== seq) return;
+          setStationsError(stationsErrorKey(caught));
+          const delay = STATION_RETRY_DELAYS_MS[attempt];
+          if (delay !== undefined) {
+            stationsRetryTimer.current = setTimeout(() => loadStations(attempt + 1), delay);
+          }
+        },
+      );
+    },
+    [client],
+  );
+  /** A manual retry always starts a fresh automatic-retry window. */
+  const retryStations = useCallback(() => loadStations(0), [loadStations]);
 
   useEffect(() => {
     loadStations();
     return () => {
-      // Ignore a station response that arrives after unmount.
+      // Ignore a station response that arrives after unmount, and stop retrying.
       stationsSeq.current += 1;
+      clearTimeout(stationsRetryTimer.current);
     };
+  }, [loadStations]);
+
+  useEffect(() => {
+    // The server may have switched snapshots while the app was in the background.
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && Date.now() - lastStationsLoad.current >= STATION_REFRESH_INTERVAL_MS) {
+        loadStations();
+      }
+    });
+    return () => subscription.remove();
   }, [loadStations]);
 
   useEffect(
@@ -144,9 +189,17 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
     setSearching(true);
     try {
       const response = await client.planStationJourneys(request);
-      if (requestSeq.current === seq) setResult({ response, departureAfter });
+      if (requestSeq.current === seq) {
+        setResult({ response, departureAfter });
+        // The journey came from another snapshot than the station list: refresh the list.
+        if (response.snapshot.schedule_hash !== stationList?.snapshot.schedule_hash) loadStations();
+      }
     } catch (caught) {
-      if (requestSeq.current === seq) setError(searchError(caught));
+      if (requestSeq.current === seq) {
+        setError(searchError(caught));
+        // A station the server no longer knows means the station list is stale.
+        if (errorCode(caught) === 'stop_not_found') loadStations();
+      }
     } finally {
       if (requestSeq.current === seq) setSearching(false);
     }
@@ -170,6 +223,18 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
           <View style={styles.brandMark} />
           <Text accessibilityRole="header" style={styles.brand}>BERLIN PULSE</Text>
         </View>
+        <Text style={styles.subtitle}>{t('scheduledTimes')}</Text>
+
+        {stationList === null && stationsError ? (
+          <View style={styles.errorBox}>
+            <Text accessibilityRole="alert" style={styles.alert}>
+              {t(stationsError)}
+            </Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('retry')} onPress={retryStations} style={styles.retry}>
+              <Text style={styles.retryText}>{t('retry')}</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         <View style={styles.formCard}>
           <View style={styles.stationRow}>
@@ -177,8 +242,8 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
               <StationPicker
                 label={t('from')}
                 stations={stations}
-                loadError={stationsError}
-                onRetry={loadStations}
+                loadError={stationsError !== null}
+                onRetry={retryStations}
                 selected={origin}
                 onSelect={(station) => {
                   invalidate();
@@ -188,8 +253,8 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
               <StationPicker
                 label={t('to')}
                 stations={stations}
-                loadError={stationsError}
-                onRetry={loadStations}
+                loadError={stationsError !== null}
+                onRetry={retryStations}
                 selected={destination}
                 onSelect={(station) => {
                   invalidate();
@@ -215,9 +280,15 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
           ) : null}
 
           {nowOutOfCoverage && coverage ? (
-            <Text accessibilityRole="alert" style={styles.alert}>
-              {t('nowOutOfCoverage', { date: formatDate(coverage.max) })}
-            </Text>
+            <View style={styles.errorBox}>
+              <Text accessibilityRole="alert" style={styles.alert}>
+                {t('nowOutOfCoverage', { date: formatDate(coverage.max) })}
+              </Text>
+              {/* The planner may have a newer snapshot by now. */}
+              <Pressable accessibilityRole="button" accessibilityLabel={t('retry')} onPress={retryStations} style={styles.retry}>
+                <Text style={styles.retryText}>{t('retry')}</Text>
+              </Pressable>
+            </View>
           ) : null}
 
           <Pressable
@@ -271,6 +342,7 @@ const styles = StyleSheet.create({
   brandRow: { alignItems: 'center', flexDirection: 'row', gap: 9 },
   brandMark: { backgroundColor: '#b8ff52', borderRadius: 3, height: 12, width: 12 },
   brand: { color: '#f3fff7', fontSize: 13, fontWeight: '900', letterSpacing: 1.6 },
+  subtitle: { color: '#C8D3D5', fontSize: 13, marginTop: -8 },
   formCard: { gap: 14 },
   stationRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stationFields: { flex: 1, gap: 8 },

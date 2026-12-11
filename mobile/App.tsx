@@ -31,7 +31,11 @@ export default function App() {
     <I18nProvider>
       <View style={styles.root}>
         {/* The planning screen stays mounted so its form and results survive the detail view. */}
-        <View style={onDetail ? styles.hidden : styles.fill}>
+        <View
+          style={onDetail ? styles.hidden : styles.fill}
+          accessibilityElementsHidden={onDetail}
+          importantForAccessibility={onDetail ? 'no-hide-descendants' : 'auto'}
+        >
           <PlanJourneyScreen
             client={plannerClient}
             onOpenJourney={(item, snapshot) => setCurrent({ screen: 'detail', item, snapshot })}

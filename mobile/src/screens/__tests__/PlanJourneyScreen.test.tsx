@@ -114,6 +114,27 @@ describe('PlanJourneyScreen', () => {
     );
   });
 
+  it('keeps the schedule notice in a fixed footer outside the scrolling results', async () => {
+    setup();
+    await chooseRoute();
+    fireEvent.press(findButton());
+    expect(await screen.findByText('Direct journeys')).toBeTruthy();
+
+    const notice = screen.getByText('A departure is scheduled, but we cannot confirm the service is running.');
+    const ancestorTypes: string[] = [];
+    for (let node = notice.parent; node; node = node.parent) {
+      if (typeof node.type === 'string') ancestorTypes.push(node.type);
+    }
+    expect(ancestorTypes).not.toContain('RCTScrollView');
+    // The results themselves still scroll.
+    const heading = screen.getByText('Direct journeys');
+    const headingAncestors: string[] = [];
+    for (let node = heading.parent; node; node = node.parent) {
+      if (typeof node.type === 'string') headingAncestors.push(node.type);
+    }
+    expect(headingAncestors).toContain('RCTScrollView');
+  });
+
   it('sends the chosen service date and time for "Other time"', async () => {
     const { client } = setup();
     await chooseRoute();

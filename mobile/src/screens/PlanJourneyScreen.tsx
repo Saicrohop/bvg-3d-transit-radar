@@ -85,6 +85,14 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
     };
   }, [loadStations]);
 
+  useEffect(
+    () => () => {
+      // Ignore a journey response that arrives after unmount.
+      requestSeq.current += 1;
+    },
+    [],
+  );
+
   /** Any change to the form supersedes the in-flight search and clears what is shown. */
   const invalidate = () => {
     requestSeq.current += 1;
@@ -245,16 +253,21 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
             onOpen={(item) => onOpenJourney(item, result.response.snapshot)}
           />
         ) : null}
-
-        {snapshot ? <ScheduleNotice snapshot={snapshot} compact /> : null}
       </ScrollView>
+      {/* Fixed footer: the uncertainty notice stays visible however long the results are. */}
+      {snapshot ? (
+        <View style={styles.footer}>
+          <ScheduleNotice snapshot={snapshot} compact />
+        </View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { backgroundColor: APP_BACKGROUND, flex: 1 },
-  content: { gap: 14, paddingHorizontal: 16, paddingTop: 24, paddingBottom: 32 },
+  content: { gap: 14, paddingHorizontal: 16, paddingTop: 24, paddingBottom: 16 },
+  footer: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 16 },
   brandRow: { alignItems: 'center', flexDirection: 'row', gap: 9 },
   brandMark: { backgroundColor: '#b8ff52', borderRadius: 3, height: 12, width: 12 },
   brand: { color: '#f3fff7', fontSize: 13, fontWeight: '900', letterSpacing: 1.6 },

@@ -114,6 +114,45 @@ A aprovação do design e dos limites de privacidade não equivale a liberação
 
 O usuário autorizou implementar e compilar a Etapa 2 GPS-free e, depois, testes/builds locais no AVD. O commit/push deste conjunto GPS-free foi solicitado explicitamente; isso não autoriza distribuir o APK nem iniciar etapas posteriores. Permanecem fora do escopo GPS, tracking, observações colaborativas, banco/migrations, GTFS-RT, chamadas BVG/VBB, acesso LAN/público e validação visual 3D. O launcher deve continuar vinculado somente a loopback.
 
+## 9. Teste físico e Etapa 2B (registro de 2026-12-10)
+
+Seção aditiva; não altera as decisões acima.
+
+### Teste em aparelho físico
+
+- Aparelho: Samsung SM-S918B, Android 17, arm64. APK instalado por USB; o planejador foi alcançado por `adb reverse tcp:8012 tcp:8012`. O caminho loopback foi verificado de ponta a ponta e o logcat ficou limpo.
+- A tela de resultado **com viagens não foi vista** no aparelho: o par de paradas escolhido não tinha serviço programado naquele horário. Essa falha de UX motivou a Etapa 2B.
+
+### Snapshot GTFS estático atualizado
+
+- Snapshot de 2026-12-10: prefixo sha256 do arquivo `16335f2d3fbb9dad`, calendário 2026-12-08..2027-12-11, instalado com `--skip-realtime-gate`.
+- Manifesto: `compatibility: {status: not_checked, reason: realtime_gate_skipped}`, porque o feed VBB GTFS-RT respondeu HTTP 403. Compatibilidade com o realtime **não foi verificada**.
+- Dois pathways com `traversal_time=0` passam a ser ignorados, como se o tempo estivesse ausente.
+
+### Etapa 2B
+
+Design: `docs/superpowers/specs/2026-12-10-mobile-usable-planner-design.md`.
+
+- Seletor de estação sobre lista fornecida pelo servidor (áreas de estação DHID, ~13,5 mil estações VBB, ~349 KB gzip) e escolha entre "Agora" e data/hora.
+- Contagem regressiva programada: somente hoje, ≤60 min, atualizada a cada 30 s, sem nunca sugerir operação ao vivo.
+- Mapa 2D nativo MapLibre (`@maplibre/maplibre-react-native` 11.5.2), com segmentos retos entre paradas programadas.
+- Idiomas en/de/pt; permissões de localização bloqueadas no manifesto; sem GPS, localização ou analytics.
+
+### Mudanças no planejador
+
+- A busca de sugestão mais cedo/de baldeação tem teto de horizonte de chegada de 4 h: `transfer_suggestion` nulo significa "sem sugestão em 4 h", não "sem rota".
+- Aquecimento do índice na partida do serviço: partida a frio ≈75 s; depois, p95 ≈0,37 s em consultas estação a estação.
+- Limitação conhecida: buscas sem rota de estações movimentadas para destinos rurais durante o dia podem levar 30–80 s. Acompanhamento: algoritmo tipo RAPTOR/CSA.
+
+### Carto: primeiro terceiro do app
+
+O telefone busca estilo e tiles do mapa-base diretamente em `basemaps.cartocdn.com`, o que expõe o IP do aparelho e a área do mapa visualizada. A atribuição "© OpenStreetMap contributors © CARTO" é exibida. O design pede registrar isso também no documento de governança da Etapa 0 (`2026-11-02-mobile-stage-0-governance.md`); esse arquivo é trabalho não rastreado de outra frente e não foi editado aqui. **O registro de governança está pendente com o responsável por esse arquivo.**
+
+### Pendente
+
+- Inspeção visual no aparelho pelo usuário (mapa, layout).
+- Verificação de permissões do APK mesclado e teste em aparelho do build da Etapa 2B; registrar após ocorrerem.
+
 ## Referências locais
 
 - Escopo de localização de passageiros: não autorizado neste commit; qualquer proposta futura exige decisão e aprovação formal separadas.

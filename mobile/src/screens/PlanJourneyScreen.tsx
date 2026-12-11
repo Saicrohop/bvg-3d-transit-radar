@@ -23,7 +23,7 @@ export type PlanJourneyScreenProps = {
 };
 
 type SearchError = { key: MessageKey; withCoverageDate: boolean; retryable: boolean };
-type SearchResult = { response: JourneySearchResponse; departureAfter: string };
+type SearchResult = { response: JourneySearchResponse; serviceDate: string; departureAfter: string };
 
 const DIRECT_LIMIT = 5;
 /** Automatic station-list retries after a failure: about 90 s, the planner's warm-up time. */
@@ -190,7 +190,7 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
     try {
       const response = await client.planStationJourneys(request);
       if (requestSeq.current === seq) {
-        setResult({ response, departureAfter });
+        setResult({ response, serviceDate, departureAfter });
         // The journey came from another snapshot than the station list: refresh the list.
         if (response.snapshot.schedule_hash !== stationList?.snapshot.schedule_hash) loadStations();
       }
@@ -320,6 +320,7 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
           <JourneyList
             response={result.response}
             now={now}
+            searchedServiceDate={result.serviceDate}
             searchedDepartureAfter={result.departureAfter}
             onOpen={(item) => onOpenJourney(item, result.response.snapshot)}
           />

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useI18n, type Translator } from '../i18n';
-import { departureCountdown, type Countdown } from '../time/berlinTime';
+import { departureCountdown, gtfsTimeToEpochMs, type Countdown } from '../time/berlinTime';
 import type {
   JourneySearchResponse,
   ScheduledJourney,
@@ -9,25 +9,49 @@ import type {
 } from '../types/planner';
 import { LineChip } from './LineChip';
 
-export type JourneyItem =
+export type JourneyItem = (
   | { kind: 'direct'; journey: ScheduledJourney }
-  | { kind: 'transfer'; suggestion: TransferSuggestion };
+  | { kind: 'transfer'; suggestion: TransferSuggestion }
+) & {
+  /** Service date of the search; day markers ("+1") are relative to it. Defaults to the journey's own date. */
+  searchedServiceDate?: string;
+};
 
 export type JourneyListProps = {
   response: JourneySearchResponse;
   now: Date;
+  /** The service date the screen searched for (YYYY-MM-DD). */
+  searchedServiceDate: string;
   /** The departure_after the screen searched for ("HH:MM" or "HH:MM:SS"). */
   searchedDepartureAfter: string;
   onOpen(item: JourneyItem): void;
 };
 
-/** GTFS times may pass 24:00:00; show HH:MM of the next day with a "+1" marker. */
-export function formatGtfsTime(time: string): string {
+function daysBetween(fromDate: string, toDate: string): number {
+  const utc = (date: string) => {
+    const [y, m, d] = date.split('-').map(Number);
+    return Date.UTC(y, m - 1, d);
+  };
+  return Math.round((utc(toDate) - utc(fromDate)) / 86_400_000);
+}
+
+/**
+ * GTFS times may pass 24:00:00; show HH:MM with a day marker ("+1") relative to
+ * `referenceDate` (the searched date). A night trip of the previous service date
+ * at 24:40 is 00:40 of the searched date, so it has no marker.
+ */
+export function formatGtfsTime(time: string, serviceDate?: string, referenceDate?: string): string {
   const [h, m] = time.split(':').map(Number);
   const pad = (n: number) => String(n).padStart(2, '0');
-  const days = Math.floor(h / 24);
+  const offset = serviceDate && referenceDate ? daysBetween(referenceDate, serviceDate) : 0;
+  const days = Math.floor(h / 24) + offset;
   const base = `${pad(h % 24)}:${pad(m)}`;
-  return days > 0 ? `${base} +${days}` : base;
+  if (days === 0) return base;
+  return days > 0 ? `${base} +${days}` : `${base} ${days}`;
+}
+
+function absoluteDeparture(j: ScheduledJourney): number {
+  return gtfsTimeToEpochMs(j.service_date, j.departure_time);
 }
 
 function countdownText(c: Countdown, t: Translator): string | null {
@@ -51,6 +75,8 @@ type CardProps = {
   chips: { name: string; mode: ScheduledJourney['route_mode']; color: string | null }[];
   headsign: string | null;
   platform: string | null | undefined;
+  serviceDate: string;
+  searchedServiceDate: string;
   departure: string;
   arrival: string;
   durationSeconds: number;
@@ -60,8 +86,8 @@ type CardProps = {
 
 function Card(p: CardProps) {
   const { t } = useI18n();
-  const dep = formatGtfsTime(p.departure);
-  const arr = formatGtfsTime(p.arrival);
+  const dep = formatGtfsTime(p.departure, p.serviceDate, p.searchedServiceDate);
+  const arr = formatGtfsTime(p.arrival, p.serviceDate, p.searchedServiceDate);
   const duration = t('durationMinutes', { minutes: Math.round(p.durationSeconds / 60) });
   const platform = p.platform ? t('platform', { platform: p.platform }) : null;
   const text = countdownText(p.countdown, t);
@@ -98,9 +124,10 @@ function Card(p: CardProps) {
   );
 }
 
-export function JourneyList({ response, now, searchedDepartureAfter, onOpen }: JourneyListProps) {
+export function JourneyList({ response, now, searchedServiceDate, searchedDepartureAfter, onOpen }: JourneyListProps) {
   const { t } = useI18n();
-  const direct = [...response.direct_journeys].sort((a, b) => a.departure_time.localeCompare(b.departure_time));
+  // Before 06:00 the list may mix the previous service date's night trips with today's.
+  const direct = [...response.direct_journeys].sort((a, b) => absoluteDeparture(a) - absoluteDeparture(b));
   const suggestion =
     response.transfer_suggestion && response.transfer_suggestion.legs.length > 1
       ? response.transfer_suggestion
@@ -111,11 +138,13 @@ export function JourneyList({ response, now, searchedDepartureAfter, onOpen }: J
       chips={suggestion.legs.map((l) => ({ name: l.route_short_name ?? '?', mode: l.route_mode, color: l.route_color }))}
       headsign={null}
       platform={suggestion.legs[0].from_platform_code}
+      serviceDate={suggestion.service_date}
+      searchedServiceDate={searchedServiceDate}
       departure={suggestion.departure_time}
       arrival={suggestion.arrival_time}
       durationSeconds={suggestion.duration_seconds}
       countdown={departureCountdown(now, suggestion.service_date, suggestion.departure_time)}
-      onPress={() => onOpen({ kind: 'transfer', suggestion })}
+      onPress={() => onOpen({ kind: 'transfer', suggestion, searchedServiceDate })}
     />
   ) : null;
 
@@ -143,21 +172,22 @@ export function JourneyList({ response, now, searchedDepartureAfter, onOpen }: J
           chips={[{ name: j.route_short_name ?? '?', mode: j.route_mode, color: j.route_color }]}
           headsign={j.trip_headsign}
           platform={j.origin_platform_code}
+          serviceDate={j.service_date}
+          searchedServiceDate={searchedServiceDate}
           departure={j.departure_time}
           arrival={j.arrival_time}
           durationSeconds={j.duration_seconds}
           countdown={departureCountdown(now, j.service_date, j.departure_time)}
-          onPress={() => onOpen({ kind: 'direct', journey: j })}
+          onPress={() => onOpen({ kind: 'direct', journey: j, searchedServiceDate })}
         />
       ))}
+      {/* Without a multi-leg suggestion nothing is said: a null suggestion only covers 4 hours. */}
       {suggestion ? (
         <>
           <Text style={styles.heading}>{t('transferSuggestion')}</Text>
           {suggestionCard}
         </>
-      ) : (
-        <Text style={styles.message}>{t('transferSuggestionNote')}</Text>
-      )}
+      ) : null}
     </View>
   );
 }

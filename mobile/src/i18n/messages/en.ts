@@ -21,10 +21,9 @@ export const en = {
   departsInA11y: 'departs in {minutes} minutes, scheduled time',
   directJourneys: 'Direct journeys',
   transferSuggestion: 'One suggestion with a transfer, not a complete list',
-  transferSuggestionNote:
-    'No suggestion with a transfer was found within 4 hours. This does not mean there is no route.',
   noDirectButTransfer: 'No direct journey. One suggestion with a transfer:',
-  noJourneys: 'No scheduled journey between these stations after {time}. This does not indicate a cancellation.',
+  noJourneys:
+    'No direct journey after {time}, and no transfer suggestion arriving within 4 hours. This does not mean there is no route or that a service is cancelled.',
   outOfCoverage: 'The schedule available runs until {date}. Update the snapshot to search this date.',
   nowOutOfCoverage: 'The current time is outside the available schedule, which runs until {date}.',
   plannerUnavailable: 'The local planner is unavailable. Is it running on the computer and connected over USB?',

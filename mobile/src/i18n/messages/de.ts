@@ -23,10 +23,9 @@ export const de: Partial<Record<MessageKey, string>> = {
   departsInA11y: 'Abfahrt in {minutes} Minuten, laut Fahrplan',
   directJourneys: 'Direkte Verbindungen',
   transferSuggestion: 'Ein Vorschlag mit Umstieg, keine vollständige Liste',
-  transferSuggestionNote:
-    'Innerhalb von 4 Stunden wurde kein Vorschlag mit Umstieg gefunden. Das heißt nicht, dass es keine Verbindung gibt.',
   noDirectButTransfer: 'Keine direkte Verbindung. Ein Vorschlag mit Umstieg:',
-  noJourneys: 'Keine geplante Fahrt zwischen diesen Haltestellen nach {time}. Das bedeutet keine Absage.',
+  noJourneys:
+    'Keine direkte Verbindung nach {time} und kein Vorschlag mit Umstieg, der innerhalb von 4 Stunden ankommt. Das heißt nicht, dass es keine Verbindung gibt oder eine Fahrt ausfällt.',
   outOfCoverage: 'Der verfügbare Fahrplan reicht bis {date}. Aktualisiere den Stand, um dieses Datum abzufragen.',
   nowOutOfCoverage: 'Die aktuelle Zeit liegt außerhalb des verfügbaren Fahrplans, der bis {date} reicht.',
   plannerUnavailable:

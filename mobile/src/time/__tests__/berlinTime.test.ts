@@ -65,9 +65,22 @@ describe('departureCountdown', () => {
     expect(departureCountdown(now, '2026-12-10', '24:58:00')).toEqual({ kind: 'minutes', minutes: 60 });
   });
 
-  it('is none for a different service date', () => {
-    expect(departureCountdown(now, '2026-12-11', '00:05:00')).toEqual({ kind: 'none' });
-    expect(departureCountdown(now, '2026-12-09', '23:59:00')).toEqual({ kind: 'none' });
+  it('counts from the absolute departure whatever the service date', () => {
+    // 00:03 Berlin on 2026-12-11; the previous service day's 24:05 trip leaves at 00:05.
+    expect(departureCountdown(new Date('2026-12-10T23:03:00Z'), '2026-12-10', '24:05:00')).toEqual({
+      kind: 'minutes',
+      minutes: 2,
+    });
+    expect(departureCountdown(now, '2026-12-11', '00:05:00')).toEqual({ kind: 'minutes', minutes: 7 });
+  });
+
+  it('is none for another date more than 60 minutes ahead', () => {
+    expect(departureCountdown(now, '2026-12-12', '00:05:00')).toEqual({ kind: 'none' });
+    expect(departureCountdown(now, '2026-12-11', '08:00:00')).toEqual({ kind: 'none' });
+  });
+
+  it('is departed for a departure of an earlier service date', () => {
+    expect(departureCountdown(now, '2026-12-09', '23:59:00')).toEqual({ kind: 'departed' });
   });
 
   it('is now within the same minute', () => {

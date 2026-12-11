@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
-import { JourneyList } from '../JourneyList';
+import { JourneyList, formatGtfsTime } from '../JourneyList';
 import { I18nProvider, type Locale } from '../../i18n';
 import type { JourneySearchResponse, ScheduledJourney, TransferSuggestion } from '../../types/planner';
 
@@ -77,10 +77,17 @@ function renderList(
   locale: Locale = 'en',
   now: Date = NOW,
   searchedDepartureAfter = '21:45:00',
+  searchedServiceDate = '2026-12-11',
 ) {
   render(
     <I18nProvider locale={locale}>
-      <JourneyList response={r} now={now} searchedDepartureAfter={searchedDepartureAfter} onOpen={onOpen} />
+      <JourneyList
+        response={r}
+        now={now}
+        searchedServiceDate={searchedServiceDate}
+        searchedDepartureAfter={searchedDepartureAfter}
+        onOpen={onOpen}
+      />
     </I18nProvider>,
   );
   return onOpen;
@@ -119,10 +126,14 @@ describe('JourneyList', () => {
     expect(screen.getByText(/00:05 \+1 → 00:20 \+1/)).toBeTruthy();
   });
 
-  it('hides single-leg suggestions', () => {
-    renderList(response({ transfer_suggestion: suggestion(['U2']) }));
+  it.each([
+    ['a single-leg suggestion', suggestion(['U2'])],
+    ['no suggestion', null],
+  ])('says nothing about transfers next to direct journeys when there is %s', (_, transferSuggestion) => {
+    renderList(response({ transfer_suggestion: transferSuggestion }));
+    expect(screen.getByText('Direct journeys')).toBeTruthy();
     expect(screen.queryByText('One suggestion with a transfer, not a complete list')).toBeNull();
-    expect(screen.getByText(/No suggestion with a transfer was found/)).toBeTruthy();
+    expect(screen.queryByText(/transfer/i)).toBeNull();
   });
 
   it('shows a transfer suggestion with all leg chips and opens it', () => {
@@ -131,14 +142,14 @@ describe('JourneyList', () => {
     expect(screen.getByText('One suggestion with a transfer, not a complete list')).toBeTruthy();
     expect(screen.getByText('U6')).toBeTruthy();
     fireEvent.press(screen.getByRole('button', { name: /U2, U6/ }));
-    expect(onOpen).toHaveBeenCalledWith({ kind: 'transfer', suggestion: s });
+    expect(onOpen).toHaveBeenCalledWith({ kind: 'transfer', suggestion: s, searchedServiceDate: '2026-12-11' });
   });
 
   it('opens a direct journey on press', () => {
     const j = journey();
     const onOpen = renderList(response({ direct_journeys: [j] }));
     fireEvent.press(screen.getByRole('button'));
-    expect(onOpen).toHaveBeenCalledWith({ kind: 'direct', journey: j });
+    expect(onOpen).toHaveBeenCalledWith({ kind: 'direct', journey: j, searchedServiceDate: '2026-12-11' });
   });
 
   it('empty with a transfer suggestion shows noDirectButTransfer', () => {
@@ -147,17 +158,20 @@ describe('JourneyList', () => {
     expect(screen.getByText('U6')).toBeTruthy();
   });
 
-  it('empty with nothing shows noJourneys without claiming cancellation', () => {
+  it('empty with nothing names the 4-hour transfer window without claiming there is no route', () => {
     renderList(response({ direct_journeys: [] }));
     expect(
-      screen.getByText('No scheduled journey between these stations after 21:45. This does not indicate a cancellation.'),
+      screen.getByText(
+        'No direct journey after 21:45, and no transfer suggestion arriving within 4 hours. ' +
+          'This does not mean there is no route or that a service is cancelled.',
+      ),
     ).toBeTruthy();
   });
 
   it('empty state names the searched time, not the current time', () => {
     // 14:12 Berlin now, but the user searched for 18:30.
     renderList(response({ direct_journeys: [] }), jest.fn(), 'en', new Date('2026-12-11T13:12:00Z'), '18:30:00');
-    expect(screen.getByText(/after 18:30\./)).toBeTruthy();
+    expect(screen.getByText(/after 18:30,/)).toBeTruthy();
     expect(screen.queryByText(/14:12/)).toBeNull();
   });
 
@@ -175,8 +189,45 @@ describe('JourneyList', () => {
     expect(labels[1]).toMatch(/Late/);
   });
 
+  it('sorts by absolute departure and counts down a previous-day night trip', () => {
+    // 00:30 Berlin on 2026-12-11: the 2026-12-10 trip at 24:40 leaves at 00:40, before 05:10.
+    renderList(
+      response({
+        direct_journeys: [
+          journey({ trip_id: 'early', trip_headsign: 'Early', departure_time: '05:10:00', arrival_time: '05:30:00' }),
+          journey({
+            trip_id: 'night',
+            trip_headsign: 'Night',
+            service_date: '2026-12-10',
+            departure_time: '24:40:00',
+            arrival_time: '25:00:00',
+          }),
+        ],
+      }),
+      jest.fn(),
+      'en',
+      new Date('2026-12-10T23:30:00Z'),
+      '00:30:00',
+    );
+    const labels = screen.getAllByRole('button').map((b) => b.props.accessibilityLabel as string);
+    expect(labels[0]).toMatch(/Night/);
+    expect(labels[1]).toMatch(/Early/);
+    expect(screen.getByText('in 10 min')).toBeTruthy();
+    // Shown on the searched day, so no "+1" marker.
+    expect(screen.getByText(/^00:40 → 01:00 ·/)).toBeTruthy();
+  });
+
   it('localises the countdown in German', () => {
     renderList(response(), jest.fn(), 'de');
     expect(screen.getByText(/in 3 Min|in 3 min/i)).toBeTruthy();
+  });
+});
+
+describe('formatGtfsTime', () => {
+  it('marks days relative to the searched service date', () => {
+    expect(formatGtfsTime('24:40:00')).toBe('00:40 +1');
+    expect(formatGtfsTime('24:40:00', '2026-12-11', '2026-12-11')).toBe('00:40 +1');
+    expect(formatGtfsTime('24:40:00', '2026-12-10', '2026-12-11')).toBe('00:40');
+    expect(formatGtfsTime('08:05:00', '2026-12-12', '2026-12-11')).toBe('08:05 +1');
   });
 });

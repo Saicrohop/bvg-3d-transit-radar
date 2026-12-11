@@ -67,8 +67,12 @@ export type Countdown =
   | { kind: 'departed' }
   | { kind: 'none' };
 
+/**
+ * Countdown from the absolute departure (service date + GTFS time), so a night
+ * trip of the previous service date counts down after midnight too. Departures
+ * more than 60 minutes ahead show none.
+ */
 export function departureCountdown(now: Date, serviceDate: string, departureTime: string): Countdown {
-  if (berlinNow(now).serviceDate !== serviceDate) return { kind: 'none' };
   const departure = gtfsTimeToEpochMs(serviceDate, departureTime);
   const diff = departure - now.getTime();
   if (diff < 0) {

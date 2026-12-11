@@ -8,6 +8,8 @@ import { LineChip } from './LineChip';
 
 type TimelineStop = { key: string; name: string; time: string; platform: string | null };
 
+type DayContext = { serviceDate: string; searchedServiceDate: string | undefined };
+
 type TimelineLeg = {
   key: string;
   lineName: string;
@@ -57,6 +59,11 @@ function toTimelineLeg(leg: LegSource, index: number): TimelineLeg {
   };
 }
 
+function dayContextOf(item: JourneyItem): DayContext {
+  const serviceDate = item.kind === 'direct' ? item.journey.service_date : item.suggestion.service_date;
+  return { serviceDate, searchedServiceDate: item.searchedServiceDate };
+}
+
 function timelineOf(item: JourneyItem): { legs: TimelineLeg[]; transfers: ScheduledTransfer[] } {
   if (item.kind === 'direct') {
     const j = item.journey;
@@ -86,6 +93,7 @@ function timelineOf(item: JourneyItem): { legs: TimelineLeg[]; transfers: Schedu
 export function StopTimeline({ item }: { item: JourneyItem }) {
   const { t } = useI18n();
   const { legs, transfers } = timelineOf(item);
+  const day = dayContextOf(item);
 
   return (
     <View style={styles.timeline}>
@@ -115,7 +123,7 @@ export function StopTimeline({ item }: { item: JourneyItem }) {
               ) : null}
             </View>
             {leg.stops.map((stop, stopIndex) => {
-              const time = formatGtfsTime(stop.time);
+              const time = formatGtfsTime(stop.time, day.serviceDate, day.searchedServiceDate);
               const platform = stop.platform ? t('platform', { platform: stop.platform }) : null;
               const endpoint = stopIndex === 0 || stopIndex === leg.stops.length - 1;
               return (

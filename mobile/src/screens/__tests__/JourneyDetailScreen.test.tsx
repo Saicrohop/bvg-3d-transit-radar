@@ -101,6 +101,21 @@ describe('JourneyDetailScreen', () => {
     expect(screen.getByText('08:18')).toBeTruthy();
   });
 
+  it('shows times of a previous-day night trip on the searched day', () => {
+    renderDetail({
+      kind: 'direct',
+      journey: {
+        ...directJourneyFixture.direct_journeys[0],
+        service_date: '2026-11-02',
+        departure_time: '24:40:00',
+        arrival_time: '25:00:00',
+      },
+      searchedServiceDate: '2026-11-03',
+    });
+    expect(screen.getByText('00:40')).toBeTruthy();
+    expect(screen.getByText('01:00')).toBeTruthy();
+  });
+
   it('calls onBack when the back button is pressed', () => {
     const onBack = renderDetail(directItem);
     const back = screen.getByRole('button', { name: 'Back' });

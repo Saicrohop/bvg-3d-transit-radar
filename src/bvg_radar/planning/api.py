@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import logging
 from pathlib import Path
 import threading
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -30,6 +31,7 @@ from bvg_radar.planning.local_gtfs import (
     ScheduledTransfer,
     UnsupportedFrequencyService,
     UnsupportedStopLocation,
+    parse_gtfs_time,
 )
 from bvg_radar.planning.modes import route_mode
 from bvg_radar.planning.snapshot import (
@@ -48,6 +50,11 @@ _GZIP_MINIMUM_SIZE_BYTES = 1024
 _STOP_NOT_FOUND = "stop_not_found"
 _STOP_NOT_BOARDABLE = "stop_not_boardable"
 _LOGGER = logging.getLogger(__name__)
+# A search before this time of day also covers the previous service day's
+# night service (GTFS times past 24:00:00), e.g. 00:30:00 -> 24:30:00.
+_NIGHT_SERVICE_CUTOFF_SECONDS = 6 * 3600
+_SECONDS_PER_DAY = 24 * 3600
+_SERVICE_TIME_ZONE = ZoneInfo("Europe/Berlin")
 
 
 class _SanitizedServerErrorBoundary:
@@ -413,23 +420,19 @@ def create_planner_app(
         service_date = date.fromisoformat(payload.service_date)
         try:
             schedule_planner = get_planner(metadata.schedule_hash)
-            direct_journeys: tuple[DirectScheduledJourney, ...] = ()
+            direct_journeys: list[DirectScheduledJourney] = []
             earliest_journey: ScheduledJourney | None = None
             # Overlapping sides (same station or shared platform) have no
             # journey, matching the single-stop origin == destination result.
             if set(origin).isdisjoint(destination):
-                direct_journeys = schedule_planner.find_direct_journeys_between(
-                    origin_stop_ids=origin,
-                    destination_stop_ids=destination,
-                    service_date=service_date,
-                    departure_after=payload.departure_after,
-                    limit=payload.direct_limit,
-                )
-                earliest_journey = schedule_planner.find_earliest_journey_between(
-                    origin_stop_ids=origin,
-                    destination_stop_ids=destination,
-                    service_date=service_date,
-                    departure_after=payload.departure_after,
+                direct_journeys, earliest_journey = _search_service_days(
+                    schedule_planner,
+                    _service_day_queries(
+                        metadata, service_date, payload.departure_after
+                    ),
+                    origin=origin,
+                    destination=destination,
+                    direct_limit=payload.direct_limit,
                 )
             return JSONResponse(
                 status_code=200,
@@ -472,6 +475,84 @@ def create_planner_app(
             return _error_response(500, "internal_error", _INTERNAL_MESSAGE)
 
     return _SanitizedServerErrorBoundary(app)
+
+
+def _service_day_queries(
+    metadata: SnapshotMetadata,
+    service_date: date,
+    departure_after: str,
+) -> tuple[tuple[date, str], ...]:
+    """The requested service day, plus the previous one's night service.
+
+    Before 06:00 a trip of the previous service day (GTFS time past 24:00:00)
+    may still depart; it is searched from departure_after + 24 h when the
+    previous day is inside the snapshot coverage.
+    """
+    queries = ((service_date, departure_after),)
+    departure_seconds = parse_gtfs_time(departure_after)
+    previous_date = service_date - timedelta(days=1)
+    if (
+        departure_seconds < _NIGHT_SERVICE_CUTOFF_SECONDS
+        and metadata.calendar_min_date <= previous_date <= metadata.calendar_max_date
+    ):
+        night_seconds = departure_seconds + _SECONDS_PER_DAY
+        hours, remainder = divmod(night_seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        queries += ((previous_date, f"{hours:02d}:{minutes:02d}:{seconds:02d}"),)
+    return queries
+
+
+def _search_service_days(
+    planner: LocalGtfsSchedulePlanner,
+    queries: tuple[tuple[date, str], ...],
+    *,
+    origin: tuple[str, ...],
+    destination: tuple[str, ...],
+    direct_limit: int,
+) -> tuple[list[DirectScheduledJourney], ScheduledJourney | None]:
+    """Merge the service days by absolute time; each result keeps its service_date."""
+    direct_journeys: list[DirectScheduledJourney] = []
+    earliest_candidates: list[ScheduledJourney] = []
+    for query_date, query_departure_after in queries:
+        direct_journeys.extend(
+            planner.find_direct_journeys_between(
+                origin_stop_ids=origin,
+                destination_stop_ids=destination,
+                service_date=query_date,
+                departure_after=query_departure_after,
+                limit=direct_limit,
+            )
+        )
+        earliest = planner.find_earliest_journey_between(
+            origin_stop_ids=origin,
+            destination_stop_ids=destination,
+            service_date=query_date,
+            departure_after=query_departure_after,
+        )
+        if earliest is not None:
+            earliest_candidates.append(earliest)
+    direct_journeys.sort(
+        key=lambda journey: _absolute_time(journey.service_date, journey.departure_time)
+    )
+    earliest_journey = min(
+        earliest_candidates,
+        key=lambda journey: _absolute_time(journey.service_date, journey.arrival_time),
+        default=None,
+    )
+    return direct_journeys[:direct_limit], earliest_journey
+
+
+def _absolute_time(service_date: date, gtfs_time: str) -> datetime:
+    """GTFS time measured from noon minus 12 h of the service date in Berlin."""
+    noon = datetime(
+        service_date.year,
+        service_date.month,
+        service_date.day,
+        12,
+        tzinfo=_SERVICE_TIME_ZONE,
+    ).astimezone(timezone.utc)
+    # UTC arithmetic: aware-datetime arithmetic in one zone is wall-clock time.
+    return noon - timedelta(hours=12) + timedelta(seconds=parse_gtfs_time(gtfs_time))
 
 
 def _error_body(code: str, message: str) -> dict[str, dict[str, str]]:

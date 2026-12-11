@@ -1245,3 +1245,227 @@ def test_journeys_unknown_station_is_404(tmp_path: Path, side: str) -> None:
         "error": {"code": "stop_not_found", "message": "Stop not found"}
     }
     assert "999999999" not in response.text
+
+
+def _write_night_snapshot(directory: Path, *, calendar_min_date: str | None = None) -> Path:
+    """Write a snapshot with Monday-only and Tuesday-only night service.
+
+    2026-11-02 is a Monday and 2026-11-03 a Tuesday. Returns the GTFS directory.
+    """
+    gtfs = directory / "GTFS"
+    gtfs.mkdir(parents=True)
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    if calendar_min_date is not None:
+        manifest["calendar_min_date"] = calendar_min_date
+    (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    weekday_flags = dict.fromkeys(
+        ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
+        "0",
+    )
+    _write_rows(
+        gtfs / "calendar.txt",
+        ["service_id", *weekday_flags, "start_date", "end_date"],
+        [
+            {"service_id": "MON", **weekday_flags, "monday": "1", "start_date": "20261015", "end_date": "20261212"},
+            {"service_id": "TUE", **weekday_flags, "tuesday": "1", "start_date": "20261015", "end_date": "20261212"},
+        ],
+    )
+    _write_rows(gtfs / "calendar_dates.txt", ["service_id", "date", "exception_type"], [])
+    _write_rows(
+        gtfs / "routes.txt",
+        ["route_id", "route_short_name", "route_type"],
+        [{"route_id": "N1", "route_short_name": "N1", "route_type": "700"}],
+    )
+    _write_rows(
+        gtfs / "stops.txt",
+        ["stop_id", "stop_name", "location_type", "parent_station", "platform_code"],
+        [
+            {"stop_id": stop_id, "stop_name": name, "location_type": "0", "parent_station": "", "platform_code": ""}
+            for stop_id, name in [
+                ("S1", "Alpha"),
+                ("S3", "Transfer"),
+                ("S4", "Destination"),
+                ("S5", "Alternate"),
+            ]
+        ],
+    )
+    _write_rows(
+        gtfs / "transfers.txt",
+        ["from_stop_id", "to_stop_id", "transfer_type", "min_transfer_time"],
+        [{"from_stop_id": "S3", "to_stop_id": "S3", "transfer_type": "2", "min_transfer_time": "120"}],
+    )
+    trips = [
+        ("night-prev", "MON", [("S1", "24:40:00"), ("S4", "25:00:00")]),
+        ("early-same", "TUE", [("S1", "05:10:00"), ("S4", "05:30:00")]),
+        ("night-same", "TUE", [("S1", "24:40:00"), ("S4", "25:00:00")]),
+        ("xfer-a-prev", "MON", [("S5", "24:45:00"), ("S3", "24:50:00")]),
+        ("xfer-b-prev", "MON", [("S3", "24:55:00"), ("S4", "25:10:00")]),
+        ("xfer-a-same", "TUE", [("S5", "00:35:00"), ("S3", "00:40:00")]),
+        ("xfer-b-same", "TUE", [("S3", "00:50:00"), ("S4", "01:05:00")]),
+    ]
+    _write_rows(
+        gtfs / "trips.txt",
+        ["route_id", "service_id", "trip_id", "trip_headsign", "direction_id"],
+        [
+            {"route_id": "N1", "service_id": service, "trip_id": trip_id, "trip_headsign": "Night", "direction_id": "0"}
+            for trip_id, service, _ in trips
+        ],
+    )
+    _write_rows(
+        gtfs / "stop_times.txt",
+        ["trip_id", "stop_id", "stop_sequence", "arrival_time", "departure_time", "pickup_type", "drop_off_type"],
+        [
+            {
+                "trip_id": trip_id,
+                "stop_id": stop_id,
+                "stop_sequence": str(sequence),
+                "arrival_time": time,
+                "departure_time": time,
+                "pickup_type": "0",
+                "drop_off_type": "0",
+            }
+            for trip_id, _, events in trips
+            for sequence, (stop_id, time) in enumerate(events, start=1)
+        ],
+    )
+    return gtfs
+
+
+NIGHT_REQUEST = {
+    "origin_stop_id": "S1",
+    "destination_stop_id": "S4",
+    "service_date": "2026-11-03",
+    "departure_after": "00:30:00",
+}
+
+
+def _direct_summary(body: dict[str, object]) -> list[tuple[str, str, str]]:
+    return [
+        (journey["trip_id"], journey["service_date"], journey["departure_time"])
+        for journey in body["direct_journeys"]  # type: ignore[union-attr]
+    ]
+
+
+def test_early_morning_search_includes_previous_service_day_night_trips(
+    tmp_path: Path,
+) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/journeys", json=NIGHT_REQUEST)
+
+    assert response.status_code == 200
+    # Ordered by absolute departure: Monday's 24:40 is Tuesday 00:40, before Tuesday 05:10.
+    assert _direct_summary(response.json()) == [
+        ("night-prev", "2026-11-02", "24:40:00"),
+        ("early-same", "2026-11-03", "05:10:00"),
+        ("night-same", "2026-11-03", "24:40:00"),
+    ]
+    assert all(
+        journey["operation_confirmed"] is False
+        for journey in response.json()["direct_journeys"]
+    )
+
+
+def test_night_merge_applies_direct_limit_after_sorting(tmp_path: Path) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(
+        app, "/api/planner/journeys", json={**NIGHT_REQUEST, "direct_limit": 2}
+    )
+
+    assert response.status_code == 200
+    assert _direct_summary(response.json()) == [
+        ("night-prev", "2026-11-02", "24:40:00"),
+        ("early-same", "2026-11-03", "05:10:00"),
+    ]
+
+
+def test_night_merge_is_skipped_when_previous_day_is_out_of_coverage(
+    tmp_path: Path,
+) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot", calendar_min_date="2026-11-03")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/journeys", json=NIGHT_REQUEST)
+
+    assert response.status_code == 200
+    assert _direct_summary(response.json()) == [
+        ("early-same", "2026-11-03", "05:10:00"),
+        ("night-same", "2026-11-03", "24:40:00"),
+    ]
+
+
+def test_night_merge_does_not_apply_from_six_in_the_morning(tmp_path: Path) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(
+        app,
+        "/api/planner/journeys",
+        json={**NIGHT_REQUEST, "service_date": "2026-11-02", "departure_after": "06:00:00"},
+    )
+
+    assert response.status_code == 200
+    assert _direct_summary(response.json()) == [("night-prev", "2026-11-02", "24:40:00")]
+
+
+@pytest.mark.parametrize(
+    ("departure_after", "service_date", "departure_time", "arrival_time"),
+    [
+        # Tuesday's own suggestion arrives at 01:05, before Monday's at 25:10 (01:10).
+        ("00:30:00", "2026-11-03", "00:35:00", "01:05:00"),
+        # Tuesday's first leg has left; only Monday's night service remains.
+        ("00:40:00", "2026-11-02", "24:45:00", "25:10:00"),
+    ],
+)
+def test_night_merge_keeps_the_transfer_suggestion_with_the_earlier_arrival(
+    tmp_path: Path,
+    departure_after: str,
+    service_date: str,
+    departure_time: str,
+    arrival_time: str,
+) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+    request = {
+        **NIGHT_REQUEST,
+        "origin_stop_id": "S5",
+        "departure_after": departure_after,
+    }
+
+    response = _post(app, "/api/planner/journeys", json=request)
+
+    assert response.status_code == 200
+    suggestion = response.json()["transfer_suggestion"]
+    assert suggestion is not None
+    assert suggestion["service_date"] == service_date
+    assert suggestion["departure_time"] == departure_time
+    assert suggestion["arrival_time"] == arrival_time
+    assert len(suggestion["legs"]) == 2
+
+
+def test_night_merge_hides_a_single_leg_earliest_journey(tmp_path: Path) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/journeys", json=NIGHT_REQUEST)
+
+    # Monday's direct night trip is the earliest arrival, so there is no suggestion.
+    assert response.json()["transfer_suggestion"] is None
+
+
+def test_night_merge_orders_by_real_instant_across_the_autumn_clock_change() -> None:
+    from datetime import date, datetime, timezone
+
+    from bvg_radar.planning.api import _absolute_time
+
+    # Service day 2026-10-25 is 25 h long: its 00:00:00 is noon minus 12 h,
+    # i.e. 23:00 UTC on the 24th, one hour after the 24th's 24:00:00.
+    assert _absolute_time(date(2026, 10, 25), "00:00:00") == datetime(
+        2026, 10, 24, 23, tzinfo=timezone.utc
+    )
+    assert _absolute_time(date(2026, 10, 24), "24:40:00") < _absolute_time(
+        date(2026, 10, 25), "00:10:00"
+    )

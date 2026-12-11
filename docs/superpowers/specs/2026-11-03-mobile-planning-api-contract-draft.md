@@ -187,7 +187,7 @@ Cada lado aceita **ou** `*_stop_id` (plataforma, como antes) **ou** `*_station_i
 - Os dois IDs num mesmo lado, ou nenhum, ou ID em branco → `422 invalid_request`.
 - `station_id` desconhecido → `404 stop_not_found` (mesmo código e mensagem do `stop_id` desconhecido; o ID não é ecoado).
 - A estação é expandida para `child_stop_ids`; um `stop_id` vira um conjunto de uma plataforma. O serviço chama `find_direct_journeys_between(...)` e `find_earliest_journey_between(...)` com esses conjuntos, num único caminho para os dois formatos de requisição.
-- Viagens diretas: uma por viagem (o melhor par embarque/desembarque entre as plataformas), ordenadas por partida, limitadas por `direct_limit`. `origin_stop_id`/`destination_stop_id` e os códigos de plataforma de cada item dizem qual plataforma foi escolhida.
+- Viagens diretas: uma por viagem (o melhor par embarque/desembarque entre as plataformas), ordenadas por partida absoluta, limitadas por `direct_limit` (antes das 06:00 incluem o serviço noturno do dia anterior, §6.5). `origin_stop_id`/`destination_stop_id` e os códigos de plataforma de cada item dizem qual plataforma foi escolhida.
 - Lados que se sobrepõem (mesma estação nos dois lados, ou plataforma contida na estação do outro lado) → `200` com `direct_journeys: []` e `transfer_suggestion: null`, igual ao comportamento existente de origem == destino.
 - Requisições só com `*_stop_id` continuam válidas e com os mesmos campos de antes, mais os campos aditivos de §6.3.
 
@@ -207,6 +207,17 @@ Cada item de `direct_journeys` e cada `transfer_suggestion.legs[]` ganha:
 
 - Respostas com mais de 1024 bytes são comprimidas com gzip quando o client envia `Accept-Encoding: gzip` (`GZipMiddleware(minimum_size=1024)`).
 - O launcher local (`python -m bvg_radar.planning.serve`) cria a app com `warm_on_startup=True`: antes de aceitar conexões carrega catálogo, planner, índice de horários (`warm_up()`) e lista de estações, para que a primeira consulta não pague a carga. Se o snapshot estiver ausente ou corrompido, a inicialização continua e as requisições respondem `503 snapshot_unavailable`. Bind `127.0.0.1:8012` e `access_log=False` inalterados; nenhum body ou resultado é registrado.
+
+### 6.5 Serviço noturno do dia de serviço anterior
+
+Em GTFS, uma viagem da madrugada pode pertencer ao dia de serviço **anterior** com horário acima de 24:00 (por exemplo `24:40:00` do dia 2 = 00:40 do dia 3). Para que "Agora" depois da meia-noite não esconda esse serviço:
+
+- Quando `departure_after` é anterior a `06:00:00` e o dia de serviço anterior a `service_date` está dentro da cobertura do snapshot (`calendar_min_date`..`calendar_max_date`), o serviço também consulta o dia anterior com `departure_after` + 24 h (por exemplo `00:30:00` → `24:30:00`).
+- `direct_journeys`: os resultados dos dois dias são unidos, ordenados pelo instante absoluto de partida (`service_date` + horário GTFS, medido a partir de "meio-dia menos 12 h" em `Europe/Berlin`) e só então limitados por `direct_limit`.
+- `transfer_suggestion`: a busca de chegada mais cedo roda nos dois dias; fica a jornada com a chegada absoluta mais cedo. Se ela tiver uma só perna, `transfer_suggestion` continua `null`, como antes.
+- Cada item mantém o seu próprio `service_date`; o client calcula horários absolutos (contagem regressiva, ordenação) a partir de `service_date` + horário, e não pode supor que todos os itens têm o `service_date` pedido.
+- A verificação de cobertura de `service_date` não muda (`422 service_date_out_of_coverage`); se só o dia anterior estiver fora da cobertura, a consulta extra é omitida sem erro.
+- A partir de `06:00:00` nada muda.
 
 ## Referências locais
 

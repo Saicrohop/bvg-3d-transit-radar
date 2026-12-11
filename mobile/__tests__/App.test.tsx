@@ -1,16 +1,110 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react-native';
+import { BackHandler } from 'react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import App from '../App.tsx';
+import { createTranslator, resolveLocale } from '../src/i18n';
+import { directJourneyFixture } from '../src/screens/__tests__/fixtures/journeyFixtures';
+import type { StationListResponse } from '../src/types/planner';
+
+// App resolves its language from the host, so expected texts come from the same translator.
+const t = createTranslator(resolveLocale(Intl.DateTimeFormat().resolvedOptions().locale));
+
+const stationsResponse: StationListResponse = {
+  snapshot: directJourneyFixture.snapshot,
+  stations: [
+    {
+      station_id: 'de:11000:900056102',
+      name: 'U Nollendorfplatz (Berlin)',
+      child_stop_ids: ['de:11000:900056102::4'],
+      lines: [],
+    },
+    {
+      station_id: 'de:11000:900100003',
+      name: 'S+U Alexanderplatz Bhf (Berlin)',
+      child_stop_ids: ['de:11000:900100003::2'],
+      lines: [],
+    },
+  ],
+};
+
+function jsonResponse(payload: unknown) {
+  return { ok: true, status: 200, json: async () => payload } as unknown as Response;
+}
 
 describe('Expo application entry', () => {
-  it('opens the manual planning shell without making an automatic network request', () => {
-    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+  let fetchSpy: jest.SpyInstance;
+  let backHandlers: Parameters<typeof BackHandler.addEventListener>[1][];
+  let removeSpies: jest.Mock[];
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date('2026-11-03T07:00:00Z') });
+    fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/planner/stations')) return jsonResponse(stationsResponse);
+      if (url.endsWith('/api/planner/journeys')) return jsonResponse(directJourneyFixture);
+      throw new Error(`unexpected request ${url}`);
+    });
+    backHandlers = [];
+    removeSpies = [];
+    jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
+      backHandlers.push(handler);
+      const remove = jest.fn(() => {
+        backHandlers = backHandlers.filter((h) => h !== handler);
+      });
+      removeSpies.push(remove);
+      return { remove };
+    });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  function pressBack(): boolean | undefined {
+    let handled: boolean | undefined;
+    act(() => {
+      handled = backHandlers[backHandlers.length - 1]({ type: 'hardwareBackPress', timeStamp: Date.now() });
+    });
+    return handled;
+  }
+
+  it('only requests the local station list on start', async () => {
     render(<App />);
 
     expect(screen.getByText('BERLIN PULSE')).toBeTruthy();
-    expect(screen.getByText('Plan your journey')).toBeTruthy();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByRole('button', { name: t('from') }));
+    expect(await screen.findByText('U Nollendorfplatz (Berlin)')).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(String(fetchSpy.mock.calls[0][0])).toBe('http://localhost:8012/api/planner/stations');
+  });
 
-    fetchSpy.mockRestore();
+  it('opens a journey detail and returns to the same results with the back button', async () => {
+    const { unmount } = render(<App />);
+    fireEvent.press(screen.getByRole('button', { name: t('from') }));
+    fireEvent.press(await screen.findByText('U Nollendorfplatz (Berlin)'));
+    fireEvent.press(screen.getByRole('button', { name: t('to') }));
+    fireEvent.press(await screen.findByText('S+U Alexanderplatz Bhf (Berlin)'));
+    fireEvent.press(screen.getByRole('button', { name: t('findJourneys') }));
+    expect(await screen.findByText(t('directJourneys'))).toBeTruthy();
+
+    // On the planning screen the system back button is not consumed.
+    expect(pressBack()).toBe(false);
+
+    fireEvent.press(screen.getByRole('button', { name: /^U2, S\+U Alexanderplatz/ }));
+    expect(screen.getByRole('button', { name: t('back') })).toBeTruthy();
+    expect(screen.getByText(t('snapshotLine', { hash: '7c93c04b', date: '2026-10-18' }))).toBeTruthy();
+    expect(screen.queryByText(t('directJourneys'))).toBeNull();
+
+    expect(pressBack()).toBe(true);
+
+    expect(screen.queryByRole('button', { name: t('back') })).toBeNull();
+    expect(screen.getByText(t('directJourneys'))).toBeTruthy();
+    expect(screen.getByText('U Nollendorfplatz (Berlin)')).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    unmount();
+    expect(backHandlers).toHaveLength(0);
+    expect(removeSpies.every((remove) => remove.mock.calls.length > 0)).toBe(true);
   });
 });

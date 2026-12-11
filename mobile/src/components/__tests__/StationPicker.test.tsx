@@ -1,6 +1,12 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StationPicker } from '../StationPicker';
+import { searchStations } from '../../stations/searchStations';
+
+jest.mock('../../stations/searchStations', () => {
+  const actual = jest.requireActual('../../stations/searchStations');
+  return { ...actual, searchStations: jest.fn(actual.searchStations) };
+});
 import { I18nProvider } from '../../i18n';
 import type { Station } from '../../types/planner';
 
@@ -77,6 +83,23 @@ describe('StationPicker', () => {
     expect(screen.getByText('B5')).toBeTruthy();
     expect(screen.queryByText('B6')).toBeNull();
     expect(screen.getByText('+3')).toBeTruthy();
+  });
+
+  it('names the field with the chosen station for screen readers', () => {
+    setup({ selected: stations[0] });
+    expect(screen.getByRole('button', { name: 'From: S+U Alexanderplatz Bhf (Berlin)' })).toBeTruthy();
+  });
+
+  it('sorts the full list once per station list, not on every close', () => {
+    const search = jest.mocked(searchStations);
+    search.mockClear();
+    setup();
+    for (let round = 0; round < 3; round += 1) {
+      fireEvent.press(screen.getByRole('button', { name: 'From' }));
+      fireEvent.changeText(screen.getByLabelText('Search for a station'), 'alex');
+      fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    }
+    expect(search.mock.calls.filter(([, query]) => query === '')).toHaveLength(1);
   });
 
   it('shows a loading indicator while stations are null', () => {

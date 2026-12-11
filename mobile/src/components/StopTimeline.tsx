@@ -1,9 +1,9 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { useI18n } from '../i18n';
+import { useI18n, type Translator } from '../i18n';
 import { lineColor } from '../theme/modes';
 import type { ScheduledTransfer, TransitMode } from '../types/planner';
-import { formatGtfsTime, type JourneyItem } from './JourneyList';
+import { formatGtfsTime, lineLabel, platformLabel, type JourneyItem } from './JourneyList';
 import { LineChip } from './LineChip';
 
 type TimelineStop = { key: string; name: string; time: string; platform: string | null };
@@ -12,7 +12,7 @@ type DayContext = { serviceDate: string; searchedServiceDate: string | undefined
 
 type TimelineLeg = {
   key: string;
-  lineName: string;
+  lineName: string | null;
   mode: TransitMode;
   color: string | null;
   headsign: string | null;
@@ -51,7 +51,7 @@ function toTimelineLeg(leg: LegSource, index: number): TimelineLeg {
         ];
   return {
     key: `${leg.trip_id}-${index}`,
-    lineName: leg.route_short_name ?? '?',
+    lineName: leg.route_short_name,
     mode: leg.route_mode,
     color: leg.route_color,
     headsign: leg.trip_headsign,
@@ -90,6 +90,18 @@ function timelineOf(item: JourneyItem): { legs: TimelineLeg[]; transfers: Schedu
   return { legs, transfers: item.suggestion.transfers };
 }
 
+/** "Transfer at X, scheduled gap N min[, walk about M min (timetable data)]"; never an accessibility claim. */
+function transferLines(transfer: ScheduledTransfer, t: Translator): string[] {
+  const lines = [
+    t('transferAt', { station: transfer.from_stop_name }),
+    t('scheduledGap', { minutes: Math.floor(transfer.scheduled_gap_seconds / 60) }),
+  ];
+  if (transfer.pathway_traversal_seconds !== null) {
+    lines.push(t('pathwayWalk', { minutes: Math.max(1, Math.ceil(transfer.pathway_traversal_seconds / 60)) }));
+  }
+  return lines;
+}
+
 export function StopTimeline({ item }: { item: JourneyItem }) {
   const { t } = useI18n();
   const { legs, transfers } = timelineOf(item);
@@ -99,32 +111,29 @@ export function StopTimeline({ item }: { item: JourneyItem }) {
     <View style={styles.timeline}>
       {legs.map((leg, legIndex) => {
         const transfer = legIndex > 0 ? transfers[legIndex - 1] : undefined;
+        const transferText = transfer ? transferLines(transfer, t) : null;
         const rail = lineColor(leg.mode, leg.color);
         return (
           <View key={leg.key} style={styles.leg}>
-            {transfer ? (
-              <View
-                style={styles.transfer}
-                accessible
-                accessibilityLabel={`${t('transferAt', { station: transfer.from_stop_name })}, ${t('scheduledGap', {
-                  minutes: Math.round(transfer.scheduled_gap_seconds / 60),
-                })}`}
-              >
-                <Text style={styles.transferTitle}>{t('transferAt', { station: transfer.from_stop_name })}</Text>
-                <Text style={styles.transferGap}>
-                  {t('scheduledGap', { minutes: Math.round(transfer.scheduled_gap_seconds / 60) })}
-                </Text>
+            {transferText ? (
+              <View style={styles.transfer} accessible accessibilityLabel={transferText.join(', ')}>
+                <Text style={styles.transferTitle}>{transferText[0]}</Text>
+                {transferText.slice(1).map((line) => (
+                  <Text key={line} style={styles.transferGap}>
+                    {line}
+                  </Text>
+                ))}
               </View>
             ) : null}
             <View style={styles.legHeader}>
-              <LineChip name={leg.lineName} mode={leg.mode} color={leg.color} />
+              <LineChip name={lineLabel(leg.lineName, leg.mode, t)} mode={leg.mode} color={leg.color} />
               {leg.headsign ? (
                 <Text style={styles.headsign} numberOfLines={1}>{`→ ${leg.headsign}`}</Text>
               ) : null}
             </View>
             {leg.stops.map((stop, stopIndex) => {
               const time = formatGtfsTime(stop.time, day.serviceDate, day.searchedServiceDate);
-              const platform = stop.platform ? t('platform', { platform: stop.platform }) : null;
+              const platform = platformLabel(stop.platform, leg.mode, t);
               const endpoint = stopIndex === 0 || stopIndex === leg.stops.length - 1;
               return (
                 <View

@@ -1,9 +1,7 @@
 import type {
-  JourneySearchRequest,
   JourneySearchResponse,
   StationJourneySearchRequest,
   StationListResponse,
-  StopSearchResponse,
 } from '../types/planner';
 
 const LOOPBACK_PLANNER_URL = 'http://localhost:8012';
@@ -52,18 +50,6 @@ export class PlannerClient {
     }
     this.baseUrl = baseUrl;
     this.transport = options.transport ?? ((url, init) => fetch(url, init));
-  }
-
-  searchStops(query: string, limit = 20): Promise<StopSearchResponse> {
-    return this.post(
-      '/api/planner/stops/search',
-      { query, limit },
-      parseStopSearchResponse,
-    );
-  }
-
-  planJourneys(request: JourneySearchRequest): Promise<JourneySearchResponse> {
-    return this.post('/api/planner/journeys', request, parseJourneySearchResponse);
   }
 
   planStationJourneys(request: StationJourneySearchRequest): Promise<JourneySearchResponse> {
@@ -203,17 +189,12 @@ function requireNumberArray(value: unknown): void {
   }
 }
 
-function validateSnapshot(value: unknown, requireCalendar: boolean): void {
+function validateSnapshot(value: unknown): void {
   const snapshot = requireRecord(value);
   requireString(snapshot, 'schedule_hash');
   requireString(snapshot, 'downloaded_at');
-  if (requireCalendar) {
-    requireString(snapshot, 'calendar_min_date');
-    requireString(snapshot, 'calendar_max_date');
-  } else {
-    if ('calendar_min_date' in snapshot) requireString(snapshot, 'calendar_min_date');
-    if ('calendar_max_date' in snapshot) requireString(snapshot, 'calendar_max_date');
-  }
+  requireString(snapshot, 'calendar_min_date');
+  requireString(snapshot, 'calendar_max_date');
 }
 
 const TRANSIT_MODES: readonly string[] = [
@@ -257,16 +238,6 @@ function validateRouteDetails(record: JsonRecord): void {
   requireNullableString(record, 'route_color');
   if (!Array.isArray(record.path_stops)) throw new TypeError('Expected path stops');
   record.path_stops.forEach(validatePathStop);
-}
-
-function validateStopMatch(value: unknown): void {
-  const stop = requireRecord(value);
-  requireString(stop, 'stop_id');
-  requireString(stop, 'stop_name');
-  const locationType = requireNumber(stop, 'location_type');
-  if (!Number.isInteger(locationType)) throw new TypeError('Expected an integer');
-  validateOptionalNullableString(stop, 'parent_station_id');
-  validateOptionalNullableString(stop, 'platform_code');
 }
 
 function validateScheduledJourney(value: unknown): void {
@@ -326,17 +297,9 @@ function validateTransferSuggestion(value: unknown): void {
   suggestion.transfers.forEach(validateScheduledTransfer);
 }
 
-function parseStopSearchResponse(payload: unknown): StopSearchResponse {
-  const response = requireRecord(payload);
-  validateSnapshot(response.snapshot, false);
-  if (!Array.isArray(response.matches)) throw new TypeError('Expected matches');
-  response.matches.forEach(validateStopMatch);
-  return response as unknown as StopSearchResponse;
-}
-
 function parseStationListResponse(payload: unknown): StationListResponse {
   const response = requireRecord(payload);
-  validateSnapshot(response.snapshot, true);
+  validateSnapshot(response.snapshot);
   if (!Array.isArray(response.stations)) throw new TypeError('Expected stations');
   response.stations.forEach(validateStation);
   return response as unknown as StationListResponse;
@@ -344,7 +307,7 @@ function parseStationListResponse(payload: unknown): StationListResponse {
 
 function parseJourneySearchResponse(payload: unknown): JourneySearchResponse {
   const response = requireRecord(payload);
-  validateSnapshot(response.snapshot, true);
+  validateSnapshot(response.snapshot);
   requireFalse(response, 'operation_confirmed');
   requireString(response, 'operation_message');
   if (!Array.isArray(response.direct_journeys)) {

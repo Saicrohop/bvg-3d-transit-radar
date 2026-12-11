@@ -1,11 +1,12 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useI18n, type Translator } from '../i18n';
+import { useI18n, type MessageKey, type Translator } from '../i18n';
 import { departureCountdown, gtfsTimeToEpochMs, type Countdown } from '../time/berlinTime';
 import type {
   JourneySearchResponse,
   ScheduledJourney,
   TransferSuggestion,
+  TransitMode,
 } from '../types/planner';
 import { LineChip } from './LineChip';
 
@@ -50,6 +51,29 @@ export function formatGtfsTime(time: string, serviceDate?: string, referenceDate
   return days > 0 ? `${base} +${days}` : `${base} ${days}`;
 }
 
+const MODE_LABEL_KEYS: Record<TransitMode, MessageKey> = {
+  u_bahn: 'mode_u_bahn',
+  s_bahn: 'mode_s_bahn',
+  tram: 'mode_tram',
+  bus: 'mode_bus',
+  regional: 'mode_regional',
+  ferry: 'mode_ferry',
+  other: 'mode_other',
+};
+
+/** Line chip text: the short name, or the localized mode when the feed has none. */
+export function lineLabel(shortName: string | null, mode: TransitMode, t: Translator): string {
+  return shortName ?? t(MODE_LABEL_KEYS[mode]);
+}
+
+const RAIL_MODES: readonly TransitMode[] = ['u_bahn', 's_bahn', 'regional'];
+
+/** "Platform 2"; German distinguishes a rail "Gleis" from a bus/tram/ferry "Steig". */
+export function platformLabel(platform: string | null | undefined, mode: TransitMode, t: Translator): string | null {
+  if (!platform) return null;
+  return t(RAIL_MODES.includes(mode) ? 'platform' : 'platformStop', { platform });
+}
+
 function absoluteDeparture(j: ScheduledJourney): number {
   return gtfsTimeToEpochMs(j.service_date, j.departure_time);
 }
@@ -75,6 +99,8 @@ type CardProps = {
   chips: { name: string; mode: ScheduledJourney['route_mode']; color: string | null }[];
   headsign: string | null;
   platform: string | null | undefined;
+  /** Mode of the boarding leg, for the platform word. */
+  platformMode: TransitMode;
   serviceDate: string;
   searchedServiceDate: string;
   departure: string;
@@ -89,7 +115,7 @@ function Card(p: CardProps) {
   const dep = formatGtfsTime(p.departure, p.serviceDate, p.searchedServiceDate);
   const arr = formatGtfsTime(p.arrival, p.serviceDate, p.searchedServiceDate);
   const duration = t('durationMinutes', { minutes: Math.round(p.durationSeconds / 60) });
-  const platform = p.platform ? t('platform', { platform: p.platform }) : null;
+  const platform = platformLabel(p.platform, p.platformMode, t);
   const text = countdownText(p.countdown, t);
   const label = [
     p.chips.map((c) => c.name).join(', '),
@@ -126,6 +152,11 @@ function Card(p: CardProps) {
 
 export function JourneyList({ response, now, searchedServiceDate, searchedDepartureAfter, onOpen }: JourneyListProps) {
   const { t } = useI18n();
+  const chip = (name: string | null, mode: TransitMode, color: string | null) => ({
+    name: lineLabel(name, mode, t),
+    mode,
+    color,
+  });
   // Before 06:00 the list may mix the previous service date's night trips with today's.
   const direct = [...response.direct_journeys].sort((a, b) => absoluteDeparture(a) - absoluteDeparture(b));
   const suggestion =
@@ -135,9 +166,10 @@ export function JourneyList({ response, now, searchedServiceDate, searchedDepart
 
   const suggestionCard = suggestion ? (
     <Card
-      chips={suggestion.legs.map((l) => ({ name: l.route_short_name ?? '?', mode: l.route_mode, color: l.route_color }))}
+      chips={suggestion.legs.map((l) => chip(l.route_short_name, l.route_mode, l.route_color))}
       headsign={null}
       platform={suggestion.legs[0].from_platform_code}
+      platformMode={suggestion.legs[0].route_mode}
       serviceDate={suggestion.service_date}
       searchedServiceDate={searchedServiceDate}
       departure={suggestion.departure_time}
@@ -169,9 +201,10 @@ export function JourneyList({ response, now, searchedServiceDate, searchedDepart
       {direct.map((j) => (
         <Card
           key={`${j.trip_id}-${j.service_date}-${j.departure_time}`}
-          chips={[{ name: j.route_short_name ?? '?', mode: j.route_mode, color: j.route_color }]}
+          chips={[chip(j.route_short_name, j.route_mode, j.route_color)]}
           headsign={j.trip_headsign}
           platform={j.origin_platform_code}
+          platformMode={j.route_mode}
           serviceDate={j.service_date}
           searchedServiceDate={searchedServiceDate}
           departure={j.departure_time}

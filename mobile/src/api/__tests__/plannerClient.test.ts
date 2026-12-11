@@ -1,54 +1,17 @@
 import { PlannerApiError, PlannerClient } from '../plannerClient';
-import { stopSearchFixture } from './fixtures/plannerFixtures';
 import { journeySearchFixture } from './fixtures/journeySearchFixture';
 import { twoLegSuggestionFixture } from '../../screens/__tests__/fixtures/transferJourneyFixture';
-import type { JourneySearchRequest, StationJourneySearchRequest } from '../../types/planner';
+import type { StationJourneySearchRequest } from '../../types/planner';
+
+const STATION_REQUEST: StationJourneySearchRequest = {
+  origin_station_id: 'de:11000:900056102',
+  destination_station_id: 'de:11000:900100003',
+  service_date: '2026-11-03',
+  departure_after: '08:00:00',
+  direct_limit: 5,
+};
 
 describe('PlannerClient', () => {
-  it('searches the loopback planner with a manually entered stop name', async () => {
-    const transport = jest.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => stopSearchFixture,
-    } as Response));
-    const client = new PlannerClient({ transport });
-
-    await expect(client.searchStops('Nollendorfplatz')).resolves.toEqual(stopSearchFixture);
-
-    expect(transport).toHaveBeenCalledWith(
-      'http://localhost:8012/api/planner/stops/search',
-      expect.objectContaining({
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: 'Nollendorfplatz', limit: 20 }),
-        redirect: 'error',
-      }),
-    );
-  });
-
-  it('submits journey planning with stop IDs and the manually selected service time', async () => {
-    const request: JourneySearchRequest = {
-      origin_stop_id: 'de:11000:900056102::4',
-      destination_stop_id: 'de:11000:900100003::2',
-      service_date: '2026-11-03',
-      departure_after: '08:00:00',
-      direct_limit: 5,
-    };
-    const transport = jest.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => journeySearchFixture,
-    } as Response));
-    const client = new PlannerClient({ transport });
-
-    await expect(client.planJourneys(request)).resolves.toEqual(journeySearchFixture);
-
-    expect(transport).toHaveBeenCalledWith(
-      'http://localhost:8012/api/planner/journeys',
-      expect.objectContaining({ method: 'POST', body: JSON.stringify(request) }),
-    );
-  });
-
   it('exposes stable planner error codes without echoing submitted journey data', async () => {
     const transport = jest.fn(async () => ({
       ok: false,
@@ -59,7 +22,7 @@ describe('PlannerClient', () => {
     } as Response));
     const client = new PlannerClient({ transport });
 
-    await expect(client.searchStops('Nollendorfplatz'))
+    await expect(client.planStationJourneys(STATION_REQUEST))
       .rejects.toMatchObject({ name: 'PlannerApiError', code: 'service_date_out_of_coverage' });
   });
 
@@ -76,31 +39,34 @@ describe('PlannerClient', () => {
     } as Response));
     const client = new PlannerClient({ transport });
 
-    await expect(client.searchStops('Nollendorfplatz')).rejects.toMatchObject({
+    await expect(client.getStations()).rejects.toMatchObject({
       name: 'PlannerApiError',
       code: 'request_failed',
       message: 'Planner request failed.',
     });
   });
 
-  it('rejects malformed successful stop-search payloads without exposing the payload', async () => {
-    const privateValue = 'PRIVATE-STOP-DETAIL';
+  it('rejects malformed successful station payloads without exposing the payload', async () => {
+    const privateValue = 'PRIVATE-STATION-DETAIL';
     const transport = jest.fn(async () => ({
       ok: true,
       status: 200,
       json: async () => ({
-        ...stopSearchFixture,
-        matches: [{ ...stopSearchFixture.matches[0], stop_id: privateValue, stop_name: 42 }],
+        snapshot: journeySearchFixture.snapshot,
+        stations: [{ station_id: privateValue, name: 42, child_stop_ids: [], lines: [] }],
       }),
     } as Response));
     const client = new PlannerClient({ transport });
 
-    await expect(client.searchStops('Nollendorfplatz')).rejects.toMatchObject({
+    const failure = await client.getStations().catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({
       name: 'PlannerApiError',
       code: 'invalid_response',
       status: 502,
       message: 'Planner returned an invalid response.',
     });
+    expect(String((failure as Error).message)).not.toContain(privateValue);
   });
 
   it('rejects malformed successful journey payloads', async () => {
@@ -111,13 +77,7 @@ describe('PlannerClient', () => {
     } as Response));
     const client = new PlannerClient({ transport });
 
-    await expect(client.planJourneys({
-      origin_stop_id: 'S1',
-      destination_stop_id: 'S2',
-      service_date: '2026-11-03',
-      departure_after: '08:00:00',
-      direct_limit: 5,
-    })).rejects.toMatchObject({
+    await expect(client.planStationJourneys(STATION_REQUEST)).rejects.toMatchObject({
       name: 'PlannerApiError',
       code: 'invalid_response',
       status: 502,
@@ -136,13 +96,7 @@ describe('PlannerClient', () => {
     } as Response));
     const client = new PlannerClient({ transport });
 
-    await expect(client.planJourneys({
-      origin_stop_id: 'S1',
-      destination_stop_id: 'S2',
-      service_date: '2026-11-03',
-      departure_after: '08:00:00',
-      direct_limit: 5,
-    })).resolves.toEqual(payload);
+    await expect(client.planStationJourneys(STATION_REQUEST)).resolves.toEqual(payload);
   });
   describe('station list and station journeys', () => {
     const stationsPayload = {
@@ -190,13 +144,7 @@ describe('PlannerClient', () => {
     });
 
     it('planStationJourneys posts station ids and parses path_stops', async () => {
-      const request: StationJourneySearchRequest = {
-        origin_station_id: 'de:11000:900056102',
-        destination_station_id: 'de:11000:900100003',
-        service_date: '2026-11-03',
-        departure_after: '08:00:00',
-        direct_limit: 5,
-      };
+      const request = STATION_REQUEST;
       const payload = {
         ...journeySearchFixture,
         direct_journeys: [{
@@ -249,10 +197,7 @@ describe('PlannerClient', () => {
       };
       const client = new PlannerClient({ transport: okTransport(payload) });
 
-      await expect(client.planJourneys({
-        origin_stop_id: 'S1', destination_stop_id: 'S2',
-        service_date: '2026-11-03', departure_after: '08:00:00', direct_limit: 5,
-      })).rejects.toMatchObject({ code: 'invalid_response' });
+      await expect(client.planStationJourneys(STATION_REQUEST)).rejects.toMatchObject({ code: 'invalid_response' });
     });
 
     it('transport rejection becomes network_unavailable', async () => {
@@ -274,7 +219,7 @@ describe('PlannerClient', () => {
       const transport = jest.fn(async () => { throw original; });
       const client = new PlannerClient({ transport });
 
-      await expect(client.searchStops('x')).rejects.toBe(original);
+      await expect(client.getStations()).rejects.toBe(original);
     });
   });
 });

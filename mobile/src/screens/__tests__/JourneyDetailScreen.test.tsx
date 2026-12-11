@@ -5,7 +5,7 @@ import { CARTO_DARK_STYLE_URL } from '../../map/mapStyle';
 import { buildRouteGeoJson, journeyItemToMapLegs } from '../../map/routeGeoJson';
 import { JourneyDetailScreen } from '../JourneyDetailScreen';
 import { directJourneyFixture } from './fixtures/journeyFixtures';
-import { directItem, transferItem } from './fixtures/detailFixtures';
+import { directItem, transferItem, transferWithPathFixture } from './fixtures/detailFixtures';
 import type { JourneyItem } from '../../components/JourneyList';
 
 const snapshot = directJourneyFixture.snapshot;
@@ -74,7 +74,60 @@ describe('JourneyDetailScreen', () => {
   it('shows the full schedule notice', () => {
     renderDetail(directItem);
     expect(screen.getByText('A departure is scheduled, but we cannot confirm the service is running.')).toBeTruthy();
-    expect(screen.getByText(`Schedule snapshot ${snapshot.schedule_hash} · 2026-10-18`)).toBeTruthy();
+    expect(screen.getByText(`Schedule snapshot ${snapshot.schedule_hash} · October 18, 2026`)).toBeTruthy();
+  });
+
+  function withTransfer(over: Partial<(typeof transferWithPathFixture.transfers)[0]>): JourneyItem {
+    return {
+      kind: 'transfer',
+      suggestion: {
+        ...transferWithPathFixture,
+        transfers: [{ ...transferWithPathFixture.transfers[0], ...over }],
+      },
+    };
+  }
+
+  it('rounds the scheduled gap down to whole minutes', () => {
+    renderDetail(withTransfer({ scheduled_gap_seconds: 419 }));
+    expect(screen.getByText('scheduled gap 6 min')).toBeTruthy();
+  });
+
+  it('shows the pathway walking time from the timetable data when present', () => {
+    renderDetail(withTransfer({ pathway_traversal_seconds: 150 }));
+    expect(screen.getByText('walk about 3 min (timetable data)')).toBeTruthy();
+    expect(screen.getByLabelText(/walk about 3 min \(timetable data\)/)).toBeTruthy();
+  });
+
+  it('shows no walking time when the pathway time is unknown', () => {
+    renderDetail(transferItem);
+    expect(screen.queryByText(/walk about/)).toBeNull();
+  });
+
+  it('centers the camera on a route whose stops share one position', () => {
+    const point = { lat: 52.5, lon: 13.4 };
+    renderDetail({
+      kind: 'direct',
+      journey: {
+        ...directJourneyFixture.direct_journeys[0],
+        path_stops: [
+          { stop_id: 'a', stop_name: 'A', ...point, arrival_time: '08:02:00', departure_time: '08:02:00' },
+          { stop_id: 'b', stop_name: 'B', ...point, arrival_time: '08:18:30', departure_time: '08:18:30' },
+        ],
+      },
+    });
+    const camera = screen.getByTestId('maplibre-camera');
+    expect(camera.props.bounds).toBeUndefined();
+    expect(camera.props.center).toEqual([13.4, 52.5]);
+    expect(camera.props.zoom).toBe(15);
+  });
+
+  it('names the mode on a line chip without a short name', () => {
+    renderDetail({
+      kind: 'direct',
+      journey: { ...directJourneyFixture.direct_journeys[0], route_short_name: null, route_mode: 'bus' },
+    });
+    expect(screen.getByText('Bus')).toBeTruthy();
+    expect(screen.queryByText('?')).toBeNull();
   });
 
   it('keeps the schedule notice outside the scrolling timeline', () => {

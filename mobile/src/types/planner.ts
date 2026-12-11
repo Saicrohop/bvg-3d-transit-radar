@@ -38,32 +38,6 @@ export interface PathStop {
   departure_time: string;
 }
 
-export interface StopMatch {
-  stop_id: string;
-  stop_name: string;
-  location_type: number;
-  parent_station_id?: string | null;
-  platform_code?: string | null;
-}
-
-export interface StopSearchResponse {
-  snapshot: SnapshotMetadata;
-  matches: StopMatch[];
-}
-
-export interface StopSearchRequest {
-  query: string;
-  limit: number;
-}
-
-export interface JourneySearchRequest {
-  origin_stop_id: string;
-  destination_stop_id: string;
-  service_date: string;
-  departure_after: string;
-  direct_limit: number;
-}
-
 export interface StationJourneySearchRequest {
   origin_station_id: string;
   destination_station_id: string;

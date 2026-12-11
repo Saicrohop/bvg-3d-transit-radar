@@ -6,6 +6,8 @@ import { BERLIN_CENTER, CARTO_DARK_STYLE_URL } from '../map/mapStyle';
 import { buildRouteGeoJson, routeBounds, type MapLeg } from '../map/routeGeoJson';
 
 const CAMERA_PADDING = { top: 48, right: 32, bottom: 48, left: 32 };
+/** Zoom for a route whose located stops all share one position (bounds of zero size). */
+const SINGLE_POINT_ZOOM = 15;
 
 /**
  * 2D route map: straight segments between scheduled stops over the Carto dark
@@ -15,6 +17,7 @@ export function RouteMap({ legs }: { legs: MapLeg[] }) {
   const { t } = useI18n();
   const data = useMemo(() => buildRouteGeoJson(legs), [legs]);
   const bounds = useMemo(() => routeBounds(legs), [legs]);
+  const singlePoint = bounds !== null && bounds[0][0] === bounds[1][0] && bounds[0][1] === bounds[1][1];
 
   return (
     <View style={styles.container}>
@@ -27,7 +30,9 @@ export function RouteMap({ legs }: { legs: MapLeg[] }) {
         touchRotate={false}
         touchPitch={false}
       >
-        {bounds ? (
+        {bounds && singlePoint ? (
+          <Camera center={bounds[0]} zoom={SINGLE_POINT_ZOOM} duration={0} />
+        ) : bounds ? (
           <Camera
             bounds={[bounds[0][0], bounds[0][1], bounds[1][0], bounds[1][1]]}
             padding={CAMERA_PADDING}

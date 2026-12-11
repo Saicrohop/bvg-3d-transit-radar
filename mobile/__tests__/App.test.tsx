@@ -7,7 +7,14 @@ import { directJourneyFixture } from '../src/screens/__tests__/fixtures/journeyF
 import type { StationListResponse } from '../src/types/planner';
 
 // App resolves its language from the host, so expected texts come from the same translator.
-const t = createTranslator(resolveLocale(Intl.DateTimeFormat().resolvedOptions().locale));
+const locale = resolveLocale(Intl.DateTimeFormat().resolvedOptions().locale);
+const t = createTranslator(locale);
+const snapshotDate = new Intl.DateTimeFormat(locale, {
+  timeZone: 'Europe/Berlin',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+}).format(new Date(directJourneyFixture.snapshot.downloaded_at));
 
 const stationsResponse: StationListResponse = {
   snapshot: directJourneyFixture.snapshot,
@@ -93,7 +100,7 @@ describe('Expo application entry', () => {
 
     fireEvent.press(screen.getByRole('button', { name: /^U2, S\+U Alexanderplatz/ }));
     expect(screen.getByRole('button', { name: t('back') })).toBeTruthy();
-    expect(screen.getByText(t('snapshotLine', { hash: '7c93c04b', date: '2026-10-18' }))).toBeTruthy();
+    expect(screen.getByText(t('snapshotLine', { hash: '7c93c04b', date: snapshotDate }))).toBeTruthy();
     expect(screen.queryByText(t('directJourneys'))).toBeNull();
 
     expect(pressBack()).toBe(true);

@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useI18n } from '../i18n';
-import { searchStations } from '../stations/searchStations';
+import { normalizeStationName, searchStations } from '../stations/searchStations';
 import { APP_BACKGROUND, MODE_ORDER } from '../theme/modes';
 import { LineChip } from './LineChip';
 import type { Station, StationLine } from '../types/planner';
@@ -59,7 +59,12 @@ export function StationPicker({ label, stations, loadError, onRetry, selected, o
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
-  const results = useMemo(() => (stations === null ? [] : searchStations(stations, query)), [stations, query]);
+  // The full sorted list is computed once per station list, not again on every close.
+  const allStations = useMemo(() => (stations === null ? [] : searchStations(stations, '')), [stations]);
+  const results = useMemo(
+    () => (stations === null || normalizeStationName(query) === '' ? allStations : searchStations(stations, query)),
+    [stations, query, allStations],
+  );
 
   const close = useCallback(() => {
     setOpen(false);
@@ -122,7 +127,7 @@ export function StationPicker({ label, stations, loadError, onRetry, selected, o
     <>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={label}
+        accessibilityLabel={selected ? `${label}: ${selected.name}` : label}
         accessibilityHint={selected ? describe(selected) : undefined}
         onPress={() => setOpen(true)}
         style={styles.field}

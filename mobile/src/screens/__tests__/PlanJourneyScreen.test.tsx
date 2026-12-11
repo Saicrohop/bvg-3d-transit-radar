@@ -63,11 +63,11 @@ function startsWith(text: string): RegExp {
 }
 
 /**
- * Opens the picker and taps the station row. A field that already shows the same station
- * also matches (through its hint), so the row is the last match: the open list renders last.
+ * Opens the picker and taps the station row. The field is named "From" or, once a station
+ * is chosen, "From: <station>". The open list renders last, so the row is the last match.
  */
 async function pickStation(field: 'From' | 'To', station: Station) {
-  fireEvent.press(screen.getByRole('button', { name: field }));
+  fireEvent.press(screen.getByRole('button', { name: new RegExp(`^${field}(:|$)`) }));
   const matches = await screen.findAllByRole('button', { name: startsWith(station.name) });
   fireEvent.press(matches[matches.length - 1]);
 }
@@ -117,7 +117,7 @@ describe('PlanJourneyScreen', () => {
     });
     expect(await screen.findByText('Direct journeys')).toBeTruthy();
     expect(screen.getByText('in 2 min')).toBeTruthy();
-    expect(screen.getByText('Schedule snapshot 7c93c04b · 2026-10-18')).toBeTruthy();
+    expect(screen.getByText('Schedule snapshot 7c93c04b · October 18, 2026')).toBeTruthy();
 
     fireEvent.press(screen.getByRole('button', { name: /^U2, S\+U Alexanderplatz/ }));
     expect(onOpenJourney).toHaveBeenCalledWith(

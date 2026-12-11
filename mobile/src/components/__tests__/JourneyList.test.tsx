@@ -217,6 +217,33 @@ describe('JourneyList', () => {
     expect(screen.getByText(/^00:40 → 01:00 ·/)).toBeTruthy();
   });
 
+  it('shows a localized mode name when a line has no short name', () => {
+    renderList(response({ direct_journeys: [journey({ route_short_name: null, route_mode: 'tram' })] }), jest.fn(), 'de');
+    expect(screen.getByText('Tram')).toBeTruthy();
+    expect(screen.queryByText('?')).toBeNull();
+  });
+
+  it.each([
+    ['u_bahn', 'Gleis 2'],
+    ['s_bahn', 'Gleis 2'],
+    ['regional', 'Gleis 2'],
+    ['bus', 'Steig 2'],
+    ['tram', 'Steig 2'],
+    ['ferry', 'Steig 2'],
+    ['other', 'Steig 2'],
+  ] as const)('uses the German platform word for %s', (mode, word) => {
+    renderList(response({ direct_journeys: [journey({ route_mode: mode })] }), jest.fn(), 'de');
+    expect(screen.getByText(new RegExp(`· ${word}$`))).toBeTruthy();
+  });
+
+  it.each([
+    ['en', 'Platform 2'],
+    ['pt', 'Plataforma 2'],
+  ] as const)('keeps the neutral platform word in %s for a bus', (locale, word) => {
+    renderList(response({ direct_journeys: [journey({ route_mode: 'bus' })] }), jest.fn(), locale);
+    expect(screen.getByText(new RegExp(`· ${word}$`))).toBeTruthy();
+  });
+
   it('localises the countdown in German', () => {
     renderList(response(), jest.fn(), 'de');
     expect(screen.getByText(/in 3 Min|in 3 min/i)).toBeTruthy();

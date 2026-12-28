@@ -78,6 +78,7 @@ export const de: Record<MessageKey, string> = {
   mapAttribution: '© OpenStreetMap contributors © CARTO',
 
   // Site navigation
+  siteAreas: 'Bereiche der Website',
   navPlan: 'Verbindung planen',
   navRadar: 'Live-Radar',
   language: 'Sprache',

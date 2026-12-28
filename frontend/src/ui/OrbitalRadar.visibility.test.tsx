@@ -6,11 +6,12 @@ import type { EstimatedVehiclePosition } from '../realtime/vehiclePositions'
 import { createEstimatedVehiclePosition } from '../test/estimatedVehiclePositionFixture'
 
 vi.mock('../map/MapLibreLite', () => ({ MapLibreLite: (props: RadarMapProps) =>
-  <output data-testid="retained-map-trips">{props.vehicles.map(vehicle => vehicle.trip_id).join(',')}</output>,
+  <output data-testid="retained-map-trips" data-camera={props.cameraTarget?.requestId ?? 'none'}>{props.vehicles.map(vehicle => vehicle.trip_id).join(',')}</output>,
 }))
 vi.mock('../map/RadarMap', () => { throw new Error('This panel test must not request 3D') })
 import { OrbitalRadar } from './OrbitalRadar'
 
+const cameraTarget = () => screen.getByTestId('retained-map-trips').dataset.camera
 const a = createEstimatedVehiclePosition({ trip_id: 'a' })
 const bus = createEstimatedVehiclePosition({ trip_id: 'bus', route_short_name: '100', vehicle_category: 'bus' })
 function feed(vehicles: readonly EstimatedVehiclePosition[]): Parameters<typeof OrbitalRadar>[0] {
@@ -60,4 +61,24 @@ it('keeps authoritative panel totals, filters and inspection current while only 
   expect(screen.getByTestId('retained-map-trips').textContent).toBe('bus')
   act(() => { visibility = 'visible'; document.dispatchEvent(new Event('visibilitychange')) })
   expect(screen.getByTestId('retained-map-trips').textContent).toBe('')
+})
+
+it('hides itself and turns its map off while inactive, and starts again at the default view', async () => {
+  const view = render(<OrbitalRadar {...feed([a])} />)
+  const shell = screen.getByRole('region', { name: 'Live radar' })
+  expect(await screen.findByTestId('retained-map-trips')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /Selecionar linha S41 do mapa/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Localizar no mapa' }))
+  expect(cameraTarget()).toBe('1')
+
+  view.rerender(<OrbitalRadar {...feed([bus, a])} active={false} />)
+  expect(shell.hidden).toBe(true)
+  expect(screen.queryByTestId('retained-map-trips')).toBeNull()
+  expect(screen.getByTestId('snapshot-count').textContent).toBe('2')
+
+  view.rerender(<OrbitalRadar {...feed([bus, a])} active />)
+  expect(shell.hidden).toBe(false)
+  expect(screen.getByTestId('retained-map-trips').textContent).toBe('a')
+  expect(cameraTarget()).toBe('none')
+  expect(screen.getByRole('button', { name: 'Mapa Lite' }).getAttribute('aria-pressed')).toBe('true')
 })

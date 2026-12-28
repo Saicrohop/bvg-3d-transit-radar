@@ -1,3 +1,34 @@
+/* Site frame: one header above the two areas, exactly as high as the screen. */
+.site { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.site-main { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+@media (max-width: 900px) {
+  /* The radar scrolls with the page here. The planner stays bounded: its notice must remain on screen. */
+  .site[data-area='radar'] { height: auto; min-height: 100vh; min-height: 100dvh; }
+  .site[data-area='radar'] .site-main { flex: 1 0 auto; overflow: visible; }
+}
+
+/* The header is outside .orbital-shell and .planner, so it does not use their colour variables. */
+.site-header { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 8px 16px; border-bottom: 1px solid #284752; background: #071119; color: #f3f7fa; }
+.site-brand { display: flex; align-items: center; gap: 12px; }
+.brand-emblem { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid #56e8d7; border-radius: 10px; background: #10232a; color: #56e8d7; font: bold 18px Consolas,monospace; }
+.site-brand h1 { margin: 0; font-size: 20px; line-height: 1.1; letter-spacing: .07em; font-weight: 750; white-space: nowrap; }
+.site-brand h1 span { color: #56e8d7; }
+.site-nav { display: flex; gap: 8px; }
+.site-language { display: flex; gap: 4px; margin-left: auto; }
+.site-nav button, .site-language__option { min-width: 44px; min-height: 44px; border: 1px solid #5f7f8c; border-radius: 8px; background: #0c1720; color: #d5e1e5; font-size: 14px; }
+.site-nav button { padding: 4px 16px; }
+.site-language__option { padding: 4px 8px; }
+.site-nav button:hover, .site-language__option:hover { background: #12242e; }
+/* Bold and underlined as well, so that the current choice does not depend on colour. */
+.site-nav button[aria-current='page'], .site-language__option[aria-pressed='true'] { border-color: #56e8d7; background: #10262b; color: #8ff5e5; font-weight: 700; text-decoration: underline 2px; text-underline-offset: 5px; }
+@media (max-width: 760px) {
+  /* Two rows: brand and language, then the areas side by side. */
+  .site-header { gap: 8px; padding: 8px 12px; }
+  .site-nav { order: 1; flex: 1 0 100%; }
+  .site-nav button { flex: 1 1 0; min-width: 0; padding: 4px 8px; }
+}
+@media (max-width: 560px) { .brand-emblem { display: none; } .site-brand h1 { font-size: 18px; } }
+
 .orbital-shell {
   --bg: #070510;
   --panel: #110d20;
@@ -7,8 +38,8 @@
   --cyan: #35f3ff;
   --pink: #ff70ce;
   --yellow: #e7ff49;
-  height: 100dvh;
-  min-height: 560px;
+  flex: 1;
+  min-height: 440px;
   display: flex;
   flex-direction: column;
   isolation: isolate;
@@ -16,12 +47,7 @@
   color: var(--text);
 }
 .orbital-header { position: relative; z-index: 5; display: flex; align-items: center; gap: 24px; padding: 18px 24px; border-bottom: 1px solid #68335e; background: linear-gradient(110deg,#160e26,#090711 70%); box-shadow: 0 1px #ff39c326,0 10px 35px #0008; }
-.orbital-brand { display: flex; align-items: center; gap: 15px; flex-shrink: 0; }
-.brand-emblem { display: grid; place-items: center; width: 44px; height: 46px; border: 1px solid var(--cyan); background: #14303855; color: var(--cyan); box-shadow: inset 0 0 16px #35f3ff18,0 0 18px #35f3ff25; transform: skew(-9deg); font: bold 18px Consolas,monospace; }
 .eyebrow { margin: 0; font: 10px/1.5 Consolas,monospace; letter-spacing: .13em; color: var(--muted); }
-.orbital-brand .eyebrow { color: #ec90d1; font-size: 9px; letter-spacing: .18em; }
-.orbital-brand h1 { margin: 5px 0 0; font-size: 21px; line-height: 1.1; letter-spacing: .09em; font-weight: 750; text-shadow: 2px 0 #ff32ba44; }
-.orbital-brand h1 span { color: var(--cyan); text-shadow: 0 0 18px #35f3ff80; }
 .connection-status { margin-left: auto; display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 8px 12px; border: 1px solid #71552c; background: #171020; color: #ffe2a6; font: 11px/1.4 Consolas,monospace; }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: currentColor; box-shadow: 0 0 10px currentColor; }
 .connection-status[data-status='open'] { border-color: #31604c; color: #7bffc3; }
@@ -166,12 +192,13 @@
 .transport-warning { padding: 12px 14px; margin: 0 0 10px; border: 1px solid #976955; background: #211223f5; }
 .orbital-footer { display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 12px 24px; border-top: 1px solid #59304d; background: #0c0813; color: #cbb8d2; font: 10px/1.5 Consolas,monospace; z-index: 3; }
 .estimate-disclosure { color: #ffe2ab; }
-.maplibregl-ctrl-top-right { right: 330px; top: 110px; }
-.maplibregl-ctrl-group { border: 1px solid #775471; border-radius: 2px !important; background: #140e20; }
-.maplibregl-ctrl-group button { min-width: 40px; min-height: 40px; }
-.maplibregl-ctrl-group button + button { border-top-color: #65415c; }
-.maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1) brightness(1.8); }
-.maplibregl-ctrl-attrib { font-size: 10px; }
+/* Only the radar's map controls; :where() keeps the specificity these rules had without a scope. */
+:where(.orbital-shell) .maplibregl-ctrl-top-right { right: 330px; top: 110px; }
+:where(.orbital-shell) .maplibregl-ctrl-group { border: 1px solid #775471; border-radius: 2px !important; background: #140e20; }
+:where(.orbital-shell) .maplibregl-ctrl-group button { min-width: 40px; min-height: 40px; }
+:where(.orbital-shell) .maplibregl-ctrl-group button + button { border-top-color: #65415c; }
+:where(.orbital-shell) .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1) brightness(1.8); }
+:where(.orbital-shell) .maplibregl-ctrl-attrib { font-size: 10px; }
 .orbital-shell[data-panels-hidden='true'] .map-caption { left: 80px; right: 80px; }
 .orbital-shell[data-panels-hidden='true'] .maplibregl-ctrl-top-right { right: 18px; }
 @keyframes panel-arrive { from { opacity: 0; translate: 0 12px; } to { opacity: 1; translate: 0 0; } }
@@ -181,20 +208,18 @@
   *:not(.orbital-shell[data-reduced-motion='false']):not(.orbital-shell[data-reduced-motion='false'] *)::before,
   *:not(.orbital-shell[data-reduced-motion='false']):not(.orbital-shell[data-reduced-motion='false'] *)::after { animation: none !important; transition: none !important; }
 }
-@media (min-width: 1750px) { .orbital-workspace { grid-template-columns: 308px minmax(0,1fr) 324px; padding: 26px 32px 35px; gap: 28px; } .map-caption { left: 370px; right: 390px; } .maplibregl-ctrl-top-right { right: 374px; } .route-row { min-height: 70px; } }
-@media (max-width: 1200px) { .orbital-header { gap: 15px; padding: 15px 18px; flex-wrap: wrap; } .orbital-controls { margin-left: auto; } .orbital-brand h1 { font-size: 18px; } .orbital-controls button { padding: 0 9px; } .orbital-workspace { grid-template-columns: 246px minmax(0,1fr) 266px; padding: 16px 16px 30px; gap: 14px; } .map-caption { left: 276px; right: 296px; } .map-caption b { font-size: 10px; } .maplibregl-ctrl-top-right { right: 296px; } .snapshot-telemetry { padding: 14px 12px 4px; } .telemetry-counters { gap: 8px; } .telemetry-counters strong { font-size: 23px; } .telemetry-heading { flex-wrap: wrap; } .orbital-footer { padding: 10px 16px; } }
+@media (min-width: 1750px) { .orbital-workspace { grid-template-columns: 308px minmax(0,1fr) 324px; padding: 26px 32px 35px; gap: 28px; } .map-caption { left: 370px; right: 390px; } :where(.orbital-shell) .maplibregl-ctrl-top-right { right: 374px; } .route-row { min-height: 70px; } }
+@media (max-width: 1200px) { .orbital-header { gap: 15px; padding: 15px 18px; flex-wrap: wrap; } .orbital-controls { margin-left: auto; } .orbital-controls button { padding: 0 9px; } .orbital-workspace { grid-template-columns: 246px minmax(0,1fr) 266px; padding: 16px 16px 30px; gap: 14px; } .map-caption { left: 276px; right: 296px; } .map-caption b { font-size: 10px; } :where(.orbital-shell) .maplibregl-ctrl-top-right { right: 296px; } .snapshot-telemetry { padding: 14px 12px 4px; } .telemetry-counters { gap: 8px; } .telemetry-counters strong { font-size: 23px; } .telemetry-heading { flex-wrap: wrap; } .orbital-footer { padding: 10px 16px; } }
 @media (max-width: 900px) {
   body { overflow: auto; }
-  .orbital-shell { height: auto; min-height: 100dvh; }
   .orbital-header { display: grid; grid-template-columns: 1fr auto; gap: 12px; padding: 16px; }
-  .orbital-brand { grid-column: 1/-1; }
-  .orbital-controls { grid-column: 1/-1; grid-row: 3; margin: 0; width: fit-content; max-width: 100%; }
+  .orbital-controls { grid-column: 1/-1; margin: 0; width: fit-content; max-width: 100%; }
   .connection-status { grid-column: 1/-1; grid-row: 2; margin: 0; width: fit-content; font-size: 11px; }
   .orbital-workspace { display: flex; flex-direction: column; min-height: 0; overflow: visible; padding: 440px 16px 24px; gap: 18px; }
   .map-stage { height: 420px; }
   .map-caption { top: 24px; left: 30px; right: 30px; }
-  .maplibregl-ctrl-top-right { top: 130px; right: 12px; }
-  .maplibregl-ctrl-group button { min-width: 44px; min-height: 44px; }
+  :where(.orbital-shell) .maplibregl-ctrl-top-right { top: 130px; right: 12px; }
+  :where(.orbital-shell) .maplibregl-ctrl-group button { min-width: 44px; min-height: 44px; }
   .network-panel { order: 2; width: 100%; max-height: none; }
   .route-list { max-height: 360px; }
   .inspector-panel { order: 3; width: 100%; max-height: none; }
@@ -212,8 +237,8 @@
   .orbital-shell[data-panels-hidden='true'] .map-caption { left: 30px; right: 30px; }
   .snapshot-provenance summary { min-height: 44px; }
 }
-@media (max-width: 400px) { .orbital-header { padding: 14px 12px; } .orbital-brand { gap: 12px; } .orbital-brand h1 { font-size: 17px; } .orbital-brand .eyebrow { font-size: 8px; } .brand-emblem { width: 37px; height: 40px; } .orbital-controls { width: 100%; padding: 3px; gap: 2px; } .orbital-controls button { font-size: 10px; padding: 0 7px; } .orbital-workspace { padding-left: 12px; padding-right: 12px; } .telemetry-counters { gap: 8px; } .telemetry-counters span { font-size: 9px; } .telemetry-counters strong { font-size: 24px; } .telemetry-heading .eyebrow { font-size: 8px; letter-spacing: .06em; } .contract-tag { font-size: 9px; } .orbital-footer { font-size: 10px; padding: 12px; } }
-@media (min-width: 901px) and (max-height: 720px) { .orbital-shell { min-height: 500px; } .orbital-header { padding-top: 10px; padding-bottom: 10px; } .snapshot-total { font-size: 32px; margin-top: 10px; } .network-panel { padding: 12px; } .category-filters button { min-height: 36px; } .network-panel .search-field { margin-bottom: 8px; } .network-panel > .filter-summary { margin-top: 10px; } }
+@media (max-width: 400px) { .orbital-header { padding: 14px 12px; } .orbital-controls { width: 100%; padding: 3px; gap: 2px; } .orbital-controls button { font-size: 10px; padding: 0 7px; } .orbital-workspace { padding-left: 12px; padding-right: 12px; } .telemetry-counters { gap: 8px; } .telemetry-counters span { font-size: 9px; } .telemetry-counters strong { font-size: 24px; } .telemetry-heading .eyebrow { font-size: 8px; letter-spacing: .06em; } .contract-tag { font-size: 9px; } .orbital-footer { font-size: 10px; padding: 12px; } }
+@media (min-width: 901px) and (max-height: 720px) { .orbital-header { padding-top: 10px; padding-bottom: 10px; } .snapshot-total { font-size: 32px; margin-top: 10px; } .network-panel { padding: 12px; } .category-filters button { min-height: 36px; } .network-panel .search-field { margin-bottom: 8px; } .network-panel > .filter-summary { margin-top: 10px; } }
 
 /* Map-first Berlin Pulse visual system */
 .orbital-shell {
@@ -230,7 +255,7 @@
 }
 .orbital-header {
   display: grid;
-  grid-template-columns: minmax(190px,auto) minmax(220px,1fr) auto;
+  grid-template-columns: minmax(0,1fr) auto;
   align-items: center;
   gap: 14px;
   padding: 10px 16px;
@@ -238,19 +263,7 @@
   background: #071119;
   box-shadow: 0 10px 28px #0006;
 }
-.orbital-brand { gap: 12px; }
-.brand-emblem {
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
-  transform: none;
-  background: #10232a;
-  box-shadow: inset 0 0 14px #56e8d71c,0 0 12px #56e8d71a;
-}
-.orbital-brand .eyebrow { color: #b5d5dc; font-size: 9px; letter-spacing: .12em; }
-.orbital-brand h1 { margin-top: 3px; font-size: 20px; letter-spacing: .07em; text-shadow: none; }
-.orbital-brand h1 span { color: var(--cyan); }
-.runtime-status { display: flex; justify-self: center; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; }
+.runtime-status { display: flex; justify-self: start; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; }
 .connection-status, .freshness-status {
   display: inline-flex;
   align-items: center;
@@ -472,34 +485,31 @@
 .punctuality-empty-cell { color: #c2cfd5 !important; }
 .orbital-footer { align-items: center; padding: 8px 16px; border-top-color: #29424d; background: #071119; color: #bdcbd3; font: 10px/1.35 'Segoe UI',sans-serif; }
 .estimate-disclosure { color: #ffe0aa; }
-.maplibregl-ctrl-group { overflow: hidden; border-color: #34515d; border-radius: 8px !important; background: #0b151e; box-shadow: 0 6px 16px #0007; }
-.maplibregl-ctrl-group button { min-width: 38px; min-height: 38px; }
-.maplibregl-ctrl-group button + button { border-top-color: #2b4652; }
-.maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1) brightness(1.75); }
-.maplibregl-ctrl-top-right { top: 78px; right: 284px; }
-.maplibregl-ctrl-bottom-right { right: 284px; bottom: 175px; }
-.maplibregl-ctrl-bottom-left { left: 264px; bottom: 8px; }
-.maplibregl-ctrl-attrib { color: #d0dce1; background: #071019e8; font: 9px 'Segoe UI',sans-serif; }
+:where(.orbital-shell) .maplibregl-ctrl-group { overflow: hidden; border-color: #34515d; border-radius: 8px !important; background: #0b151e; box-shadow: 0 6px 16px #0007; }
+:where(.orbital-shell) .maplibregl-ctrl-group button { min-width: 38px; min-height: 38px; }
+:where(.orbital-shell) .maplibregl-ctrl-group button + button { border-top-color: #2b4652; }
+:where(.orbital-shell) .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1) brightness(1.75); }
+:where(.orbital-shell) .maplibregl-ctrl-top-right { top: 78px; right: 284px; }
+:where(.orbital-shell) .maplibregl-ctrl-bottom-right { right: 284px; bottom: 175px; }
+:where(.orbital-shell) .maplibregl-ctrl-bottom-left { left: 264px; bottom: 8px; }
+:where(.orbital-shell) .maplibregl-ctrl-attrib { color: #d0dce1; background: #071019e8; font: 9px 'Segoe UI',sans-serif; }
 .orbital-shell[data-panels-hidden='true'] .map-caption { left: 50%; right: auto; transform: translateX(-50%); }
 .orbital-shell[data-panels-hidden='true'] .map-legend { left: 14px; }
 .orbital-shell[data-panels-hidden='true'] .maplibregl-ctrl-top-right,
 .orbital-shell[data-panels-hidden='true'] .maplibregl-ctrl-bottom-right { right: 12px; }
 @media (max-width: 1200px) {
-  .orbital-header { grid-template-columns: minmax(175px,1fr) auto; gap: 10px; padding: 9px 12px; }
-  .runtime-status { justify-self: end; }
-  .orbital-controls { grid-column: 1/-1; justify-self: end; }
+  .orbital-header { gap: 10px; padding: 9px 12px; }
   .orbital-workspace { grid-template-columns: minmax(210px,230px) minmax(0,1fr) minmax(220px,245px); gap: 9px; padding: 9px 10px 8px; }
   .map-caption { max-width: min(70%,680px); }
   .map-legend { left: 240px; max-width: min(450px,calc(100% - 260px)); }
-  .maplibregl-ctrl-top-right { right: 258px; }
-  .maplibregl-ctrl-bottom-right { right: 258px; }
-  .maplibregl-ctrl-bottom-left { left: 242px; }
+  :where(.orbital-shell) .maplibregl-ctrl-top-right { right: 258px; }
+  :where(.orbital-shell) .maplibregl-ctrl-bottom-right { right: 258px; }
+  :where(.orbital-shell) .maplibregl-ctrl-bottom-left { left: 242px; }
 }
 @media (max-width: 900px) {
   body { overflow: auto; }
-  .orbital-shell { height: auto; min-height: 100dvh; }
+  .orbital-shell { flex: 1 0 auto; min-height: 0; }
   .orbital-header { display: grid; grid-template-columns: 1fr auto; gap: 9px 12px; padding: 12px; }
-  .orbital-brand { grid-column: 1/-1; }
   .runtime-status { grid-column: 1/-1; justify-self: start; }
   .orbital-controls { grid-column: 1/-1; justify-self: stretch; width: 100%; overflow-x: auto; }
   .orbital-controls button { min-height: 44px; flex: 0 0 auto; }
@@ -520,20 +530,16 @@
   .punctuality-rankings { grid-template-columns: 1fr; }
   .punctuality-panel { border-radius: 10px; }
   .punctuality-totals { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .maplibregl-ctrl-top-right { top: 10px; right: 10px; }
+  :where(.orbital-shell) .maplibregl-ctrl-top-right { top: 10px; right: 10px; }
   .map-resource-notices { top: 64px; left: 10px; right: 10px; width: auto; min-width: 0; max-width: 300px; }
-  .maplibregl-ctrl-bottom-right { right: 8px; bottom: 8px; }
-  .maplibregl-ctrl-bottom-left { left: 8px; bottom: 8px; }
+  :where(.orbital-shell) .maplibregl-ctrl-bottom-right { right: 8px; bottom: 8px; }
+  :where(.orbital-shell) .maplibregl-ctrl-bottom-left { left: 8px; bottom: 8px; }
   .orbital-footer { margin-top: 0; }
   .orbital-shell[data-panels-hidden='true'] .map-caption { top: 10px; left: 10px; right: auto; transform: none; }
   .orbital-shell[data-panels-hidden='true'] .map-legend { left: 10px; }
 }
 @media (max-width: 560px) {
   .orbital-header { padding: 11px 10px; }
-  .orbital-brand { gap: 10px; }
-  .orbital-brand h1 { font-size: 18px; }
-  .orbital-brand .eyebrow { font-size: 8px; letter-spacing: .09em; }
-  .brand-emblem { width: 38px; height: 38px; font-size: 15px; }
   .runtime-status { gap: 5px; }
   .connection-status, .freshness-status { min-height: 32px; padding: 5px 7px; font-size: 10px; }
   .orbital-controls { justify-content: flex-start; }

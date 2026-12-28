@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 
+import { useI18n } from '../i18n'
 import type { EstimatedVehiclePosition, VehicleCategory } from '../realtime/vehiclePositions'
 import type { useEstimatedVehiclePositions } from '../realtime/useEstimatedVehiclePositions'
 import { LazyRadarMap } from './LazyRadarMap'
@@ -39,7 +40,10 @@ const DATA_STATUS_REASON_LABELS = {
   old_snapshot: 'timestamps do snapshot antigos',
 } as const
 
-type OrbitalRadarProps = ReturnType<typeof useEstimatedVehiclePositions>
+type OrbitalRadarProps = ReturnType<typeof useEstimatedVehiclePositions> & {
+  /** False while another area of the site is shown: the map is off, everything else is kept. */
+  active?: boolean
+}
 
 const CATEGORIES = [
   ['all', 'Todos'], ['u_bahn', 'U-Bahn'], ['s_bahn', 'S-Bahn'],
@@ -62,7 +66,9 @@ export function OrbitalRadar({
   rejectedMessages,
   dataStatus = 'awaiting',
   dataStatusReason = 'awaiting_snapshot',
+  active = true,
 }: OrbitalRadarProps) {
+  const { t } = useI18n()
   const [mapMode, setMapMode] = useState<MapDisplayMode>(() =>
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('map') === 'off'
       ? 'off' : 'lite',
@@ -77,6 +83,8 @@ export function OrbitalRadar({
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null)
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null)
   const [cameraTarget, setCameraTarget] = useState<{ longitude: number; latitude: number; requestId: number } | null>(null)
+  // The map is created again on return and starts at its default view, not at the last target.
+  if (!active && cameraTarget) setCameraTarget(null)
   const selectedDirectionKeys = useMemo(
     () => new Set(selectedDirections.map(direction => direction.key)),
     [selectedDirections],
@@ -153,12 +161,8 @@ export function OrbitalRadar({
     setCameraTarget(previous => ({ longitude: vehicle.longitude, latitude: vehicle.latitude, requestId: (previous?.requestId ?? 0) + 1 }))
   }
   return (
-    <main className="orbital-shell" data-reduced-motion={reducedMotion} data-panels-hidden={panelsHidden}>
+    <section className="orbital-shell" aria-label={t('navRadar')} hidden={!active} data-reduced-motion={reducedMotion} data-panels-hidden={panelsHidden}>
       <header className="orbital-header">
-        <div className="orbital-brand">
-          <span className="brand-emblem" aria-hidden="true">B/P</span>
-          <div><p className="eyebrow">BERLIN TRANSIT / NETWORK INTELLIGENCE</p><h1>BERLIN <span>/</span> PULSE</h1></div>
-        </div>
         <div className="runtime-status" role="status" aria-atomic="true">
           <span className="connection-status" data-status={connectionStatus}>
             <span className="status-dot" aria-hidden="true" />{CONNECTION_LABELS[connectionStatus]}
@@ -177,7 +181,7 @@ export function OrbitalRadar({
       </header>
       <section className="orbital-workspace">
         <div className="map-stage">
-          <LazyRadarMap mode={mapMode} vehicles={mapVehicles} cameraTarget={cameraTarget} selectedRouteId={selectedRouteId} selectedRouteIds={selectedRouteIds} onVehicleSelect={setSelectedTripId} viewMode={mapMode === '3d' ? '3d' : '2d'} reducedMotion={reducedMotion} />
+          <LazyRadarMap mode={active ? mapMode : 'off'} vehicles={mapVehicles} cameraTarget={cameraTarget} selectedRouteId={selectedRouteId} selectedRouteIds={selectedRouteIds} onVehicleSelect={setSelectedTripId} viewMode={mapMode === '3d' ? '3d' : '2d'} reducedMotion={reducedMotion} />
           <div className="map-caption" aria-label="Estado do mapa">
             <span className="eyebrow">BERLIN / MAPA DA REDE</span>
             <b>{mapMode === '3d' ? '3D · CIDADE EM CAMADAS' : mapMode === 'lite' ? '2D LITE · SEM MODELOS 3D' : 'MAPA DESLIGADO'}</b>
@@ -261,6 +265,6 @@ export function OrbitalRadar({
         <span className="estimate-disclosure">Estimativa por TripUpdate · não é GPS</span>
         <span>{mapMode === '3d' ? '3D cartográfico · não simula o trânsito' : mapMode === 'lite' ? '2D Lite · mapa de rede, sem modelos 3D' : 'Mapa oculto · dados e painéis continuam ativos'}</span>
       </footer>
-    </main>
+    </section>
   )
 }

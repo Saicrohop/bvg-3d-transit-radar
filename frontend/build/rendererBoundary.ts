@@ -23,10 +23,9 @@ export function assertRendererIsolation(chunks: readonly ChunkModules[]) {
   const journey = chunks.find(chunk => chunk.facadeModuleId?.replaceAll('\\', '/').endsWith('/src/map/JourneyMap.tsx'))
   const entries = chunks.filter(chunk => chunk.isEntry)
   if (!lite || !deck || entries.length === 0) throw new Error('Missing entry or explicit Lite/3D chunk boundary')
-  // Required wherever its only importer is bundled: a static import would merge the two.
-  const hasPlanner = chunks.some(chunk => chunk.modules.some(id => id.replaceAll('\\', '/').endsWith('/src/planner/JourneyDetail.tsx')))
-  if (hasPlanner && !journey) throw new Error('Missing journey map chunk boundary')
-  for (const [name, roots] of [['Lite', [lite]], ['entry', entries], ['JourneyMap', journey ? [journey] : []]] as const) {
+  // A static import would merge it into the planner's chunk.
+  if (!journey) throw new Error('Missing journey map chunk boundary')
+  for (const [name, roots] of [['Lite', [lite]], ['entry', entries], ['JourneyMap', [journey]]] as const) {
     const visited = new Set<string>()
     const visit = (chunk: ChunkModules) => {
       if (visited.has(chunk.fileName)) return

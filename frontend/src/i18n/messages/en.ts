@@ -76,6 +76,7 @@ export const en = {
   mapAttribution: '© OpenStreetMap contributors © CARTO',
 
   // Site navigation
+  siteAreas: 'Site areas',
   navPlan: 'Plan a journey',
   navRadar: 'Live radar',
   language: 'Language',

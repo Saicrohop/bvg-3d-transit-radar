@@ -89,7 +89,7 @@ describe('OrbitalRadar motion preference', () => {
     expect(control.getAttribute('aria-pressed')).toBe('true')
     expect(control.textContent).toBe('Movimento reduzido')
     expect(mapProps.latest?.reducedMotion).toBe(true)
-    expect(screen.getByRole('main').getAttribute('data-reduced-motion')).toBe('true')
+    expect(screen.getByRole('region', { name: 'Live radar' }).getAttribute('data-reduced-motion')).toBe('true')
     expect(control.disabled).toBe(false)
 
     fireEvent.click(control)
@@ -97,7 +97,7 @@ describe('OrbitalRadar motion preference', () => {
     expect(control.getAttribute('aria-pressed')).toBe('false')
     expect(control.textContent).toBe('Animações ativas')
     expect(mapProps.latest?.reducedMotion).toBe(false)
-    expect(screen.getByRole('main').getAttribute('data-reduced-motion')).toBe('false')
+    expect(screen.getByRole('region', { name: 'Live radar' }).getAttribute('data-reduced-motion')).toBe('false')
   })
 
   it('keeps explicit full and reduced preferences across later system changes and map modes', () => {
@@ -158,7 +158,7 @@ describe('OrbitalRadar conditional map smoothing disclosure', () => {
     expect(caption.textContent).toContain('Suavização configurada')
     expect(caption.textContent).toContain('até 15 s entre snapshots aceitos, só com mapa disponível')
     expect(caption.textContent).toContain('atualidade do snapshot inalterada')
-    expect(screen.getByRole('main').getAttribute('data-reduced-motion')).toBe('false')
+    expect(screen.getByRole('region', { name: 'Live radar' }).getAttribute('data-reduced-motion')).toBe('false')
 
     fireEvent.click(screen.getByRole('button', { name: 'Reduzir movimento' }))
     expect(caption.textContent).toContain('Sem interpolação visual · posições do snapshot aceito')

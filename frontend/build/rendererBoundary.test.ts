@@ -55,9 +55,13 @@ describe('production renderer bundle boundary', () => {
       .toThrow('Missing entry or explicit Lite/3D chunk boundary')
   })
 
-  it('requires the journey map as its own chunk once the planner is in the bundle', () => {
+  it('requires the journey map as its own chunk, even when its importer is not in the bundle', () => {
     const merged = graph.filter(chunk => chunk.fileName !== 'journey.js')
     expect(() => assertRendererIsolation(merged)).toThrow('Missing journey map chunk boundary')
+    const withoutPlanner = merged.map(chunk => ({
+      ...chunk, modules: chunk.modules.filter(id => !id.includes('/src/planner/')),
+    }))
+    expect(() => assertRendererIsolation(withoutPlanner)).toThrow('Missing journey map chunk boundary')
   })
 
   it('rejects Deck reached from the journey map chunk', () => {

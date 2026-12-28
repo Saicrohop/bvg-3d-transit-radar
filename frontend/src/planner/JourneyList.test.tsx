@@ -106,6 +106,19 @@ describe('JourneyList', () => {
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Direct journeys')
   })
 
+  it.each([
+    ['en', 'departs in 1 minute, scheduled time', 'departs in 2 minutes, scheduled time'],
+    ['de', 'Abfahrt in 1 Minute, laut Fahrplan', 'Abfahrt in 2 Minuten, laut Fahrplan'],
+    ['pt', 'parte em 1 minuto, horário programado', 'parte em 2 minutos, horário programado'],
+  ] as const)('announces one minute in the singular and two in the plural (%s)', (locale, one, two) => {
+    renderList(response({
+      direct_journeys: [journey({ departure_time: '21:46:00' }), journey({ trip_id: 't2', departure_time: '21:47:00' })],
+    }), { locale })
+
+    expect(labels()[0]?.endsWith(one)).toBe(true)
+    expect(labels()[1]?.endsWith(two)).toBe(true)
+  })
+
   it('says out loud that a departure happening now is a scheduled one', () => {
     renderList(response({ direct_journeys: [journey({ departure_time: '21:45:00' })] }))
 

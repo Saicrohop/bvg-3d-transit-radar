@@ -1,5 +1,5 @@
 // Translated wording for journey cards and the stop timeline (no React).
-import type { MessageKey, Translator } from '../i18n'
+import { countText, type Locale, type MessageKey, type Translator } from '../i18n'
 import type { Countdown } from './berlinTime'
 import type { ScheduledTransfer, TransitMode } from './types'
 
@@ -40,8 +40,8 @@ export function countdownText(countdown: Countdown, t: Translator): string | nul
 }
 
 /** Spoken form: says that the time is the scheduled one. */
-export function countdownLabel(countdown: Countdown, t: Translator): string | null {
-  if (countdown.kind === 'minutes') return t('departsInA11y', { minutes: countdown.minutes })
+export function countdownLabel(countdown: Countdown, t: Translator, locale: Locale): string | null {
+  if (countdown.kind === 'minutes') return countText(t, locale, 'departsInA11y', countdown.minutes)
   if (countdown.kind === 'now') return t('departsNowA11y')
   return countdownText(countdown, t)
 }

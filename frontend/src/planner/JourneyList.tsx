@@ -22,14 +22,14 @@ function JourneyCard({ lines, headsign, platform, serviceDate, searchedServiceDa
   pressed: boolean
   onClick(): void
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const countdown = departureCountdown(now, serviceDate, departure)
   const names = lines.map((line) => lineLabel(line.name, line.mode, t))
   const times = `${formatGtfsTime(departure, serviceDate, searchedServiceDate)} → ${formatGtfsTime(arrival, serviceDate, searchedServiceDate)}`
   const duration = t('durationMinutes', { minutes: Math.round(durationSeconds / 60) })
   const platformText = platformLabel(platform, lines[0].mode, t)
   const soon = countdownText(countdown, t)
-  const label = [names.join(', '), headsign, times, duration, platformText, countdownLabel(countdown, t)]
+  const label = [names.join(', '), headsign, times, duration, platformText, countdownLabel(countdown, t, locale)]
     .filter(Boolean)
     .join(', ')
 

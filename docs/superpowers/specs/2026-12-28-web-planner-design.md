@@ -1,7 +1,7 @@
 # Planejador de viagem no site e linguagem para passageiros
 
 - **Data:** 2026-12-28
-- **Estado:** desenho **aprovado pelo usuário em 2026-12-28**. Nada implementado. Plano: `docs/superpowers/plans/2026-12-28-web-planner.md`.
+- **Estado:** desenho **aprovado pelo usuário em 2026-12-28**; **implementado** e verificado em CPU e por HTTP local em 2026-12-29 (§11). **Inspeção visual pendente: ninguém viu as telas.** Plano: `docs/superpowers/plans/2026-12-28-web-planner.md`.
 - **Branch:** `feat/web-planner`, criada a partir de `feat/mobile-usable-planner` (PR 1, ainda sem merge).
 - **Base:** `2026-12-10-mobile-usable-planner-design.md` (mesmo serviço, mesmas regras) e
   `2026-11-03-mobile-planning-api-contract-draft.md` §6.
@@ -89,7 +89,8 @@ Horários ilustrativos. Em telas estreitas, tudo vira uma coluna: formulário, r
 - **Busca lenta:** depois de 5 s, avisa que destinos remotos podem levar mais de um minuto e
   oferece "Cancelar". Cancelar libera a tela; o servidor ainda termina o cálculo.
 - **Serviço desligado:** explica que o planejador precisa ser iniciado neste computador e leva
-  cerca de um minuto para ficar pronto. A lista de estações tenta de novo sozinha.
+  cerca de um minuto para ficar pronto. A lista de estações tenta de novo sozinha por cerca de um
+  minuto e meio; depois disso há o botão "Try again".
 
 ### 5.2 Radar ao vivo
 
@@ -163,3 +164,53 @@ não edita o `AGENTS.md`, então a frase precisa ser atualizada pelo usuário.
 
 Nomes de componentes, espaçamentos, textos finais fora dos aprovados e divisão interna dos
 arquivos.
+
+Na execução, os idiomas ficaram em `frontend/src/i18n/core.ts` (tradutor e armazenamento),
+`I18nProvider.tsx` e `index.ts` (reexportações), mais `messages/{en,de,pt}.ts`, e não no
+`i18n/index.tsx` previsto no plano.
+
+## 11. Resultados da verificação (2026-12-29)
+
+Base do código verificado: `da306f7`.
+
+| Verificação | Resultado |
+|---|---|
+| `pytest tests -k "planning or planner"` | 211 passaram, 2 pulados (snapshot real, só com `BVG_PLANNER_REAL_SNAPSHOT=1`), código 0 |
+| `npx vitest run` | 58 arquivos, 848 testes passaram, código 0 |
+| `npm run lint` | sem avisos, código 0 |
+| `npm run build` (tipos, Vite e isolamento) | código 0; permanece o aviso de chunk acima de 500 kB |
+
+Pedido real a `npm run planner:serve` (porta aberta após 73 s, só em `127.0.0.1`), com
+`Origin: http://127.0.0.1:5173`:
+
+- `GET /api/planner/stations`: 200, com `Access-Control-Allow-Origin` da origem; 13.492 estações.
+- `POST /api/planner/journeys`, `de:11000:900056102` → `de:11000:900100003`, 2026-12-29 após
+  08:00:00: 200, cinco viagens diretas `U2` (`route_mode: u_bahn`, `operation_confirmed: false`),
+  sem sugestão com troca. A primeira: sentido S+U Pankow, plataforma 2, 08:04:00 → 08:20:30,
+  12 paradas de U Nollendorfplatz a S+U Alexanderplatz Bhf.
+- Preflight `OPTIONS` do POST: 200 para a origem do site. De `http://example.invalid`: preflight
+  recusado (400) e `GET` sem `Access-Control-Allow-Origin`. O CORS só impede o navegador de ler a
+  resposta; não é autenticação.
+- As duas respostas reais passaram pelo validador de `plannerClient.ts`: as 13.492 estações e as
+  cinco viagens foram aceitas, e as 60 paradas dos trajetos têm nome na lista de estações. Os
+  testes do site usam dados fabricados; esta foi a conferência entre o serviço real e o cliente.
+
+**Não verificado:** nenhuma tela foi vista (sem navegador, captura ou GPU): aparência, layout,
+contraste na prática, teclado e leitor de tela em um navegador real e os mapas. Nenhum dado ao
+vivo foi usado.
+
+**Pendências do usuário**
+
+1. Inspeção visual das duas áreas, nos três idiomas e em largura estreita.
+2. Revisão das traduções (o português do aviso já foi aprovado).
+3. Atualizar no `AGENTS.md` a frase que limita o site ao WebSocket de posições (§9).
+4. Uma conferência com dados ao vivo de que os nomes das paradas aparecem no radar: o GTFS do
+   banco e o do planejador precisam ser da mesma versão.
+
+**Limitações conhecidas**, anotadas nas revisões de código e não corrigidas:
+
+- Os controles e o rótulo dos mapas continuam em inglês em alemão e português.
+- Há risco de sobreposição de elementos do radar entre 901 e 970 px, em janelas muito baixas e em
+  alemão até 360 px.
+- "Cancel" e "Try again" somem ao serem usados e o foco do teclado se perde.
+- Um dia fora da cobertura recusado pelo servidor não recarrega a lista de estações.

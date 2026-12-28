@@ -1,10 +1,32 @@
 # Orbital frontend
 
-Frontend React/TypeScript/Vite do BVG 3D Transit Radar. A aplicação recebe
-somente snapshots JSON normalizados do backend local; não baixa nem interpreta o
-Protobuf GTFS-Realtime da VBB.
+Frontend React/TypeScript/Vite do BVG 3D Transit Radar. A aplicação fala somente
+com serviços locais: o planejador de horários programados e, no radar, snapshots
+JSON normalizados do backend; não baixa nem interpreta o Protobuf GTFS-Realtime
+da VBB.
 
-## Estado do produto
+## Duas áreas
+
+- **Plan a journey** (tela inicial): escolher estações, "agora" ou outro dia e
+  hora, ver viagens diretas e no máximo uma sugestão com troca, a linha do tempo
+  das paradas e, depois de escolher uma viagem, um mapa 2D (mapa-base da Carto,
+  segmentos retos entre paradas). O aviso de que a operação não está confirmada
+  fica sempre visível.
+- **Live radar**: só é montado, e a conexão ao vivo só começa, na primeira
+  abertura. Depois a conexão e os filtros continuam, e o mapa do radar é
+  desligado enquanto a área está oculta, de modo que há no máximo um mapa. Os
+  nomes das paradas vêm da lista de estações do planejador; sem ele, o radar
+  mostra "Stop name unavailable".
+
+## Idiomas e o que é guardado
+
+Inglês (principal), alemão e português. O site segue o idioma do navegador
+(qualquer outro cai em inglês) e tem o seletor EN/DE/PT. A única coisa guardada
+no navegador é o idioma escolhido, na chave `berlin-pulse-locale`. Origem,
+destino e horário não vão para a URL, o armazenamento ou o console. As traduções
+ainda precisam da revisão do usuário.
+
+## Estado do radar
 
 - O consumidor usa o envelope `vehicle_position_snapshot`, `schema_version: 1`.
 - Um snapshot válido substitui a lista inteira. Um snapshot vazio válido limpa a
@@ -79,6 +101,28 @@ npm --prefix frontend install
 npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
+### Só o planejador (sem banco nem tempo real)
+
+Em outro terminal, na raiz (requer o GTFS estático em `data/gtfs-static/`):
+
+```bash
+npm run planner:serve
+```
+
+O serviço escuta em `127.0.0.1:8012` e leva cerca de 75 s para aceitar conexões.
+A lista de estações tenta de novo sozinha por cerca de um minuto e meio desde a
+abertura da página; depois disso, use **Try again**. O endereço pode ser trocado,
+sempre neste computador (`127.0.0.1`, `localhost` ou `[::1]`):
+
+```bash
+export VITE_PLANNER_API_BASE_URL='http://127.0.0.1:8012'
+```
+
+O serviço aceita o navegador somente nas portas locais 5173 e 5175
+(`PLANNER_CORS_ORIGINS`); `vite preview` precisa de `--port 5175` ou `5173`.
+
+### Radar ao vivo
+
 O backend deve publicar em:
 
 ```text
@@ -134,7 +178,10 @@ cidade/trânsito segue como escopo futuro independente.
 
 ## Estrutura principal
 
-- `src/App.tsx` — composição da aplicação e endpoint configurável;
+- `src/App.tsx` — cabeçalho, as duas áreas e a montagem do radar na primeira abertura;
+- `src/planner/` — cliente, validação, regras de horário (cópias dos módulos do app) e a interface de planejamento;
+- `src/map/JourneyMap.tsx` — mapa 2D da viagem, em chunk próprio;
+- `src/i18n/core.ts`, `I18nProvider.tsx`, `index.ts` e `messages/{en,de,pt}.ts` — idiomas;
 - `src/realtime/vehiclePositions.ts` — tipos e validação do snapshot v1;
 - `src/realtime/connectionPolicy.ts` — backoff e política de atualidade;
 - `src/realtime/useEstimatedVehiclePositions.ts` — WebSocket, reconexão e estado;

@@ -1,7 +1,7 @@
 # Planejador de viagem no site e linguagem para passageiros
 
 - **Data:** 2026-12-28
-- **Estado:** desenho aguardando aprovação do usuário. Nada implementado.
+- **Estado:** desenho **aprovado pelo usuário em 2026-12-28**. Nada implementado. Plano: `docs/superpowers/plans/2026-12-28-web-planner.md`.
 - **Branch:** `feat/web-planner`, criada a partir de `feat/mobile-usable-planner` (PR 1, ainda sem merge).
 - **Base:** `2026-12-10-mobile-usable-planner-design.md` (mesmo serviço, mesmas regras) e
   `2026-11-03-mobile-planning-api-contract-draft.md` §6.

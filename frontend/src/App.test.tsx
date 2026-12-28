@@ -352,27 +352,41 @@ describe('Orbital production radar', () => {
     expect(screen.getByTestId('map-trips').textContent).toBe('trip-bus')
     expect(screen.getByTestId('snapshot-count').textContent).toBe('2')
     fireEvent.click(screen.getByRole('button', { name: 'Todos' }))
-    fireEvent.change(screen.getByRole('searchbox', { name: /Buscar linha ou viagem/ }), { target: { value: 'S41' } })
+    fireEvent.change(screen.getByRole('searchbox', { name: /Search line, destination or trip/ }), { target: { value: 'S41' } })
     expect(screen.getByTestId('map-trips').textContent).toBe('trip-42')
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'not-a-line' } })
     expect(screen.getByTestId('map-trips').textContent).toBe('')
-    expect(screen.getByText('Nenhuma viagem corresponde aos filtros.')).toBeTruthy()
+    expect(screen.getByText('No trip matches the search and filters.')).toBeTruthy()
   })
 
   it('inspects and locates a real trip then removes its details with the next authoritative snapshot', () => {
     const view = renderRadar()
     fireEvent.click(screen.getByRole('button', { name: /Selecionar linha S41 do mapa/ }))
     expect(screen.getByTestId('inspector-trip').textContent).toBe('trip-42')
-    expect(screen.getByText('stop-B')).toBeTruthy()
-    expect(screen.getByText('Sem evidência realtime')).toBeTruthy()
+    expect(screen.getByText('stop-B').closest('details[data-technical]')).not.toBeNull()
+    expect(screen.getByText('no live delay data')).toBeTruthy()
     expect(screen.queryByText('0 s')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Localizar no mapa' }))
+    fireEvent.click(screen.getByRole('button', { name: /Show on map/ }))
     expect(mocks.map.mock.lastCall?.[0].cameraTarget).toMatchObject({ longitude: 13.405, latitude: 52.52 })
     mocks.realtime.mockReturnValue(feed([]))
     view.rerender(<App />)
     expect(screen.getByTestId('map-trips').textContent).toBe('')
     expect(screen.queryByText('stop-B')).toBeNull()
-    expect(screen.getByText('Selecione uma linha ou um veículo no mapa.')).toBeTruthy()
+    expect(screen.getByText('Select a line or a vehicle on the map.')).toBeTruthy()
+  })
+
+  it('names the stops of a vehicle from the planner station list', async () => {
+    const served = stationList.stations[0]
+    served.child_stop_ids = ['stop-B']
+    try {
+      renderRadar()
+      fireEvent.click(screen.getByRole('button', { name: /Selecionar linha S41 do mapa/ }))
+      await vi.waitFor(() => expect(screen.getByTestId('next-stop').textContent).toBe(served.name))
+      expect(screen.getByTestId('previous-stop').textContent).toBe('Stop name unavailable')
+      expect(requests('/api/planner/stations')).toHaveLength(1)
+    } finally {
+      served.child_stop_ids = []
+    }
   })
 
   it('distinguishes waiting, valid empty, rejected input and disconnected retained data', () => {

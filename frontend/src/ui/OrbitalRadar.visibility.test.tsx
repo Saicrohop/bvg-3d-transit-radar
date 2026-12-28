@@ -68,7 +68,7 @@ it('hides itself and turns its map off while inactive, and starts again at the d
   const shell = screen.getByRole('region', { name: 'Live radar' })
   expect(await screen.findByTestId('retained-map-trips')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: /Selecionar linha S41 do mapa/ }))
-  fireEvent.click(screen.getByRole('button', { name: 'Localizar no mapa' }))
+  fireEvent.click(screen.getByRole('button', { name: /Show on map/ }))
   expect(cameraTarget()).toBe('1')
 
   view.rerender(<OrbitalRadar {...feed([bus, a])} active={false} />)

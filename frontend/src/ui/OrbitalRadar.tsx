@@ -16,6 +16,7 @@ import {
   routeDirectionLabel,
   routeLabel,
 } from './transportPresentation'
+import { matchVehicles } from './vehicleText'
 
 const CONNECTION_LABELS = {
   closed: 'WebSocket desconectado',
@@ -43,7 +44,11 @@ const DATA_STATUS_REASON_LABELS = {
 type OrbitalRadarProps = ReturnType<typeof useEstimatedVehiclePositions> & {
   /** False while another area of the site is shown: the map is off, everything else is kept. */
   active?: boolean
+  /** Station name of a stop identifier; without one, stops are shown as unnamed. */
+  stopName?: (stopId: string) => string | null
 }
+
+const noStopName = () => null
 
 const CATEGORIES = [
   ['all', 'Todos'], ['u_bahn', 'U-Bahn'], ['s_bahn', 'S-Bahn'],
@@ -67,6 +72,7 @@ export function OrbitalRadar({
   dataStatus = 'awaiting',
   dataStatusReason = 'awaiting_snapshot',
   active = true,
+  stopName = noStopName,
 }: OrbitalRadarProps) {
   const { t } = useI18n()
   const [mapMode, setMapMode] = useState<MapDisplayMode>(() =>
@@ -89,17 +95,14 @@ export function OrbitalRadar({
     () => new Set(selectedDirections.map(direction => direction.key)),
     [selectedDirections],
   )
-  const filteredVehicles = useMemo(() => {
-    const search = query.trim().toLocaleLowerCase()
-    return vehicles.filter(vehicle => {
-      const matchesSearch = search === '' ||
-        [vehicle.route_short_name, vehicle.route_id, vehicle.trip_id].some(
-          value => value?.trim().toLocaleLowerCase() === search,
-        )
-      const categoryId = vehicle.vehicle_category ?? 'unknown'
-      return matchesSearch && (selectedCategories.size === 0 || selectedCategories.has(categoryId))
-    })
-  }, [vehicles, selectedCategories, query])
+  // Searched before the category filter, so a hidden exact match is not replaced by partial ones.
+  const searchedVehicles = useMemo(() => matchVehicles(vehicles, query), [vehicles, query])
+  const filteredVehicles = useMemo(
+    () => selectedCategories.size === 0
+      ? searchedVehicles
+      : searchedVehicles.filter(vehicle => selectedCategories.has(vehicle.vehicle_category ?? 'unknown')),
+    [searchedVehicles, selectedCategories],
+  )
   const mapVehicles = useMemo(
     () => selectedDirectionKeys.size === 0
       ? filteredVehicles
@@ -211,9 +214,9 @@ export function OrbitalRadar({
             <p className="freshness-note"><span aria-hidden="true" className="freshness-note-mark">!</span> Dados antigos — estimativas retidas, não são dados ativos.</p>
           )}
           <label className="search-field">
-            <span>Buscar linha ou viagem</span>
-            <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Ex.: S41, 100 ou ID" aria-label="Buscar linha ou viagem" aria-describedby="route-search-hint" />
-            <small className="route-search-hint" id="route-search-hint">Correspondência exata · selecione um sentido e repita para combinar linhas</small>
+            <span>{t('vehicleSearch')}</span>
+            <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t('vehicleSearchExample')} aria-label={t('vehicleSearch')} aria-describedby="route-search-hint" />
+            <small className="route-search-hint" id="route-search-hint">{t('vehicleSearchHint')}</small>
           </label>
           <div className="category-filters" role="group" aria-label="Filtrar categorias de transporte; múltipla seleção">
             {CATEGORIES.map(([id, label]) => <button key={id} data-category={id} aria-pressed={id === 'all' ? selectedCategories.size === 0 : selectedCategories.has(id as CategoryFilter)} onClick={() => toggleCategory(id)}>{label}</button>)}
@@ -246,12 +249,12 @@ export function OrbitalRadar({
               ? `${mapVehicles.length} viagens em ${selectedDirections.length} sentidos selecionados`
               : `${filteredVehicles.length} viagens nos filtros`}
           </p>
-          {mapVehicles.length === 0 && <p className="empty-state">{selectedDirections.length > 0 ? 'Nenhuma estimativa atual para os sentidos selecionados.' : !snapshot ? 'Aguardando o primeiro snapshot válido.' : vehicles.length === 0 ? 'Snapshot válido sem posições estimadas.' : 'Nenhuma viagem corresponde aos filtros.'}</p>}
+          {mapVehicles.length === 0 && <p className="empty-state">{selectedDirections.length > 0 ? 'Nenhuma estimativa atual para os sentidos selecionados.' : !snapshot ? 'Aguardando o primeiro snapshot válido.' : vehicles.length === 0 ? 'Snapshot válido sem posições estimadas.' : t('noVehicleMatch')}</p>}
           <RouteList vehicles={filteredVehicles} selectedDirectionKeys={selectedDirectionKeys} onToggleDirection={toggleRouteDirection} />
         </aside>
-        <aside className={`inspector-panel hardware-panel${selectedVehicle ? ' has-selection' : ' is-empty'}`} aria-label="Inspeção da viagem" hidden={panelsHidden}>
-          <p className="eyebrow">INSPEÇÃO / TRIPUPDATE</p>
-          <TripInspector vehicle={selectedVehicle} onLocate={locateVehicle} />
+        <aside className={`inspector-panel hardware-panel${selectedVehicle ? ' has-selection' : ' is-empty'}`} aria-label={t('tripPanel')} hidden={panelsHidden}>
+          <p className="eyebrow">{t('tripPanel')}</p>
+          <TripInspector vehicle={selectedVehicle} stopName={stopName} onLocate={locateVehicle} />
           <p className="model-notice">Lite usa pontos nativos do mapa, sem Deck ou GLBs. O 3D opcional carrega modelos apenas por escolha explícita. Sem mapa mantém os painéis e a conexão; Lite ainda usa GPU.</p>
         </aside>
         <div className="bottom-console" hidden={panelsHidden}>

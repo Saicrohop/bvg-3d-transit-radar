@@ -171,20 +171,72 @@ describe('OrbitalRadar conditional map smoothing disclosure', () => {
   })
 })
 
-describe('OrbitalRadar exact line and trip search', () => {
-  it('shows only exact route or trip matches, not partial identifiers', () => {
+describe('OrbitalRadar line, destination and trip search', () => {
+  it('shows only the exact line when there is one, never mixed with partial identifiers', () => {
+    const s4 = createEstimatedVehiclePosition({ route_short_name: 'S4', route_id: 'route-s4', trip_id: 'trip-s4-789' })
     const s41 = createEstimatedVehiclePosition({ route_short_name: 'S41', route_id: 'route-s41', trip_id: 'trip-s41-123' })
     const u8 = createEstimatedVehiclePosition({ route_short_name: 'U8', route_id: 'route-u8', trip_id: 'trip-u8-456' })
-    renderRadar([s41, u8])
-    const search = screen.getByRole('searchbox', { name: /Buscar linha ou viagem/ })
+    renderRadar([s4, s41, u8])
+    const search = screen.getByRole('searchbox', { name: /Search line, destination or trip/ })
 
     fireEvent.change(search, { target: { value: 'S4' } })
+    expect(screen.getByRole('button', { name: /Selecionar linha S4 do mapa/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Selecionar linha S41/ })).toBeNull()
-    expect(screen.getByText('0 viagens nos filtros')).toBeTruthy()
+    expect(mapProps.latest?.vehicles).toEqual([s4])
 
     fireEvent.change(search, { target: { value: 's41' } })
     expect(screen.getByRole('button', { name: /Selecionar linha S41 do mapa/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Selecionar linha U8/ })).toBeNull()
+  })
+
+  it('does not offer partial matches when the exact line is hidden by a category filter', () => {
+    const exact = createEstimatedVehiclePosition({ route_short_name: 'S4', route_id: 'route-s4', trip_id: 'trip-s4', vehicle_category: 's_bahn' })
+    const partial = createEstimatedVehiclePosition({ route_short_name: 'S41', route_id: 'route-s41', trip_id: 'trip-s41', vehicle_category: 'bus' })
+    renderRadar([exact, partial])
+    fireEvent.click(screen.getByRole('button', { name: 'Ônibus' }))
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'S4' } })
+
+    expect(mapProps.latest?.vehicles).toEqual([])
+    expect(screen.queryByRole('button', { name: /Selecionar linha/ })).toBeNull()
+  })
+
+  it('says that nothing matches, and never stores or publishes the search text', () => {
+    const storage = { getItem: vi.fn(() => null), setItem: vi.fn() }
+    vi.stubGlobal('localStorage', storage)
+    const log = vi.spyOn(console, 'log')
+    render(
+      <OrbitalRadar
+        connectionStatus="open" vehicles={[createEstimatedVehiclePosition()]} rejectedMessages={0}
+        dataStatus="awaiting" dataStatusReason="awaiting_snapshot"
+        snapshot={{
+          type: 'vehicle_position_snapshot', schema_version: 1, cycle_id: 'c', feed_timestamp: null,
+          observed_at: '2026-07-19T10:40:00Z', positions: [],
+          statistics: { trip_updates_received: 0, positions_estimated: 0, positions_suppressed: 0 },
+        }}
+      />,
+    )
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nowhere' } })
+
+    expect(screen.getByText('No trip matches the search and filters.')).toBeTruthy()
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(window.location.href).not.toContain('nowhere')
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  it('names the stops of the selected vehicle through the given lookup', () => {
+    render(
+      <OrbitalRadar
+        connectionStatus="open" vehicles={[createEstimatedVehiclePosition()]} snapshot={null} rejectedMessages={0}
+        dataStatus="awaiting" dataStatusReason="awaiting_snapshot"
+        stopName={id => (id === 'stop-2' ? 'S+U Jungfernheide' : null)}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Selecionar linha S41 do mapa/ }))
+
+    expect(screen.getByTestId('next-stop').textContent).toBe('S+U Jungfernheide')
+    expect(screen.getByTestId('previous-stop').textContent).toBe('Stop name unavailable')
   })
 
   it('focuses two selected route directions on the map after finding them separately', () => {
@@ -201,7 +253,7 @@ describe('OrbitalRadar exact line and trip search', () => {
       vehicle_category: 'u_bahn', trip_headsign: 'Pankow', direction_id: 0,
     })
     renderRadar([bus100Alexander, bus100Zoo, u2Pankow])
-    const search = screen.getByRole('searchbox', { name: /Buscar linha ou viagem/ })
+    const search = screen.getByRole('searchbox', { name: /Search line, destination or trip/ })
 
     fireEvent.change(search, { target: { value: '100' } })
     fireEvent.click(screen.getByRole('button', { name: /Selecionar linha 100.*S\+U Alexanderplatz/ }))

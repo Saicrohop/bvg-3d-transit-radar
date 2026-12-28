@@ -15,6 +15,12 @@ from bvg_radar.planning.catalog import StopEntry
 
 GTFS_DIRECTORY = Path("tests/fixtures/mobile_planner_gtfs/GTFS")
 MANIFEST_PATH = Path("tests/fixtures/mobile_planner_gtfs/manifest.json")
+SITE_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:5175",
+    "http://127.0.0.1:5175",
+)
 JOURNEY_REQUEST = {
     "origin_stop_id": "S1",
     "destination_stop_id": "S4",
@@ -43,6 +49,18 @@ def _get(app: ASGIApp, path: str, **kwargs: object) -> httpx2.Response:
             base_url="http://planner.test",
         ) as client:
             return await client.get(path, **kwargs)
+
+    return asyncio.run(send())
+
+
+def _options(app: ASGIApp, path: str, **kwargs: object) -> httpx2.Response:
+    async def send() -> httpx2.Response:
+        transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx2.AsyncClient(
+            transport=transport,
+            base_url="http://planner.test",
+        ) as client:
+            return await client.options(path, **kwargs)
 
     return asyncio.run(send())
 
@@ -404,6 +422,97 @@ def test_uncaught_server_exception_does_not_escape_to_asgi_server_logs(
     assert "PRIVATE-SERVER-DETAIL" not in caplog.text
     assert "PRIVATE-ERROR-HANDLER-DETAIL" not in caplog.text
     assert "SENSITIVE-STOP-ID" not in caplog.text
+
+
+@pytest.mark.parametrize("origin", SITE_ORIGINS)
+def test_site_origins_can_read_and_plan(origin: str) -> None:
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+
+    preflight = _options(
+        app,
+        "/api/planner/journeys",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    planned = _post(
+        app,
+        "/api/planner/journeys",
+        json=JOURNEY_REQUEST,
+        headers={"Origin": origin},
+    )
+
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == origin
+    assert "access-control-allow-credentials" not in preflight.headers
+    assert planned.status_code == 200
+    assert planned.headers["access-control-allow-origin"] == origin
+    assert "access-control-allow-credentials" not in planned.headers
+
+
+@pytest.mark.parametrize(
+    "origin", ["http://evil.test", "http://localhost:3000", "null"]
+)
+def test_other_origins_are_not_allowed(origin: str) -> None:
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+
+    preflight = _options(
+        app,
+        "/api/planner/journeys",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    planned = _post(
+        app,
+        "/api/planner/journeys",
+        json=JOURNEY_REQUEST,
+        headers={"Origin": origin},
+    )
+
+    assert "access-control-allow-origin" not in preflight.headers
+    assert "access-control-allow-origin" not in planned.headers
+
+
+@pytest.mark.parametrize(
+    ("origin", "allowed"),
+    [("http://localhost:5173", True), ("http://evil.test", False)],
+)
+def test_internal_error_stays_readable_for_the_site(
+    monkeypatch: pytest.MonkeyPatch,
+    origin: str,
+    allowed: bool,
+) -> None:
+    from bvg_radar.planning import api
+
+    def fail(*args: object, **kwargs: object) -> object:
+        del args, kwargs
+        raise RuntimeError("PRIVATE-SERVER-DETAIL")
+
+    # Failing the route's own error response reaches the Exception handler,
+    # which runs outside the CORS middleware.
+    monkeypatch.setattr(api, "load_snapshot_metadata", fail)
+    monkeypatch.setattr(api, "_error_response", fail)
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+
+    response = _post(
+        app,
+        "/api/planner/stops/search",
+        json={"query": "Alpha"},
+        headers={"Origin": origin},
+    )
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    if allowed:
+        assert response.headers["access-control-allow-origin"] == origin
+        assert "Origin" in response.headers["vary"]
+    else:
+        assert "access-control-allow-origin" not in response.headers
 
 
 def test_stop_search_serialization_failure_returns_safe_500_without_asgi_logging(

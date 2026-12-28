@@ -219,6 +219,17 @@ Em GTFS, uma viagem da madrugada pode pertencer ao dia de serviço **anterior** 
 - A verificação de cobertura de `service_date` não muda (`422 service_date_out_of_coverage`); se só o dia anterior estiver fora da cobertura, a consulta extra é omitida sem erro.
 - A partir de `06:00:00` nada muda.
 
+### 6.6 Origens aceitas (site local)
+
+O site local passa a chamar o serviço pelo navegador. O CORS aceita somente estas origens (`PLANNER_CORS_ORIGINS`):
+
+- `http://localhost:5173`
+- `http://127.0.0.1:5173`
+- `http://localhost:5175`
+- `http://127.0.0.1:5175`
+
+Métodos `GET` e `POST`, cabeçalhos `Accept` e `Content-Type`, sem credenciais. Outras origens (inclusive `null`) não recebem `Access-Control-Allow-Origin`. O `500 internal_error` das origens aceitas também leva `Access-Control-Allow-Origin` e `Vary: Origin`, para o site o distinguir de um serviço desligado. Formato e códigos de erro não mudam; o bind continua em loopback.
+
 ## Referências locais
 
 - Design Stage 2 GPS-free: `docs/superpowers/specs/2026-11-02-mobile-stage-2-gps-free-design.md`

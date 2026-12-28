@@ -64,6 +64,21 @@ describe('useStations', () => {
     expect(client.getStations).toHaveBeenCalledTimes(3)
   })
 
+  it('keeps the error while an automatic retry is in flight, and clears it on success', async () => {
+    const client = setup()
+    let resolve: (value: StationListResponse) => void = () => {}
+    const { result } = renderHook(() => useStations(client))
+    await wait(0)
+    client.getStations.mockImplementation(() => new Promise((done) => { resolve = done }))
+    await wait(2_000)
+
+    expect(client.getStations).toHaveBeenCalledTimes(2)
+    expect(result.current.error).toBe('plannerUnavailable')
+
+    await act(async () => resolve(list('a')))
+    expect(result.current).toMatchObject({ list: list('a'), error: null })
+  })
+
   it.each([
     ['snapshot_unavailable', 'scheduleUnavailable'],
     ['internal_error', 'stationsUnavailable'],

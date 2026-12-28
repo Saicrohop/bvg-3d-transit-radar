@@ -41,10 +41,13 @@ export function useStations(client: Pick<PlannerClient, 'getStations'>): {
       const current = ++sequence.current
       clearTimeout(retryTimer.current)
       lastLoad.current = Date.now()
-      setError(null)
+      // Automatic retries keep the message on screen until one of them succeeds.
+      if (attempt === 0) setError(null)
       client.getStations().then(
         (response) => {
-          if (sequence.current === current) setList(response)
+          if (sequence.current !== current) return
+          setList(response)
+          setError(null)
         },
         (caught: unknown) => {
           if (sequence.current !== current) return

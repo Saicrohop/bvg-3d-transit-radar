@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 
 import './App.css'
 import { POSITIONS_WS_URL } from './config'
@@ -14,15 +15,20 @@ import { createStopNames } from './ui/vehicleText'
 // One client for the whole page: useStations reloads the list for a new one.
 const plannerClient = new PlannerClient()
 
-function RealtimeRadarView({ active, stopName }: { active: boolean; stopName: (stopId: string) => string | null }) {
+function RealtimeRadarView(props: {
+  active: boolean
+  stopName: (stopId: string) => string | null
+  onPlan: () => void
+}) {
   const state = useEstimatedVehiclePositions(POSITIONS_WS_URL)
-  return <OrbitalRadar {...state} active={active} stopName={stopName} />
+  return <OrbitalRadar {...state} {...props} />
 }
 
 function Site() {
   const [area, setArea] = useState<SiteArea>('plan')
   // The live connection starts with the first visit to the radar and is then kept.
   const [radarOpened, setRadarOpened] = useState(false)
+  const planner = useRef<HTMLElement>(null)
   const stations = useStations(plannerClient)
   // The radar names stops from the planner's list; without it the radar still works.
   const stopName = useMemo(() => createStopNames(stations.list?.stations ?? []), [stations.list])
@@ -33,12 +39,18 @@ function Site() {
     if (next === 'radar') setRadarOpened(true)
   }
 
+  // The button that asks for this disappears with the radar, so the focus moves to the planner.
+  const planInstead = () => {
+    flushSync(() => openArea('plan'))
+    planner.current?.focus()
+  }
+
   return (
     <div className="site" data-area={area}>
       <SiteHeader area={area} onAreaChange={openArea} />
       <main className="site-main">
-        <PlanView client={plannerClient} stations={stations} active={area === 'plan'} />
-        {radarOpened && <RealtimeRadarView active={area === 'radar'} stopName={stopName} />}
+        <PlanView ref={planner} client={plannerClient} stations={stations} active={area === 'plan'} />
+        {radarOpened && <RealtimeRadarView active={area === 'radar'} stopName={stopName} onPlan={planInstead} />}
       </main>
     </div>
   )

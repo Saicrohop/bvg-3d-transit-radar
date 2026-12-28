@@ -1,7 +1,9 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 
 import { READ_API_BASE_URL } from '../config'
+import { countText, useI18n, type I18nValue, type Locale } from '../i18n'
 import { getBerlinTransitLineColor } from './berlinTransitColors'
+import { categoryLabel, routeLabel } from './transportPresentation'
 import {
   DAILY_PUNCTUALITY_LIMIT,
   DAILY_PUNCTUALITY_MIN_SAMPLES,
@@ -10,14 +12,7 @@ import {
   type DailyPunctualityResponse,
 } from '../api/dailyPunctuality'
 
-const CATEGORY_LABELS = {
-  u_bahn: 'U-Bahn',
-  s_bahn: 'S-Bahn',
-  bus: 'Ônibus',
-  tram: 'Tram',
-  regional: 'Regional',
-  unknown: 'Sem categoria',
-} as const
+const RANK_COLUMNS = ['columnLine', 'columnMode', 'columnMeasurements', 'columnOnTime', 'columnMeanDelay'] as const
 
 type PunctualityState =
   | Readonly<{ status: 'loading' }>
@@ -25,6 +20,8 @@ type PunctualityState =
   | Readonly<{ status: 'ready'; data: DailyPunctualityResponse }>
 
 export function LinePunctualityTable() {
+  const i18n = useI18n()
+  const { t, locale } = i18n
   const [retryCount, setRetryCount] = useState(0)
   const [isOpen, setIsOpen] = useState(false)
   const [state, setState] = useState<PunctualityState>({ status: 'loading' })
@@ -44,49 +41,46 @@ export function LinePunctualityTable() {
   }, [retryCount])
 
   return (
-    <section className="punctuality-region" aria-label="Pontualidade diária por linha">
+    <section className="punctuality-region" aria-label={t('punctualityRegion')}>
       <details className="punctuality-panel hardware-panel" open={isOpen} onToggle={event => setIsOpen(event.currentTarget.open)}>
         <summary className="punctuality-summary">
           <span className="punctuality-summary-title">
-            <span className="eyebrow">PONTUALIDADE · DADOS DIÁRIOS</span>
-            <strong>Pontualidade por linha</strong>
+            <span className="eyebrow">{t('punctualityDaily')}</span>
+            <strong>{t('punctualityTitle')}</strong>
           </span>
           <span className="punctuality-summary-status" data-status={state.status} role="status" aria-live="polite" aria-atomic="true">
-            {state.status === 'loading' && 'Carregando…'}
-            {state.status === 'unavailable' && 'API indisponível'}
-            {state.status === 'ready' && <><time dateTime={state.data.date}>{formatServiceDate(state.data.date)}</time><b>{getRankingStatus(state.data)}</b></>}
+            {state.status === 'loading' && t('punctualityLoading')}
+            {state.status === 'unavailable' && t('punctualityUnavailable')}
+            {state.status === 'ready' && <><time dateTime={state.data.date}>{formatServiceDate(state.data.date, locale)}</time><b>{getRankingStatus(state.data, i18n)}</b></>}
           </span>
           <span className="punctuality-chevron" aria-hidden="true">⌄</span>
         </summary>
         {isOpen && (
           <div className="punctuality-content">
             <div className="punctuality-heading">
-              <div>
-                <p className="eyebrow">RANKING DIÁRIO / TRANSPORTE PÚBLICO</p>
-                <h2>Linhas pontuais e não pontuais</h2>
-              </div>
+              <h2>{t('punctualityHeading')}</h2>
               {state.status === 'ready' && (
                 <div className="punctuality-actions">
                   {state.data.totals.routes > 0 && state.data.totals.samples > 0 && (
-                    <span className="punctuality-date">Dia de serviço · {formatServiceDate(state.data.date)}</span>
+                    <span className="punctuality-date">{t('punctualityServiceDay', { date: formatServiceDate(state.data.date, locale) })}</span>
                   )}
                   <button
                     type="button"
-                    aria-label="Atualizar pontualidade diária"
+                    aria-label={t('punctualityRefreshLabel')}
                     onClick={() => setRetryCount(count => count + 1)}
                   >
-                    Atualizar
+                    {t('punctualityRefresh')}
                   </button>
                 </div>
               )}
             </div>
             <p className="punctuality-disclosure">
-              Pontual = atraso ≤ 60 s; não pontual = atraso &gt; 60 s. Atraso nulo é excluído. Indicador amostrado, não é nota oficial BVG.
+              {t('punctualityRule')}
             </p>
-            {state.status === 'loading' && <p className="punctuality-state" role="status">Carregando rankings diários…</p>}
+            {state.status === 'loading' && <p className="punctuality-state" role="status">{t('punctualityLoadingLong')}</p>}
             {state.status === 'unavailable' && (
               <p className="punctuality-state" role="alert">
-                Não foi possível carregar a pontualidade diária. <button type="button" onClick={() => setRetryCount(count => count + 1)}>Tentar novamente</button>
+                {t('punctualityFailed')} <button type="button" onClick={() => setRetryCount(count => count + 1)}>{t('retry')}</button>
               </p>
             )}
             {state.status === 'ready' && (
@@ -102,71 +96,59 @@ export function LinePunctualityTable() {
 }
 
 function PunctualityEmptyState({ date }: { date: string }) {
+  const { t, locale } = useI18n()
   return (
     <div className="punctuality-empty-state" role="status">
-      <strong>Sem dados consolidados</strong>
-      <p>Sem rollups de pontualidade para esta data.</p>
-      <time dateTime={date}>{formatServiceDate(date)}</time>
-      <small>Os rankings aparecem quando houver amostras consolidadas.</small>
+      <strong>{t('punctualityNoDataForDate')}</strong>
+      <time dateTime={date}>{formatServiceDate(date, locale)}</time>
+      <small>{t('punctualityNoDataHint')}</small>
     </div>
   )
 }
 
+/** Only for a day with measurements; without any, PunctualityEmptyState is shown instead. */
 function PunctualityRankings({ data }: { data: DailyPunctualityResponse }) {
-  const hasRollups = data.totals.routes > 0 && data.totals.samples > 0
+  const { t, locale } = useI18n()
   return (
     <>
-      <div className="punctuality-totals" aria-label="Totais diários de pontualidade">
-        <div><span>Linhas</span><strong>{formatCount(data.totals.routes)}</strong></div>
-        <div><span>Amostras</span><strong>{formatCount(data.totals.samples)}</strong></div>
-        <div><span>Pontuais</span><strong>{formatCount(data.totals.on_time)}</strong></div>
-        <div><span>Não pontuais</span><strong>{formatCount(data.totals.late)}</strong></div>
+      <div className="punctuality-totals" aria-label={t('punctualityTotals')}>
+        <div><span>{t('columnLines')}</span><strong>{formatCount(data.totals.routes, locale)}</strong></div>
+        <div><span>{t('columnMeasurements')}</span><strong>{formatCount(data.totals.samples, locale)}</strong></div>
+        <div><span>{t('columnOnTime')}</span><strong>{formatCount(data.totals.on_time, locale)}</strong></div>
+        <div><span>{t('columnLate')}</span><strong>{formatCount(data.totals.late, locale)}</strong></div>
       </div>
-      {!hasRollups && <p className="punctuality-empty" role="status">Sem rollups de pontualidade para esta data.</p>}
-      {hasRollups && data.most_punctual.length === 0 && data.least_punctual.length === 0 && (
+      {data.most_punctual.length === 0 && data.least_punctual.length === 0 && (
         <p className="punctuality-empty" role="status">
-          Nenhuma linha/categoria alcançou o mínimo de {DAILY_PUNCTUALITY_MIN_SAMPLES} amostras para o ranking.
+          {t('punctualityTooFewLong', { min: DAILY_PUNCTUALITY_MIN_SAMPLES })}
         </p>
       )}
       <div className="punctuality-rankings">
-        <PunctualityRankTable
-          title="Linhas mais pontuais"
-          entries={data.most_punctual}
-          emptyLabel={hasRollups ? 'Sem linhas acima do mínimo de amostras.' : 'Sem dados para esta data.'}
-        />
-        <PunctualityRankTable
-          title="Linhas menos pontuais"
-          entries={data.least_punctual}
-          emptyLabel={hasRollups ? 'Sem linhas acima do mínimo de amostras.' : 'Sem dados para esta data.'}
-        />
+        <PunctualityRankTable title={t('punctualityMost')} entries={data.most_punctual} />
+        <PunctualityRankTable title={t('punctualityLeast')} entries={data.least_punctual} />
       </div>
       <small className="punctuality-footnote">
-        Cada linha representa uma combinação de rota e categoria; as listas podem se sobrepor. Exibindo até {DAILY_PUNCTUALITY_LIMIT} por ranking, com mínimo de {DAILY_PUNCTUALITY_MIN_SAMPLES} amostras.
+        {t('punctualityFootnote', { limit: DAILY_PUNCTUALITY_LIMIT, min: DAILY_PUNCTUALITY_MIN_SAMPLES })}
       </small>
     </>
   )
 }
 
-function PunctualityRankTable({
-  title,
-  entries,
-  emptyLabel,
-}: {
+function PunctualityRankTable({ title, entries }: {
   title: string
   entries: readonly DailyPunctualityEntry[]
-  emptyLabel: string
 }) {
+  const { t, locale } = useI18n()
   return (
     <div className="punctuality-rank">
       <h3>{title}</h3>
       <div className="punctuality-table-scroll">
         <table className="punctuality-table" aria-label={title}>
           <thead>
-            <tr><th scope="col">#</th><th scope="col">Linha</th><th scope="col">Modo</th><th scope="col">Amostras</th><th scope="col">Pontuais</th><th scope="col">Atraso médio</th></tr>
+            <tr><th scope="col">#</th>{RANK_COLUMNS.map(column => <th key={column} scope="col">{t(column)}</th>)}</tr>
           </thead>
           <tbody>
             {entries.length === 0 ? (
-              <tr><td colSpan={6} className="punctuality-empty-cell">{emptyLabel}</td></tr>
+              <tr><td colSpan={6} className="punctuality-empty-cell">{t('punctualityRankEmpty')}</td></tr>
             ) : entries.map(entry => (
               <tr key={`${entry.route_id}:${entry.vehicle_category}`}>
                 <td>{entry.position}</td>
@@ -175,13 +157,19 @@ function PunctualityRankTable({
                     className="punctuality-route-name"
                     style={{ '--mode-color': getBerlinTransitLineColor(entry.route_short_name, entry.vehicle_category === 'unknown' ? null : entry.vehicle_category) } as CSSProperties}
                   >
-                    {entry.route_short_name || entry.route_id}
+                    {routeLabel(entry, t)}
                   </span>
+                  {!entry.route_short_name && (
+                    <details className="technical-details" data-technical>
+                      <summary>{t('technicalDetails')}</summary>
+                      {t('detailRouteId')}: {entry.route_id}
+                    </details>
+                  )}
                 </td>
-                <td>{CATEGORY_LABELS[entry.vehicle_category]}</td>
-                <td>{formatCount(entry.samples)}</td>
-                <td>{formatPercent(entry.on_time_ratio)}</td>
-                <td>{formatDelay(entry.mean_delay_seconds)}</td>
+                <td>{categoryLabel(entry.vehicle_category, t)}</td>
+                <td>{formatCount(entry.samples, locale)}</td>
+                <td>{formatPercent(entry.on_time_ratio, locale)}</td>
+                <td>{formatDelay(entry.mean_delay_seconds, locale)}</td>
               </tr>
             ))}
           </tbody>
@@ -191,30 +179,32 @@ function PunctualityRankTable({
   )
 }
 
-function getRankingStatus(data: DailyPunctualityResponse): string {
-  if (data.totals.routes === 0 || data.totals.samples === 0) return 'Sem dados'
-  if (data.most_punctual.length === 0 && data.least_punctual.length === 0) return 'Amostra insuficiente'
-  return `${formatCount(data.totals.samples)} amostras`
+function getRankingStatus(data: DailyPunctualityResponse, { t, locale }: I18nValue): string {
+  if (data.totals.routes === 0 || data.totals.samples === 0) return t('punctualityNoData')
+  if (data.most_punctual.length === 0 && data.least_punctual.length === 0) return t('punctualityTooFew')
+  return countText(t, locale, 'measurements', data.totals.samples)
 }
 
-function formatServiceDate(value: string): string {
+function formatServiceDate(value: string, locale: Locale): string {
   const [year, month, day] = value.split('-').map(Number)
-  return new Intl.DateTimeFormat('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
+  return new Intl.DateTimeFormat(locale, {
+    day: 'numeric',
+    month: 'short',
     year: 'numeric',
     timeZone: 'UTC',
   }).format(new Date(Date.UTC(year, month - 1, day)))
 }
 
-function formatCount(value: number): string {
-  return new Intl.NumberFormat('pt-BR').format(value)
+function formatCount(value: number, locale: Locale): string {
+  return new Intl.NumberFormat(locale).format(value)
 }
 
-function formatPercent(value: number): string {
-  return new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 }).format(value)
+function formatPercent(value: number, locale: Locale): string {
+  return new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(value)
 }
 
-function formatDelay(value: number): string {
-  return `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1, signDisplay: 'always' }).format(value)} s`
+function formatDelay(value: number, locale: Locale): string {
+  return new Intl.NumberFormat(locale, {
+    style: 'unit', unit: 'second', unitDisplay: 'short', maximumFractionDigits: 1, signDisplay: 'always',
+  }).format(value)
 }

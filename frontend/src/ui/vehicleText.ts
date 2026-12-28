@@ -32,14 +32,14 @@ export function matchVehicles(
   const typed = query.trim().toLowerCase()
   if (typed === '') return vehicles
   const exact = vehicles.filter(vehicle =>
-    [vehicle.route_short_name, vehicle.route_id, vehicle.trip_id, vehicle.entity_id].some(
+    [vehicle.route_short_name, vehicle.route_id, vehicle.trip_id].some(
       value => value?.trim().toLowerCase() === typed,
     ),
   )
   if (exact.length > 0) return exact
   const text = normalizeStationName(query)
   return vehicles.filter(vehicle =>
-    normalizeStationName(vehicle.route_short_name || vehicle.route_id).startsWith(text) ||
+    normalizeStationName(vehicle.route_short_name ?? '').startsWith(text) ||
     normalizeStationName(vehicle.trip_headsign ?? '').includes(text),
   )
 }

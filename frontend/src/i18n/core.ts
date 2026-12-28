@@ -61,3 +61,17 @@ export const I18nContext = createContext<I18nValue>({
 export function useI18n(): I18nValue {
   return useContext(I18nContext)
 }
+
+/** Keys that exist as `<key>One` and `<key>Many`. */
+export type CountKey = {
+  [Key in MessageKey]: Key extends `${infer Base}Many` ? (`${Base}One` extends MessageKey ? Base : never) : never
+}[MessageKey]
+
+/**
+ * A text for a whole number, with the number itself as `{count}` in local notation.
+ * English, German and Portuguese all use the singular for exactly 1; Intl.PluralRules
+ * would also choose it for 0 in Portuguese ("0 viagem"), which is not what people write.
+ */
+export function countText(t: Translator, locale: Locale, key: CountKey, count: number): string {
+  return t(`${key}${count === 1 ? 'One' : 'Many'}`, { count: new Intl.NumberFormat(locale).format(count) })
+}

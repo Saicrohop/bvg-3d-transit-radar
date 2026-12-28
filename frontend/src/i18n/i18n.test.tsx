@@ -2,12 +2,14 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { I18nProvider, createTranslator, resolveLocale, useI18n, type Locale } from './index'
+import { I18nProvider, countText, createTranslator, resolveLocale, useI18n, type Locale } from './index'
 import { de } from './messages/de'
 import { en } from './messages/en'
 import { pt } from './messages/pt'
 
 const STORAGE_KEY = 'berlin-pulse-locale'
+
+const JARGON = /snapshot|tripupdate|websocket|\bglbs?\b|\bdeck\b|gtfs|\butc\b|rollup|wgs84|json|telemetr|\bUSB\b/i
 
 const NOTICES = {
   en: 'A departure is scheduled, but we cannot confirm the service is running.',
@@ -82,8 +84,21 @@ describe('messages', () => {
 
   it('never shows technical wording to a passenger', () => {
     for (const dictionary of [en, de, pt]) {
-      expect(Object.values(dictionary).join(' ')).not.toMatch(/snapshot|\bUSB\b/i)
+      expect(Object.values(dictionary).filter(text => JARGON.test(text))).toEqual([])
     }
+  })
+
+  it('has a singular and a plural for every counted text, and writes the number locally', () => {
+    const keys = Object.keys(en)
+    const counted = keys.filter(key => key.endsWith('Many')).map(key => key.slice(0, -4))
+    expect(counted.length).toBeGreaterThan(0)
+    expect(keys.filter(key => key.endsWith('One')).map(key => key.slice(0, -3)).sort()).toEqual([...counted].sort())
+
+    const trips = (locale: Locale, count: number) => countText(createTranslator(locale), locale, 'tripsFound', count)
+    expect([0, 1, 1234].map(count => trips('en', count))).toEqual(['0 trips found', '1 trip found', '1,234 trips found'])
+    expect([0, 1, 1234].map(count => trips('de', count))).toEqual(['0 Fahrten gefunden', '1 Fahrt gefunden', '1.234 Fahrten gefunden'])
+    expect([0, 1, 1234].map(count => trips('pt', count)))
+      .toEqual(['0 viagens encontradas', '1 viagem encontrada', '1.234 viagens encontradas'])
   })
 
   it('interpolates parameters and keeps unknown placeholders', () => {

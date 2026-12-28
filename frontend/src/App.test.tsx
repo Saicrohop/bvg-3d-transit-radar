@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -182,8 +182,8 @@ describe('Site areas', () => {
     renderRadar()
     expect(mocks.connect).toHaveBeenCalledOnce()
     const shell = radar()
-    fireEvent.click(screen.getByRole('button', { name: 'Ônibus' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Vista 3D' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Bus' }))
+    fireEvent.click(screen.getByRole('button', { name: '3D map' }))
 
     openArea('Plan a journey')
     expect(shell.isConnected).toBe(true)
@@ -194,8 +194,8 @@ describe('Site areas', () => {
     expect(radar()).toBe(shell)
     expect(shell.hidden).toBe(false)
     expect(mocks.map.mock.lastCall?.[0]).toMatchObject({ mode: '3d', vehicles: [bus] })
-    expect(screen.getByRole('button', { name: 'Vista 3D' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByRole('button', { name: 'Ônibus' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: '3D map' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Bus' }).getAttribute('aria-pressed')).toBe('true')
 
     openArea('Plan a journey')
     openArea('Live radar')
@@ -223,7 +223,7 @@ describe('Site areas', () => {
     openArea('Live radar')
     expect(mocks.renderers).toEqual(['-lite', '+journey', '-journey', '+lite'])
 
-    fireEvent.click(screen.getByRole('button', { name: 'Vista 3D' }))
+    fireEvent.click(screen.getByRole('button', { name: '3D map' }))
     await settle()
     mocks.renderers.length = 0
     openArea('Plan a journey')
@@ -279,6 +279,56 @@ describe('Site areas', () => {
     expect(shell?.contains(document.activeElement)).toBe(false)
   })
 
+  it('offers the planner when there is no live data, and moves the focus there', () => {
+    mocks.realtime.mockReturnValue({
+      connectionStatus: 'reconnecting', vehicles: [], snapshot: null, rejectedMessages: 0,
+      dataStatus: 'awaiting', dataStatusReason: 'awaiting_snapshot',
+    })
+    renderRadar()
+    expect(screen.getByText('No live data right now. You can still plan a journey with scheduled times.')).toBeTruthy()
+    const offer = within(radar()).getByRole('button', { name: 'Plan a journey' })
+    offer.focus()
+    fireEvent.click(offer)
+
+    const planner = screen.getByRole('region', { name: 'Plan a journey' })
+    expect(document.activeElement).toBe(planner)
+    expect(planner.contains(screen.getByRole('combobox', { name: 'From' }))).toBe(true)
+    expect(document.querySelector<HTMLElement>('.orbital-shell')?.hidden).toBe(true)
+  })
+
+  it.each([
+    ['connecting', null], ['open', null], ['reconnecting', vehicle],
+  ] as const)('does not claim that live data is missing while %s', (connectionStatus, position) => {
+    mocks.realtime.mockReturnValue(position ? feed([position], connectionStatus) : {
+      connectionStatus, vehicles: [], snapshot: null, rejectedMessages: 0,
+      dataStatus: 'awaiting', dataStatusReason: 'awaiting_snapshot',
+    })
+    renderRadar()
+    expect(screen.queryByText(/No live data right now/)).toBeNull()
+    expect(within(radar()).queryByRole('button', { name: 'Plan a journey' })).toBeNull()
+  })
+
+  it('changes the language without reconnecting, loading again or cancelling a search', async () => {
+    answerJourneys.mockReturnValue(new Promise(() => {}))
+    await searchJourney()
+    openArea('Live radar')
+    await settle()
+    const before = vi.mocked(fetch).mock.calls.length
+
+    for (const language of ['Deutsch', 'Português', 'English']) {
+      fireEvent.click(screen.getByRole('button', { name: language }))
+      await settle()
+    }
+    openArea('Plan a journey')
+
+    expect(mocks.connect).toHaveBeenCalledOnce()
+    expect(mocks.disconnect).not.toHaveBeenCalled()
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(before)
+    expect(requests('/api/planner/stations')).toHaveLength(1)
+    expect(requests('/api/planner/journeys')[0][1]?.signal?.aborted).toBe(false)
+    expect(screen.getByRole('button', { name: 'Searching…' })).toBeTruthy()
+  })
+
   it('neither stores the area nor puts it in the address', () => {
     const href = location.href
     renderRadar()
@@ -308,50 +358,50 @@ describe('Orbital production radar', () => {
   it('renders the approved Orbital shell with accepted snapshot totals and real map data', () => {
     renderRadar()
     expect(screen.getByRole('heading', { name: 'BERLIN / PULSE' })).toBeTruthy()
-    expect(screen.getByText('WebSocket conectado')).toBeTruthy()
+    expect(screen.getByText('Connected')).toBeTruthy()
     expect(screen.getByTestId('snapshot-count').textContent).toBe('1')
     expect(screen.getByTestId('map-trips').textContent).toBe('trip-42')
-    expect(screen.getByText('Estimativa por TripUpdate · não é GPS')).toBeTruthy()
-    expect(screen.queryByText(/dados simulados/i)).toBeNull()
-    expect(screen.queryByRole('button', { name: /calibração/i })).toBeNull()
+    expect(screen.getByText('Estimated positions, not GPS')).toBeTruthy()
+    expect(screen.queryByText(/simulated data/i)).toBeNull()
+    expect(screen.queryByRole('button', { name: /calibration/i })).toBeNull()
   })
 
   it('keeps transport and snapshot freshness distinct and updates the footer for the active map mode', () => {
     mocks.realtime.mockReturnValue(feed([vehicle], 'open', 'stale', 'old_snapshot'))
     renderRadar()
 
-    expect(screen.getByText('WebSocket conectado')).toBeTruthy()
-    expect(screen.getByTestId('header-data-status').textContent).toContain('Dados antigos')
-    expect(screen.getByRole('contentinfo').textContent).toContain('2D Lite')
-    expect(screen.getByRole('contentinfo').textContent).not.toContain('Cartografia 3D')
+    expect(screen.getByText('Connected')).toBeTruthy()
+    expect(screen.getByTestId('header-data-status').textContent).toContain('Out of date')
+    expect(screen.getByRole('contentinfo').textContent).toContain('2D map')
+    expect(screen.getByRole('contentinfo').textContent).not.toContain('3D map')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Vista 3D' }))
+    fireEvent.click(screen.getByRole('button', { name: '3D map' }))
     expect(screen.getByRole('contentinfo').textContent).toContain('3D')
-    expect(screen.getByRole('contentinfo').textContent).not.toContain('2D Lite')
+    expect(screen.getByRole('contentinfo').textContent).not.toContain('2D map')
   })
 
   it('defaults to Lite and preserves filters across explicit 3D and panel-only choices', () => {
     mocks.realtime.mockReturnValue(feed([vehicle, bus]))
     renderRadar()
-    expect(screen.getByRole('button', { name: 'Mapa Lite' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: '2D map' }).getAttribute('aria-pressed')).toBe('true')
     expect(mocks.map.mock.lastCall?.[0].mode).toBe('lite')
-    fireEvent.click(screen.getByRole('button', { name: 'Ônibus' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Vista 3D' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Bus' }))
+    fireEvent.click(screen.getByRole('button', { name: '3D map' }))
     expect(mocks.map.mock.lastCall?.[0].mode).toBe('3d')
     expect(mocks.map.mock.lastCall?.[0].vehicles).toEqual([bus])
-    fireEvent.click(screen.getByRole('button', { name: 'Somente painéis' }))
+    fireEvent.click(screen.getByRole('button', { name: 'No map' }))
     expect(mocks.map.mock.lastCall?.[0].mode).toBe('off')
     expect(screen.getByTestId('snapshot-count').textContent).toBe('2')
-    expect(screen.getByRole('button', { name: 'Ônibus' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Bus' }).getAttribute('aria-pressed')).toBe('true')
   })
 
   it('filters only accepted vehicles by category and line without mutating snapshot totals', () => {
     mocks.realtime.mockReturnValue(feed([vehicle, bus]))
     renderRadar()
-    fireEvent.click(screen.getByRole('button', { name: 'Ônibus' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Bus' }))
     expect(screen.getByTestId('map-trips').textContent).toBe('trip-bus')
     expect(screen.getByTestId('snapshot-count').textContent).toBe('2')
-    fireEvent.click(screen.getByRole('button', { name: 'Todos' }))
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
     fireEvent.change(screen.getByRole('searchbox', { name: /Search line, destination or trip/ }), { target: { value: 'S41' } })
     expect(screen.getByTestId('map-trips').textContent).toBe('trip-42')
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'not-a-line' } })
@@ -361,7 +411,7 @@ describe('Orbital production radar', () => {
 
   it('inspects and locates a real trip then removes its details with the next authoritative snapshot', () => {
     const view = renderRadar()
-    fireEvent.click(screen.getByRole('button', { name: /Selecionar linha S41 do mapa/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Select for the map: S41,/ }))
     expect(screen.getByTestId('inspector-trip').textContent).toBe('trip-42')
     expect(screen.getByText('stop-B').closest('details[data-technical]')).not.toBeNull()
     expect(screen.getByText('no live delay data')).toBeTruthy()
@@ -380,7 +430,7 @@ describe('Orbital production radar', () => {
     served.child_stop_ids = ['stop-B']
     try {
       renderRadar()
-      fireEvent.click(screen.getByRole('button', { name: /Selecionar linha S41 do mapa/ }))
+      fireEvent.click(screen.getByRole('button', { name: /Select for the map: S41,/ }))
       await vi.waitFor(() => expect(screen.getByTestId('next-stop').textContent).toBe(served.name))
       expect(screen.getByTestId('previous-stop').textContent).toBe('Stop name unavailable')
       expect(requests('/api/planner/stations')).toHaveLength(1)
@@ -392,26 +442,27 @@ describe('Orbital production radar', () => {
   it('distinguishes waiting, valid empty, rejected input and disconnected retained data', () => {
     mocks.realtime.mockReturnValue({ connectionStatus: 'open', vehicles: [], snapshot: null, rejectedMessages: 0, dataStatus: 'awaiting', dataStatusReason: 'awaiting_snapshot' })
     const view = renderRadar()
-    expect(screen.getByText('Aguardando o primeiro snapshot válido.')).toBeTruthy()
+    expect(screen.getByText('Waiting for the first live data.')).toBeTruthy()
     expect(screen.getByTestId('snapshot-count').textContent).toBe('—')
     mocks.realtime.mockReturnValue(feed([]))
     view.rerender(<App />)
-    expect(screen.getByText('Snapshot válido sem posições estimadas.')).toBeTruthy()
+    expect(screen.getByText('The live data has no estimated positions right now.')).toBeTruthy()
     mocks.realtime.mockReturnValue({ ...feed([vehicle], 'reconnecting', 'stale', 'no_recent_snapshot'), rejectedMessages: 2 })
     view.rerender(<App />)
     expect(screen.getByTestId('map-trips').textContent).toBe('trip-42')
-    expect(screen.getByText(/Último snapshot preservado; reconectando automaticamente/)).toBeTruthy()
-    expect(screen.getByText(/2 mensagens rejeitadas/)).toBeTruthy()
-    expect(screen.getByTestId('data-status').textContent).toBe('Dados antigos')
+    expect(screen.getByText(/You see the last positions received; reconnecting automatically/)).toBeTruthy()
+    expect(screen.getByText('Some live data could not be read and was ignored.')).toBeTruthy()
+    expect(screen.getByText('Unreadable messages ignored').parentElement?.textContent).toBe('Unreadable messages ignored2')
+    expect(screen.getByTestId('data-status').textContent).toBe('Out of date')
     expect(screen.getByText('test-cycle')).toBeTruthy()
   })
 
   it('separates transport reconnection from stale snapshot status', () => {
     mocks.realtime.mockReturnValue(feed([vehicle], 'reconnecting', 'stale', 'old_snapshot'))
     renderRadar()
-    expect(screen.getByText('Reconectando ao WebSocket')).toBeTruthy()
-    expect(screen.getByTestId('data-status').textContent).toContain('Dados antigos')
-    expect(screen.getByText(/não são dados ativos/)).toBeTruthy()
+    expect(screen.getByText('Reconnecting…')).toBeTruthy()
+    expect(screen.getByTestId('data-status').textContent).toContain('Out of date')
+    expect(screen.getByText(/not current ones/)).toBeTruthy()
     expect(screen.getByTestId('snapshot-count').textContent).toBe('1')
   })
 
@@ -419,19 +470,19 @@ describe('Orbital production radar', () => {
     const accepted = feed([vehicle], 'open', 'stale', 'old_snapshot')
     mocks.realtime.mockReturnValue(accepted)
     renderRadar()
-    fireEvent.click(screen.getByRole('button', { name: /Selecionar linha S41 do mapa/ }))
-    const caption = screen.getByLabelText('Estado do mapa')
-    const telemetry = screen.getByRole('region', { name: 'Telemetria do snapshot' })
+    fireEvent.click(screen.getByRole('button', { name: /Select for the map: S41,/ }))
+    const caption = screen.getByLabelText('Map status')
+    const telemetry = screen.getByRole('region', { name: 'Technical details of the live data' })
     const originalTelemetry = telemetry.textContent
 
-    expect(caption.textContent).toContain('Suavização configurada')
-    expect(caption.textContent).toContain('até 15 s entre snapshots aceitos, só com mapa disponível')
-    expect(caption.textContent).toContain('atualidade do snapshot inalterada')
-    expect(caption.textContent).toContain('1 estimativas · não GPS')
+    expect(caption.textContent).toContain('While the map is available, vehicles glide')
+    expect(caption.textContent).toContain('to each new estimate over up to 15 s')
+    expect(caption.textContent).toContain('This does not make the data newer')
+    expect(caption.textContent).toContain('1 estimated position · not GPS')
 
     function expectSourcePanelsUnchanged() {
-      expect(screen.getByTestId('header-data-status').textContent).toBe('Dados antigos')
-      expect(screen.getByTestId('data-status').textContent).toBe('Dados antigos')
+      expect(screen.getByTestId('header-data-status').textContent).toBe('Out of date')
+      expect(screen.getByTestId('data-status').textContent).toBe('Out of date')
       expect(telemetry.getAttribute('data-status-reason')).toBe('old_snapshot')
       expect(telemetry.textContent).toBe(originalTelemetry)
       expect(telemetry.textContent).toContain(vehicle.feed_timestamp)
@@ -443,16 +494,16 @@ describe('Orbital production radar', () => {
     }
 
     expectSourcePanelsUnchanged()
-    fireEvent.click(screen.getByRole('button', { name: 'Reduzir movimento' }))
-    expect(caption.textContent).toContain('Sem interpolação visual · posições do snapshot aceito')
-    expect(caption.textContent).not.toContain('até 15 s')
+    fireEvent.click(screen.getByRole('button', { name: 'Reduce motion' }))
+    expect(caption.textContent).toContain('Vehicles jump straight to each new estimate.')
+    expect(caption.textContent).not.toContain('up to 15 s')
     expectSourcePanelsUnchanged()
-    fireEvent.click(screen.getByRole('button', { name: 'Reduzir movimento' }))
-    expect(caption.textContent).toContain('Suavização configurada')
-    expect(caption.textContent).toContain('só com mapa disponível')
+    fireEvent.click(screen.getByRole('button', { name: 'Reduce motion' }))
+    expect(caption.textContent).toContain('While the map is available, vehicles glide')
+    expect(caption.textContent).toContain('While the map is available')
     expectSourcePanelsUnchanged()
-    fireEvent.click(screen.getByRole('button', { name: 'Somente painéis' }))
-    expect(caption.textContent).not.toMatch(/suavização|interpolação/i)
+    fireEvent.click(screen.getByRole('button', { name: 'No map' }))
+    expect(caption.textContent).not.toMatch(/glide|jump/i)
     expectSourcePanelsUnchanged()
   })
 
@@ -466,29 +517,29 @@ describe('Orbital production radar', () => {
     expect(mocks.map.mock.lastCall?.[0].reducedMotion).toBe(true)
     act(() => { reduced = false; notify() })
     expect(mocks.map.mock.lastCall?.[0].reducedMotion).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: 'Mapa Lite' }))
+    fireEvent.click(screen.getByRole('button', { name: '2D map' }))
     expect(mocks.map.mock.lastCall?.[0].viewMode).toBe('2d')
-    fireEvent.click(screen.getByRole('button', { name: 'Vista 3D' }))
+    fireEvent.click(screen.getByRole('button', { name: '3D map' }))
     expect(mocks.map.mock.lastCall?.[0].viewMode).toBe('3d')
-    fireEvent.click(screen.getByRole('button', { name: 'Ocultar painéis' }))
-    expect(screen.queryByRole('complementary', { name: 'Rede de transporte' })).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Telemetria do snapshot' })).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Pontualidade diária por linha' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Hide panels' }))
+    expect(screen.queryByRole('complementary', { name: 'Vehicles and lines' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Technical details of the live data' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Daily punctuality by line' })).toBeNull()
     expect(screen.getByTestId('map-trips').textContent).toBe('trip-42')
-    fireEvent.click(screen.getByRole('button', { name: 'Mostrar painéis' }))
-    expect(screen.getByRole('region', { name: 'Telemetria do snapshot' })).toBeTruthy()
-    expect(screen.getByRole('region', { name: 'Pontualidade diária por linha' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Reduzir movimento' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show panels' }))
+    expect(screen.getByRole('region', { name: 'Technical details of the live data' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Daily punctuality by line' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Reduce motion' }))
     expect(mocks.map.mock.lastCall?.[0].reducedMotion).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Reduzir movimento' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reduce motion' }))
     expect(mocks.map.mock.lastCall?.[0].reducedMotion).toBe(false)
     act(() => { reduced = true; notify() })
     expect(mocks.map.mock.lastCall?.[0].reducedMotion).toBe(false)
-    expect((screen.getByRole('button', { name: 'Reduzir movimento' }) as HTMLButtonElement).disabled).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: 'Reduzir movimento' }))
+    expect((screen.getByRole('button', { name: 'Reduce motion' }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Reduce motion' }))
     act(() => { reduced = false; notify() })
     expect(mocks.map.mock.lastCall?.[0].reducedMotion).toBe(true)
-    expect(screen.getByRole('button', { name: 'Reduzir movimento' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'Reduce motion' }).getAttribute('aria-pressed')).toBe('true')
   })
 })
 
@@ -541,8 +592,8 @@ describe('Orbital reduced-motion CSS selectors (CPU only)', () => {
   it.each(['', '::before', '::after'])('exempts explicit full app elements%s from every OS suppressor while the OS stays reduced', pseudo => {
     const media = systemReducedMotion()
     renderRadar()
-    const control = screen.getByRole('button', { name: 'Reduzir movimento' })
-    expect(control.title).toContain('interface e do mapa')
+    const control = screen.getByRole('button', { name: 'Reduce motion' })
+    expect(control.title).toContain('interface and map')
     fireEvent.click(control)
     const shell = radar()
     expect(shell.getAttribute('data-reduced-motion')).toBe('false')
@@ -556,7 +607,7 @@ describe('Orbital reduced-motion CSS selectors (CPU only)', () => {
   it.each(['', '::before', '::after'])('retains OS suppression for system-default and explicitly reduced controls%s', pseudo => {
     systemReducedMotion()
     renderRadar()
-    const control = screen.getByRole('button', { name: 'Reduzir movimento' })
+    const control = screen.getByRole('button', { name: 'Reduce motion' })
     const shell = radar()
     for (const explicit of [false, true]) {
       if (explicit) { fireEvent.click(control); fireEvent.click(control) }
@@ -572,7 +623,7 @@ describe('Orbital reduced-motion CSS selectors (CPU only)', () => {
     systemReducedMotion()
     render(<><App /><div className="orbital-shell"><button>Unspecified motion</button></div><button>Outside app</button></>)
     openArea('Live radar')
-    fireEvent.click(screen.getByRole('button', { name: 'Reduzir movimento' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reduce motion' }))
     for (const name of ['Unspecified motion', 'Outside app']) {
       expect(matchingSuppressors(screen.getByRole('button', { name }), pseudo).length).toBeGreaterThan(0)
     }
@@ -621,6 +672,24 @@ describe('Site layout (CPU only: parsed rules, nothing is painted)', () => {
     // The shell takes what the header leaves instead of a whole screen.
     expect(declared(radar(), 'height')).toEqual([])
     expect(declared(radar(), 'min-height').some(({ value }) => /vh/.test(value))).toBe(false)
+  })
+
+  it('writes nothing smaller than 12px and gives every control of the radar 44px', () => {
+    const rules: CSSStyleRule[] = []
+    const collect = (list: CSSRuleList) => {
+      for (const rule of Array.from(list)) {
+        if (rule.type === CSSRule.MEDIA_RULE) collect((rule as CSSMediaRule).cssRules)
+        // The map library's own controls and attribution are not text of the site.
+        else if (rule.type === CSSRule.STYLE_RULE && !(rule as CSSStyleRule).selectorText.includes('maplibregl')) rules.push(rule as CSSStyleRule)
+      }
+    }
+    collect(style.sheet!.cssRules)
+    const sizes = rules.map(rule => [rule.selectorText, Number.parseFloat(rule.style.fontSize || '12')] as const)
+    expect(sizes.filter(([, size]) => size > 12).length).toBeGreaterThan(0)
+    expect(sizes.filter(([, size]) => size < 12)).toEqual([])
+    const targets = rules.filter(rule => /button|summary|direction-chip/.test(rule.selectorText) && rule.style.minHeight)
+    expect(targets.length).toBeGreaterThan(0)
+    expect(targets.filter(rule => Number.parseFloat(rule.style.minHeight) < 44).map(rule => rule.selectorText)).toEqual([])
   })
 
   it("keeps the radar's map-control offsets away from the journey map", () => {

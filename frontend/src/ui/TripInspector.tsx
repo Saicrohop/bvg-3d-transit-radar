@@ -4,7 +4,7 @@ import { useI18n, type MessageKey } from '../i18n'
 import { useNow } from '../planner/useNow'
 import type { EstimatedVehiclePosition, TimingSource } from '../realtime/vehiclePositions'
 import { getBerlinTransitLineColor } from './berlinTransitColors'
-import { routeLabel } from './transportPresentation'
+import { categoryLabel, routeLabel } from './transportPresentation'
 import { berlinClock, delayText } from './vehicleText'
 
 const TIMING_LABELS: Record<TimingSource, MessageKey> = {
@@ -18,7 +18,7 @@ export function TripInspector({ vehicle, stopName, onLocate }: {
   stopName: (stopId: string) => string | null
   onLocate: (vehicle: EstimatedVehiclePosition) => void
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const now = useNow(5_000)
   if (!vehicle) {
     return <div className="inspector-empty"><span aria-hidden="true" className="target-mark">⌖</span><h2>{t('inspectorEmptyTitle')}</h2><p>{t('inspectorEmptyPrompt')}</p><small>{t('inspectorEmptyNote')}</small></div>
@@ -26,6 +26,7 @@ export function TripInspector({ vehicle, stopName, onLocate }: {
   const headsign = vehicle.trip_headsign?.trim()
   const arrivalPassed = Date.parse(vehicle.estimated_next_arrival) <= now.getTime()
   const arrival = berlinClock(vehicle.estimated_next_arrival) ?? '—'
+  const speed = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
   const nameOf = (stopId: string) => stopName(stopId) ?? t('stopNameUnavailable')
   // Identifiers and source values, shown only on request and never translated.
   const details: [MessageKey, string | null | undefined][] = [
@@ -58,8 +59,8 @@ export function TripInspector({ vehicle, stopName, onLocate }: {
       } as CSSProperties}
     >
       <div className="trip-hero">
-        <p className="eyebrow">{vehicle.vehicle_category ? t(`mode_${vehicle.vehicle_category}`) : t('mode_other')}</p>
-        <h2>{routeLabel(vehicle)}</h2>
+        <p className="eyebrow">{categoryLabel(vehicle.vehicle_category, t)}</p>
+        <h2 data-unnamed={!vehicle.route_short_name || undefined}>{routeLabel(vehicle, t)}</h2>
         <span className="estimate-tag">{t('estimatedPosition')}</span>
         <p className="estimate-explanation">{t('estimateExplanation')}</p>
       </div>
@@ -68,7 +69,7 @@ export function TripInspector({ vehicle, stopName, onLocate }: {
         <strong>{headsign || t('destinationUnavailable')}</strong>
       </div>
       <dl className="trip-metrics">
-        <div><dt>{t('estimatedSpeed')}</dt><dd>{(vehicle.speed_mps * 3.6).toFixed(1)} <small>km/h</small></dd></div>
+        <div><dt>{t('estimatedSpeed')}</dt><dd>{speed.format(vehicle.speed_mps * 3.6)} <small>km/h</small></dd></div>
         <div><dt>{t('delay')}</dt><dd className="trip-delay">{delayText(vehicle.delay_seconds, t)}</dd></div>
       </dl>
       <div className="stop-sequence">

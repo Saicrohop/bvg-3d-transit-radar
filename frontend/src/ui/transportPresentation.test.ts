@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { createTranslator } from '../i18n'
 import { createEstimatedVehiclePosition } from '../test/estimatedVehiclePositionFixture'
-import { routeDirectionKey, routeDirectionLabel } from './transportPresentation'
+import { routeDirectionKey, routeDirectionLabel, routeLabel } from './transportPresentation'
+
+const t = createTranslator('en')
 
 describe('route direction presentation', () => {
   it('groups trips with the same normalized headsign and separates the return direction', () => {
@@ -19,9 +22,15 @@ describe('route direction presentation', () => {
   })
 
   it('uses a clear fallback when the feed has no human-readable trip destination', () => {
-    expect(routeDirectionLabel(createEstimatedVehiclePosition({ trip_headsign: null, direction_id: 1 })))
-      .toBe('Sentido não informado · código GTFS 1')
-    expect(routeDirectionLabel(createEstimatedVehiclePosition({ trip_headsign: null, direction_id: null })))
-      .toBe('Sentido não informado')
+    expect(routeDirectionLabel(createEstimatedVehiclePosition({ trip_headsign: null, direction_id: 1 }), t))
+      .toBe('Destination not available (direction code 1)')
+    expect(routeDirectionLabel(createEstimatedVehiclePosition({ trip_headsign: null, direction_id: null }), t))
+      .toBe('Destination not available')
+  })
+
+  it('never shows the route identifier in place of a missing line name', () => {
+    expect(routeLabel({ route_short_name: 'S41' }, t)).toBe('S41')
+    expect(routeLabel({ route_short_name: null }, t)).toBe('Line name unavailable')
+    expect(routeLabel({ route_short_name: null }, createTranslator('de'))).toBe('Linienname nicht verfügbar')
   })
 })

@@ -22,7 +22,7 @@ describe('delayText', () => {
 
   it('speaks the chosen language', () => {
     expect(delayText(125, createTranslator('de'))).toBe('etwa 2 Min. verspätet')
-    expect(delayText(-125, createTranslator('pt'))).toBe('cerca de 2 min adiantado')
+    expect(delayText(-125, createTranslator('pt'))).toBe('cerca de 2 min de antecipação')
     expect(delayText(null, createTranslator('pt'))).toBe('sem dados de atraso ao vivo')
   })
 })
@@ -69,8 +69,20 @@ describe('matchVehicles', () => {
     expect(matchVehicles([s41, m1, s42], 'BRUNNEN')).toEqual([s41])
   })
 
-  it.each(['trip-b', 'route-trip-b', 'entity-trip-b'])('keeps finding one vehicle by its identifier %s', query => {
+  it.each(['trip-b', 'route-trip-b'])('keeps finding one vehicle by its identifier %s', query => {
     expect(matchVehicles([s4, s41, s42], query)).toEqual([s41])
+  })
+
+  it('ignores the identifier of the live data entry, which could look like a line', () => {
+    expect(matchVehicles([s4, s41, s42], 'entity-trip-b')).toEqual([])
+    const lookalike = createEstimatedVehiclePosition({ trip_id: 'trip-e', route_short_name: 'U8', entity_id: 'S4' })
+    expect(matchVehicles([lookalike, s4], 'S4')).toEqual([s4])
+  })
+
+  it('does not find a line without a name by the start of its hidden identifier', () => {
+    const unnamed = createEstimatedVehiclePosition({ route_short_name: null, route_id: '17514_400' })
+    expect(matchVehicles([unnamed], '175')).toEqual([])
+    expect(matchVehicles([unnamed], '17514_400')).toEqual([unnamed])
   })
 
   it('does not match part of an identifier', () => {

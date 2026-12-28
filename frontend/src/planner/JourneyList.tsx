@@ -94,6 +94,7 @@ export function JourneyList({ response, now, searchedServiceDate, searchedDepart
       <div className="planner-results">
         {suggestion ? (
           <>
+            <p className="planner-message">{t('scheduledTimes')}</p>
             <h2 className="planner-heading">{t('noDirectButTransfer')}</h2>
             {suggestionCard}
           </>
@@ -108,6 +109,7 @@ export function JourneyList({ response, now, searchedServiceDate, searchedDepart
 
   return (
     <div className="planner-results">
+      <p className="planner-message">{t('scheduledTimes')}</p>
       <h2 className="planner-heading">{t('directJourneys')}</h2>
       <ul className="planner-cards">
         {direct.map((journey) => (

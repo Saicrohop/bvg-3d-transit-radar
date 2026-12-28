@@ -120,6 +120,7 @@ describe('TripInspector in passenger language', () => {
     )
     expect(screen.getByTestId('next-stop').textContent).toBe(unavailable)
     expect(technical().querySelector('summary')?.textContent).toBe(details)
+    expect(plainText()).toContain('29,5 km/h')
   })
 
   it('keeps the existing locate action for the inspected vehicle', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from 'react'
 
 import { useI18n, type MessageKey } from '../i18n'
 import { berlinNow } from './berlinTime'
@@ -52,11 +52,13 @@ function formatDay(instant: Date, locale: string, timeZone: string): string {
   return new Intl.DateTimeFormat(locale, { timeZone, day: 'numeric', month: 'long', year: 'numeric' }).format(instant)
 }
 
-export function PlanView({ client, stations, active }: {
+export function PlanView({ client, stations, active, ref }: {
   client: Pick<PlannerClient, 'planStationJourneys'>
   stations: ReturnType<typeof useStations>
   /** False while another area of the site is shown; a running search carries on. */
   active: boolean
+  /** The planner as a whole, to move the focus here from another area. */
+  ref?: Ref<HTMLElement>
 }) {
   const { t, locale } = useI18n()
   const now = useNow()
@@ -186,7 +188,7 @@ export function PlanView({ client, stations, active }: {
   const fieldProps = { stations: list?.stations ?? null, failed: stations.error !== null }
 
   return (
-    <section className="planner planner-view" hidden={!active}>
+    <section ref={ref} className="planner planner-view" aria-label={t('navPlan')} tabIndex={-1} hidden={!active}>
       <div className="planner-columns">
         <div className="planner-column">
           {list === null && stations.error && (

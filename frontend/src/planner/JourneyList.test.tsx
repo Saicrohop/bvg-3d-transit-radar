@@ -106,6 +106,21 @@ describe('JourneyList', () => {
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Direct journeys')
   })
 
+  it('says out loud that a departure happening now is a scheduled one', () => {
+    renderList(response({ direct_journeys: [journey({ departure_time: '21:45:00' })] }))
+
+    expect(screen.getByText('now')).toBeTruthy()
+    expect(labels()[0]).toContain('departs now, scheduled time')
+  })
+
+  it.each([
+    ['direct journeys', response()],
+    ['only a transfer', response({ direct_journeys: [], transfer_suggestion: suggestion(['U2', 'S1']) })],
+  ])('names the times as scheduled above the results: %s', (_, answer) => {
+    const { container } = renderList(answer)
+    expect(container.querySelector('.planner-results')?.firstElementChild?.textContent).toBe('Scheduled times')
+  })
+
   it('marks departed journeys and keeps them', () => {
     renderList(response({ direct_journeys: [journey({ departure_time: '21:30:00' })] }))
 

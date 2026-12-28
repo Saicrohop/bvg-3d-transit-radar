@@ -39,11 +39,11 @@ export function countdownText(countdown: Countdown, t: Translator): string | nul
   }
 }
 
-/** Spoken form: says that the minutes are the scheduled ones. */
+/** Spoken form: says that the time is the scheduled one. */
 export function countdownLabel(countdown: Countdown, t: Translator): string | null {
-  return countdown.kind === 'minutes'
-    ? t('departsInA11y', { minutes: countdown.minutes })
-    : countdownText(countdown, t)
+  if (countdown.kind === 'minutes') return t('departsInA11y', { minutes: countdown.minutes })
+  if (countdown.kind === 'now') return t('departsNowA11y')
+  return countdownText(countdown, t)
 }
 
 /** "Transfer at X", the scheduled gap and, when the timetable has it, the walk; never an accessibility claim. */

@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider, type Locale } from '../i18n'
 import { PlannerApiError, type PlannerClient } from './plannerClient'
 import { PlanView } from './PlanView'
-import { directJourneyFixture } from './testFixtures'
+import { directJourneyFixture, locatedJourneyFixture } from './testFixtures'
 import type { JourneySearchResponse, Station, StationListResponse } from './types'
 import type { useStations } from './useStations'
+
+// The map itself is covered by JourneyMap.test.tsx; no renderer is loaded here.
+vi.mock('../map/JourneyMap', () => ({ JourneyMap: () => <div data-testid="journey-map" /> }))
 
 // 08:00 in Berlin (CET) on a day inside the fixture coverage 2026-10-15..2026-12-12.
 const IN_COVERAGE_NOW = new Date('2026-11-03T07:00:00Z')
@@ -201,13 +204,14 @@ describe('PlanView', () => {
     expect(screen.getByText(hint)).toBeTruthy()
     chooseRoute()
     await search()
-    expect(screen.queryByRole('listitem', { name: /Nollendorfplatz/ })).toBeNull()
+    expect(screen.queryByText('U Nollendorfplatz (Berlin)', { selector: '.planner-stop-name' })).toBeNull()
 
     fireEvent.click(card())
 
     expect(screen.queryByText(hint)).toBeNull()
     expect(card().getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText('U Nollendorfplatz (Berlin)', { selector: '.planner-stop-name' })).toBeTruthy()
+    const detail = screen.getByRole('region', { name: 'Journey details' })
+    expect(within(detail).getByText('U Nollendorfplatz (Berlin)', { selector: '.planner-stop-name' })).toBeTruthy()
 
     // A new result starts without a selection.
     await search()
@@ -215,11 +219,33 @@ describe('PlanView', () => {
     expect(card().getAttribute('aria-pressed')).toBe('false')
   })
 
+  it('mounts the journey map only while the planner is shown, and remembers "Hide map"', async () => {
+    const { client, update } = setup()
+    client.planStationJourneys.mockResolvedValue(locatedJourneyFixture)
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+    await act(async () => { await vi.dynamicImportSettled() })
+    const map = () => screen.queryByTestId('journey-map')
+    expect(map()).toBeTruthy()
+
+    update({}, false)
+    expect(map()).toBeNull()
+    update({}, true)
+    expect(map()).toBeTruthy()
+
+    click('Hide map')
+    await search()
+    fireEvent.click(card())
+    expect(map()).toBeNull()
+    expect(button('Show map')).toBeTruthy()
+  })
+
   it.each([
     ['narrow', true],
     ['wide', false],
   ])('on a %s screen moves to the detail: %s', async (_, narrow) => {
-    const matchMedia = vi.fn(() => ({ matches: narrow }))
+    const matchMedia = vi.fn(() => ({ matches: narrow, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
     vi.stubGlobal('matchMedia', matchMedia)
     const scrolled: Element[] = []
     Element.prototype.scrollIntoView = function () { scrolled.push(this) }

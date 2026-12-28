@@ -37,6 +37,24 @@ export const directJourneyFixture: JourneySearchResponse = {
   transfer_suggestion: null,
 }
 
+const locatedStop = (stop_id: string, stop_name: string, time: string, lat: number, lon: number): PathStop => ({
+  stop_id, stop_name, arrival_time: time, departure_time: time, lat, lon,
+})
+
+/** The direct result with coordinates, so that there is a route to draw. */
+export const locatedJourneyFixture: JourneySearchResponse = {
+  ...directJourneyFixture,
+  direct_journeys: [
+    {
+      ...directJourneyFixture.direct_journeys[0],
+      path_stops: [
+        locatedStop('de:11000:900056102::4', 'U Nollendorfplatz (Berlin)', '08:02:00', 52.4995, 13.3538),
+        locatedStop('de:11000:900100003::2', 'S+U Alexanderplatz Bhf (Berlin)', '08:18:30', 52.5215, 13.4112),
+      ],
+    },
+  ],
+}
+
 export const twoLegSuggestionFixture: TransferSuggestion = {
   service_date: '2026-11-03',
   departure_time: '08:02:00',

@@ -69,6 +69,8 @@ export const pt: Record<MessageKey, string> = {
   mode_other: 'Outro',
 
   // Journey map
+  journeyDetailRegion: 'Detalhes da viagem',
+  journeyMapLabel: 'Mapa da viagem',
   showMap: 'Mostrar mapa',
   hideMap: 'Ocultar mapa',
   mapFailed: 'Não foi possível carregar o mapa. As paradas continuam listadas.',

@@ -70,6 +70,8 @@ export const de: Record<MessageKey, string> = {
   mode_other: 'Sonstiges',
 
   // Journey map
+  journeyDetailRegion: 'Details zur Fahrt',
+  journeyMapLabel: 'Karte der Fahrt',
   showMap: 'Karte anzeigen',
   hideMap: 'Karte ausblenden',
   mapFailed: 'Die Karte konnte nicht geladen werden. Die Haltestellen werden weiterhin aufgelistet.',

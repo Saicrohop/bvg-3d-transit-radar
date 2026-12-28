@@ -3,12 +3,12 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useI18n, type MessageKey } from '../i18n'
 import { berlinNow } from './berlinTime'
 import { DepartureChooser, type DepartureChoice } from './DepartureChooser'
+import { JourneyDetail } from './JourneyDetail'
 import type { JourneyItem } from './journeyFormat'
 import { JourneyList } from './JourneyList'
 import { PlannerApiError, type PlannerClient } from './plannerClient'
 import './planner.css'
 import { StationField } from './StationField'
-import { StopTimeline } from './StopTimeline'
 import type { JourneySearchResponse, Station, StationJourneySearchRequest } from './types'
 import { useNow } from './useNow'
 import type { useStations } from './useStations'
@@ -277,8 +277,14 @@ export function PlanView({ client, stations, active }: {
           )}
         </div>
 
-        <div ref={detailRef} className="planner-column planner-detail" tabIndex={-1}>
-          {selected ? <StopTimeline item={selected} /> : <p className="planner-message">{t('chooseJourney')}</p>}
+        <div
+          ref={detailRef}
+          className="planner-column planner-detail"
+          role="region"
+          aria-label={t('journeyDetailRegion')}
+          tabIndex={-1}
+        >
+          <JourneyDetail item={selected} active={active} />
         </div>
       </div>
 

@@ -158,6 +158,15 @@
 .planner-transfer p { margin: 0; }
 .planner-transfer p:first-child { font-size: 14px; font-weight: 700; color: var(--text); }
 
+.planner-journey { display: flex; flex-direction: column; gap: 12px; }
+.planner-journey > * { flex-shrink: 0; }
+.planner-map-toggle { align-self: flex-start; }
+/* MapLibre follows the size of its container, which therefore needs an explicit height. */
+.planner-map { height: 280px; overflow: hidden; border-radius: 10px; background: var(--panel); }
+@media (min-width: 900px) { .planner-map { height: 360px; } }
+/* The attribution box is light; the planner's light text would disappear on it. */
+.planner-map .maplibregl-ctrl-attrib { background: #fffc; color: #1a1a1a; font-size: 12px; }
+
 .planner-footer { padding: 8px 16px 12px; border-top: 1px solid var(--line); }
 .planner-footer p { margin: 0; font-size: 14px; }
 .planner-footer .planner-footer-date { font-size: 12px; color: var(--muted); }

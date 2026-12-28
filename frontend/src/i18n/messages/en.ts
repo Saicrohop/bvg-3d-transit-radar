@@ -68,6 +68,8 @@ export const en = {
   mode_other: 'Other',
 
   // Journey map
+  journeyDetailRegion: 'Journey details',
+  journeyMapLabel: 'Map of the journey',
   showMap: 'Show map',
   hideMap: 'Hide map',
   mapFailed: 'The map could not be loaded. The stops are still listed.',

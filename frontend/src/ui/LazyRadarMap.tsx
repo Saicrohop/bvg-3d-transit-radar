@@ -27,6 +27,7 @@ type MapErrorBoundaryState = Readonly<{
 
 type MapErrorBoundaryProps = Readonly<{
   children: ReactNode
+  fallback?: ReactNode
 }>
 
 export class MapErrorBoundary extends Component<
@@ -41,7 +42,7 @@ export class MapErrorBoundary extends Component<
 
   render() {
     if (this.state.hasError) {
-      return (
+      return this.props.fallback ?? (
         <div className="map-status map-status-error" role="alert">
           Cartografia indisponível no momento. Os painéis continuam ativos.
           Escolha Mapa Lite ou Sem mapa nos controles superiores.

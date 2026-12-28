@@ -144,7 +144,8 @@ def validate_static_gtfs_paths(
 @dataclass(frozen=True, slots=True)
 class StaticGtfsUpdateResult:
     manifest: dict[str, object]
-    compatibility_report: GtfsCompatibilityReport
+    # None only when the caller explicitly skipped the realtime gate.
+    compatibility_report: GtfsCompatibilityReport | None
 
 
 class StaticGtfsCompatibilityError(StaticGtfsUpdateError):
@@ -906,14 +907,37 @@ async def update_static_gtfs(
     max_future_skew_seconds: int = DEFAULT_MAX_FUTURE_SKEW_SECONDS,
     agency_timezone: str = DEFAULT_AGENCY_TIMEZONE,
     now_utc: datetime | None = None,
+    realtime_gate: bool = True,
 ) -> StaticGtfsUpdateResult:
-    """Download and install only after the staged snapshot passes the live gate."""
+    """Download and install only after the staged snapshot passes the live gate.
+
+    With ``realtime_gate=False`` the GTFS-RT feed is never requested: the archive
+    still goes through the offline staging checks (safe extraction, required
+    headers, calendar range), and the manifest records the compatibility as
+    ``not_checked`` instead of ``compatible``.
+    """
     validate_static_gtfs_paths(
         output_dir=output_dir,
         manifest_path=manifest_path,
         archive_path=archive_path,
     )
     archive_sha256 = await download_archive(session, static_url, archive_path)
+    if not realtime_gate:
+        checked_at_utc = datetime.now(UTC) if now_utc is None else now_utc
+        manifest = install_static_gtfs_archive(
+            archive_path=archive_path,
+            output_dir=output_dir,
+            manifest_path=manifest_path,
+            source_url=static_url,
+            downloaded_at_utc=downloaded_at_utc,
+            archive_sha256=archive_sha256,
+            candidate_validator=lambda _candidate_dir: {
+                "checked_at_utc": _format_utc_timestamp(checked_at_utc),
+                "reason": "realtime_gate_skipped",
+                "status": "not_checked",
+            },
+        )
+        return StaticGtfsUpdateResult(manifest=manifest, compatibility_report=None)
     fetched_realtime = await fetch_gtfs_realtime_payload(session, realtime_url)
     feed = decode_gtfs_realtime_feed(fetched_realtime.payload)
     compatibility_report: GtfsCompatibilityReport | None = None

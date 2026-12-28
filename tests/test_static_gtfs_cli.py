@@ -410,3 +410,94 @@ def test_cli_returns_two_for_operational_error(tmp_path: Path) -> None:
         "error": "invalid archive",
         "status": "error",
     }
+
+
+def test_cli_forwards_realtime_gate_enabled_by_default(tmp_path: Path) -> None:
+    seen: dict[str, object] = {}
+
+    async def updater(**arguments: object) -> StaticGtfsUpdateResult:
+        seen.update(arguments)
+        return StaticGtfsUpdateResult(
+            manifest={"archive_sha256": "abc123"},
+            compatibility_report=_report(1.0),
+        )
+
+    exit_code = cli_main(
+        [
+            "--output",
+            str(tmp_path / "GTFS"),
+            "--manifest",
+            str(tmp_path / "manifest.json"),
+            "--json",
+        ],
+        updater=updater,
+        stdout=io.StringIO(),
+        stderr=io.StringIO(),
+    )
+
+    assert exit_code == 0
+    assert seen["realtime_gate"] is True
+
+
+def test_cli_skip_realtime_gate_installs_unverified_snapshot(tmp_path: Path) -> None:
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    seen: dict[str, object] = {}
+
+    async def updater(**arguments: object) -> StaticGtfsUpdateResult:
+        seen.update(arguments)
+        return StaticGtfsUpdateResult(
+            manifest={
+                "archive_sha256": "abc123",
+                "compatibility": {"status": "not_checked"},
+            },
+            compatibility_report=None,
+        )
+
+    exit_code = cli_main(
+        [
+            "--output",
+            str(tmp_path / "GTFS"),
+            "--manifest",
+            str(tmp_path / "manifest.json"),
+            "--skip-realtime-gate",
+            "--json",
+        ],
+        updater=updater,
+        stdout=stdout,
+        stderr=stderr,
+    )
+
+    assert exit_code == 0
+    assert stderr.getvalue() == ""
+    assert seen["realtime_gate"] is False
+    payload = json.loads(stdout.getvalue())
+    assert payload["status"] == "installed_unverified"
+    assert payload["compatibility_report"] is None
+    assert payload["manifest"]["archive_sha256"] == "abc123"
+
+
+def test_cli_skip_realtime_gate_plain_output_says_unverified(tmp_path: Path) -> None:
+    stdout = io.StringIO()
+
+    async def updater(**_arguments: object) -> StaticGtfsUpdateResult:
+        return StaticGtfsUpdateResult(
+            manifest={"archive_sha256": "abc123"},
+            compatibility_report=None,
+        )
+
+    exit_code = cli_main(
+        [
+            "--output",
+            str(tmp_path / "GTFS"),
+            "--manifest",
+            str(tmp_path / "manifest.json"),
+            "--skip-realtime-gate",
+        ],
+        updater=updater,
+        stdout=stdout,
+        stderr=io.StringIO(),
+    )
+
+    assert exit_code == 0
+    assert "realtime compatibility not checked" in stdout.getvalue()

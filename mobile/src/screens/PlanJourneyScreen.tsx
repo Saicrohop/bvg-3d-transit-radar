@@ -1,103 +1,219 @@
-import React, { useRef, useState } from 'react';
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
-import { StopSearchField } from '../components/StopSearchField';
-import { JourneyResultsScreen } from './JourneyResultsScreen';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { PlannerApiError } from '../api/plannerClient';
 import type { PlannerClient } from '../api/plannerClient';
-import type { JourneySearchRequest, JourneySearchResponse, StopMatch } from '../types/planner';
+import { DepartureChooser, type DepartureChoice } from '../components/DepartureChooser';
+import { JourneyList, type JourneyItem } from '../components/JourneyList';
+import { ScheduleNotice } from '../components/ScheduleNotice';
+import { StationPicker } from '../components/StationPicker';
+import { useI18n, type MessageKey } from '../i18n';
+import { APP_BACKGROUND } from '../theme/modes';
+import { berlinNow } from '../time/berlinTime';
+import { useNow } from '../time/useNow';
+import type {
+  JourneySearchResponse,
+  Station,
+  StationJourneySearchRequest,
+  StationListResponse,
+} from '../types/planner';
 
-interface PlanJourneyScreenProps {
-  client: Pick<PlannerClient, 'searchStops' | 'planJourneys'>;
+export type PlanJourneyScreenProps = {
+  client: Pick<PlannerClient, 'getStations' | 'planStationJourneys'>;
+  onOpenJourney(item: JourneyItem, snapshot: JourneySearchResponse['snapshot']): void;
+};
+
+type SearchError = { key: MessageKey; withCoverageDate: boolean; retryable: boolean };
+type SearchResult = { response: JourneySearchResponse; serviceDate: string; departureAfter: string };
+
+const DIRECT_LIMIT = 5;
+/** Automatic station-list retries after a failure: about 90 s, the planner's warm-up time. */
+const STATION_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 30_000, 30_000];
+/** Returning to the app reloads the station list at most this often. */
+const STATION_REFRESH_INTERVAL_MS = 10 * 60_000;
+
+function errorCode(error: unknown): string | null {
+  return error instanceof PlannerApiError ? error.code : null;
 }
 
-function isValidServiceDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = Date.parse(`${value}T00:00:00Z`);
-  return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === value;
-}
-
-function normalizePlannerTime(value: string): string | null {
-  const match = /^(\d{1,3}):([0-5]\d)(?::([0-5]\d))?$/.exec(value);
-  if (!match) return null;
-  return `${match[1]}:${match[2]}:${match[3] ?? '00'}`;
-}
-
-function journeyRequestErrorMessage(error: unknown): string {
-  if (error instanceof PlannerApiError && error.code === 'service_date_out_of_coverage') {
-    return 'This date is outside the available schedule coverage.';
+function stationsErrorKey(error: unknown): MessageKey {
+  switch (errorCode(error)) {
+    case 'network_unavailable':
+      return 'plannerUnavailable';
+    case 'snapshot_unavailable':
+      return 'scheduleUnavailable';
+    default:
+      return 'stationsUnavailable';
   }
-  if (error instanceof PlannerApiError && error.code === 'unsupported_frequency_service') {
-    return 'This scheduled service type is not supported.';
-  }
-  if (error instanceof PlannerApiError && error.code === 'snapshot_unavailable') {
-    return 'Schedule data is unavailable.';
-  }
-  return 'Journey search is unavailable. Try again.';
 }
 
-export function PlanJourneyScreen({ client }: PlanJourneyScreenProps) {
-  const [origin, setOrigin] = useState<StopMatch | undefined>();
-  const [destination, setDestination] = useState<StopMatch | undefined>();
-  const [serviceDate, setServiceDate] = useState('');
-  const [departureTime, setDepartureTime] = useState('');
-  const [formError, setFormError] = useState('');
-  const [isPlanning, setIsPlanning] = useState(false);
-  const [journeyResponse, setJourneyResponse] = useState<JourneySearchResponse | null>(null);
-  const requestVersion = useRef(0);
+function searchError(error: unknown): SearchError {
+  switch (errorCode(error)) {
+    case 'service_date_out_of_coverage':
+      return { key: 'outOfCoverage', withCoverageDate: true, retryable: false };
+    case 'network_unavailable':
+      return { key: 'plannerUnavailable', withCoverageDate: false, retryable: true };
+    case 'unsupported_frequency_service':
+      return { key: 'unsupportedService', withCoverageDate: false, retryable: false };
+    case 'snapshot_unavailable':
+      return { key: 'scheduleUnavailable', withCoverageDate: false, retryable: false };
+    default:
+      // internal_error, invalid_response, request_failed, invalid_request, stop_not_found, unknown codes.
+      return { key: 'searchFailed', withCoverageDate: false, retryable: true };
+  }
+}
 
-  const invalidateJourneyResults = () => {
-    requestVersion.current += 1;
-    setJourneyResponse(null);
-    setIsPlanning(false);
-  };
+/** "Now" is resolved in Europe/Berlin at the moment of searching. */
+function resolveDeparture(choice: DepartureChoice): { serviceDate: string; departureAfter: string } {
+  const { serviceDate, time } = choice.kind === 'now' ? berlinNow(new Date()) : choice;
+  return { serviceDate, departureAfter: `${time}:00` };
+}
 
-  const updateOriginQuery = () => {
-    invalidateJourneyResults();
-    setOrigin(undefined);
-  };
+export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenProps) {
+  const { t, locale } = useI18n();
+  const now = useNow();
 
-  const updateDestinationQuery = () => {
-    invalidateJourneyResults();
-    setDestination(undefined);
-  };
+  const [stationList, setStationList] = useState<StationListResponse | null>(null);
+  const [stationsError, setStationsError] = useState<MessageKey | null>(null);
+  const [origin, setOrigin] = useState<Station | undefined>();
+  const [destination, setDestination] = useState<Station | undefined>();
+  const [departure, setDeparture] = useState<DepartureChoice>({ kind: 'now' });
+  const [searching, setSearching] = useState(false);
+  const [result, setResult] = useState<SearchResult | null>(null);
+  const [error, setError] = useState<SearchError | null>(null);
+  const requestSeq = useRef(0);
+  const stationsSeq = useRef(0);
+  const stationsRetryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const lastStationsLoad = useRef(0);
 
-  const submitJourneySearch = async () => {
-    if (!origin || !destination) {
-      setFormError('Choose an origin and destination stop from the search results.');
-      return;
-    }
-    if (!isValidServiceDate(serviceDate)) {
-      setFormError('Enter a real service date as YYYY-MM-DD.');
-      return;
-    }
-    const normalizedTime = normalizePlannerTime(departureTime);
-    if (!normalizedTime) {
-      setFormError('Enter a valid departure time such as 08:00 or 26:10.');
-      return;
-    }
-    setFormError('');
-    const request: JourneySearchRequest = {
-      origin_stop_id: origin.stop_id,
-      destination_stop_id: destination.stop_id,
-      service_date: serviceDate,
-      departure_after: normalizedTime,
-      direct_limit: 5,
+  /** Loads the station list; after a failure, retries on its own with a growing delay. */
+  const loadStations = useCallback(
+    (attempt = 0) => {
+      const seq = ++stationsSeq.current;
+      clearTimeout(stationsRetryTimer.current);
+      lastStationsLoad.current = Date.now();
+      setStationsError(null);
+      client.getStations().then(
+        (response) => {
+          if (stationsSeq.current === seq) setStationList(response);
+        },
+        (caught: unknown) => {
+          if (stationsSeq.current !== seq) return;
+          setStationsError(stationsErrorKey(caught));
+          const delay = STATION_RETRY_DELAYS_MS[attempt];
+          if (delay !== undefined) {
+            stationsRetryTimer.current = setTimeout(() => loadStations(attempt + 1), delay);
+          }
+        },
+      );
+    },
+    [client],
+  );
+  /** A manual retry always starts a fresh automatic-retry window. */
+  const retryStations = useCallback(() => loadStations(0), [loadStations]);
+
+  useEffect(() => {
+    loadStations();
+    return () => {
+      // Ignore a station response that arrives after unmount, and stop retrying.
+      stationsSeq.current += 1;
+      clearTimeout(stationsRetryTimer.current);
     };
-    const currentRequestVersion = ++requestVersion.current;
-    setJourneyResponse(null);
-    setIsPlanning(true);
+  }, [loadStations]);
+
+  useEffect(() => {
+    // The server may have switched snapshots while the app was in the background.
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && Date.now() - lastStationsLoad.current >= STATION_REFRESH_INTERVAL_MS) {
+        loadStations();
+      }
+    });
+    return () => subscription.remove();
+  }, [loadStations]);
+
+  useEffect(
+    () => () => {
+      // Ignore a journey response that arrives after unmount.
+      requestSeq.current += 1;
+    },
+    [],
+  );
+
+  /** Any change to the form supersedes the in-flight search and clears what is shown. */
+  const invalidate = () => {
+    requestSeq.current += 1;
+    setSearching(false);
+    setResult(null);
+    setError(null);
+  };
+
+  const coverage = useMemo(
+    () =>
+      stationList
+        ? { min: stationList.snapshot.calendar_min_date, max: stationList.snapshot.calendar_max_date }
+        : null,
+    [stationList],
+  );
+
+  const formatDate = (serviceDate: string): string => {
+    const [y, m, d] = serviceDate.split('-').map(Number);
+    return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }).format(
+      new Date(Date.UTC(y, m - 1, d, 12)),
+    );
+  };
+
+  const today = berlinNow(now).serviceDate;
+  const nowOutOfCoverage =
+    departure.kind === 'now' && coverage !== null && (today < coverage.min || today > coverage.max);
+
+  const canSearch =
+    !searching &&
+    !nowOutOfCoverage &&
+    coverage !== null &&
+    origin !== undefined &&
+    destination !== undefined &&
+    origin.station_id !== destination.station_id;
+
+  const search = async () => {
+    if (!canSearch) return;
+    const { serviceDate, departureAfter } = resolveDeparture(departure);
+    const request: StationJourneySearchRequest = {
+      origin_station_id: origin.station_id,
+      destination_station_id: destination.station_id,
+      service_date: serviceDate,
+      departure_after: departureAfter,
+      direct_limit: DIRECT_LIMIT,
+    };
+    const seq = ++requestSeq.current;
+    setResult(null);
+    setError(null);
+    setSearching(true);
     try {
-      const response = await client.planJourneys(request);
-      if (requestVersion.current === currentRequestVersion) setJourneyResponse(response);
-    } catch (error) {
-      if (requestVersion.current === currentRequestVersion) {
-        setJourneyResponse(null);
-        setFormError(journeyRequestErrorMessage(error));
+      const response = await client.planStationJourneys(request);
+      if (requestSeq.current === seq) {
+        setResult({ response, serviceDate, departureAfter });
+        // The journey came from another snapshot than the station list: refresh the list.
+        if (response.snapshot.schedule_hash !== stationList?.snapshot.schedule_hash) loadStations();
+      }
+    } catch (caught) {
+      if (requestSeq.current === seq) {
+        setError(searchError(caught));
+        // A station the server no longer knows means the station list is stale.
+        if (errorCode(caught) === 'stop_not_found') loadStations();
       }
     } finally {
-      if (requestVersion.current === currentRequestVersion) setIsPlanning(false);
+      if (requestSeq.current === seq) setSearching(false);
     }
   };
+
+  const swap = () => {
+    invalidate();
+    setOrigin(destination);
+    setDestination(origin);
+  };
+
+  const snapshot = result?.response.snapshot ?? stationList?.snapshot;
+  const stations = stationList?.stations ?? null;
+  const buttonLabel = searching ? t('searching') : t('findJourneys');
 
   return (
     <View style={styles.screen}>
@@ -105,124 +221,143 @@ export function PlanJourneyScreen({ client }: PlanJourneyScreenProps) {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.brandRow}>
           <View style={styles.brandMark} />
-          <Text style={styles.brand}>BERLIN PULSE</Text>
-          <Text style={styles.brandTag}>STATIC PLANNER</Text>
+          <Text accessibilityRole="header" style={styles.brand}>BERLIN PULSE</Text>
         </View>
-        <Text accessibilityRole="header" style={styles.title}>Plan your journey</Text>
-        <Text style={styles.subtitle}>Scheduled routes, looked up by stop name.</Text>
+        <Text style={styles.subtitle}>{t('scheduledTimes')}</Text>
+
+        {stationList === null && stationsError ? (
+          <View style={styles.errorBox}>
+            <Text accessibilityRole="alert" style={styles.alert}>
+              {t(stationsError)}
+            </Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('retry')} onPress={retryStations} style={styles.retry}>
+              <Text style={styles.retryText}>{t('retry')}</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         <View style={styles.formCard}>
-          <Text style={styles.privacyNote}>Choose stops by name. Device location is not used.</Text>
-          {formError ? <Text accessibilityRole="alert" style={styles.formError}>{formError}</Text> : null}
-          <StopSearchField
-            label="Origin"
-            selectedStop={origin}
-            onSearch={async (query) => (await client.searchStops(query)).matches}
-            onSelect={(stop) => {
-              invalidateJourneyResults();
-              setOrigin(stop);
-            }}
-            onInputChange={updateOriginQuery}
-          />
-          <StopSearchField
-            label="Destination"
-            selectedStop={destination}
-            onSearch={async (query) => (await client.searchStops(query)).matches}
-            onSelect={(stop) => {
-              invalidateJourneyResults();
-              setDestination(stop);
-            }}
-            onInputChange={updateDestinationQuery}
-          />
-          <View style={styles.timeRow}>
-            <View style={styles.timeField}>
-              <Text style={styles.fieldLabel}>SERVICE DATE</Text>
-              <TextInput
-                accessibilityLabel="Service date (YYYY-MM-DD)"
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="numbers-and-punctuation"
-                placeholder="YYYY-MM-DD"
-                placeholderTextColor="#91a4a6"
-                onChangeText={(value) => {
-                  invalidateJourneyResults();
-                  setServiceDate(value);
+          <View style={styles.stationRow}>
+            <View style={styles.stationFields}>
+              <StationPicker
+                label={t('from')}
+                stations={stations}
+                loadError={stationsError !== null}
+                onRetry={retryStations}
+                selected={origin}
+                onSelect={(station) => {
+                  invalidate();
+                  setOrigin(station);
                 }}
-                style={styles.timeInput}
-                value={serviceDate}
+              />
+              <StationPicker
+                label={t('to')}
+                stations={stations}
+                loadError={stationsError !== null}
+                onRetry={retryStations}
+                selected={destination}
+                onSelect={(station) => {
+                  invalidate();
+                  setDestination(station);
+                }}
               />
             </View>
-            <View style={styles.timeField}>
-              <Text style={styles.fieldLabel}>DEPART AFTER</Text>
-              <TextInput
-                accessibilityLabel="Departure time (Europe/Berlin)"
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="numbers-and-punctuation"
-                placeholder="08:00"
-                placeholderTextColor="#91a4a6"
-                onChangeText={(value) => {
-                  invalidateJourneyResults();
-                  setDepartureTime(value);
-                }}
-                style={styles.timeInput}
-                value={departureTime}
-              />
-            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('swap')} onPress={swap} style={styles.swap}>
+              <Text style={styles.swapText}>⇅</Text>
+            </Pressable>
           </View>
-          <Text style={styles.timeHint}>Service date and schedule times use Europe/Berlin.</Text>
+
+          {coverage ? (
+            <DepartureChooser
+              coverage={coverage}
+              value={departure}
+              onChange={(choice) => {
+                invalidate();
+                setDeparture(choice);
+              }}
+              now={now}
+            />
+          ) : null}
+
+          {nowOutOfCoverage && coverage ? (
+            <View style={styles.errorBox}>
+              <Text accessibilityRole="alert" style={styles.alert}>
+                {t('nowOutOfCoverage', { date: formatDate(coverage.max) })}
+              </Text>
+              {/* The planner may have a newer snapshot by now. */}
+              <Pressable accessibilityRole="button" accessibilityLabel={t('retry')} onPress={retryStations} style={styles.retry}>
+                <Text style={styles.retryText}>{t('retry')}</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           <Pressable
             accessibilityRole="button"
-            accessibilityState={{ disabled: isPlanning }}
-            disabled={isPlanning}
-            onPress={submitJourneySearch}
-            style={({ pressed }) => [styles.submitButton, pressed && styles.pressed]}
+            accessibilityLabel={buttonLabel}
+            accessibilityState={{ disabled: !canSearch }}
+            disabled={!canSearch}
+            onPress={search}
+            style={({ pressed }) => [styles.submit, !canSearch && styles.submitDisabled, pressed && styles.pressed]}
           >
-            <Text style={styles.submitButtonText}>
-              {isPlanning ? 'Searching schedules…' : 'Find scheduled journeys'}
-            </Text>
+            <Text style={styles.submitText}>{buttonLabel}</Text>
           </Pressable>
         </View>
-        {journeyResponse ? <JourneyResultsScreen response={journeyResponse} /> : null}
+
+        {error ? (
+          <View style={styles.errorBox}>
+            <Text accessibilityRole="alert" style={styles.alert}>
+              {error.withCoverageDate && coverage ? t(error.key, { date: formatDate(coverage.max) }) : t(error.key)}
+            </Text>
+            {error.retryable ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={t('retry')} onPress={search} style={styles.retry}>
+                <Text style={styles.retryText}>{t('retry')}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+
+        {result ? (
+          <JourneyList
+            response={result.response}
+            now={now}
+            searchedServiceDate={result.serviceDate}
+            searchedDepartureAfter={result.departureAfter}
+            onOpen={(item) => onOpenJourney(item, result.response.snapshot)}
+          />
+        ) : null}
       </ScrollView>
+      {/* Fixed footer: the uncertainty notice stays visible however long the results are. */}
+      {snapshot ? (
+        <View style={styles.footer}>
+          <ScheduleNotice snapshot={snapshot} compact />
+        </View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { backgroundColor: '#071316', flex: 1 },
-  content: { gap: 14, paddingHorizontal: 20, paddingTop: 28, paddingBottom: 36 },
-  brandRow: { alignItems: 'center', flexDirection: 'row', gap: 9, marginBottom: 10 },
+  screen: { backgroundColor: APP_BACKGROUND, flex: 1 },
+  content: { gap: 14, paddingHorizontal: 16, paddingTop: 24, paddingBottom: 16 },
+  footer: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 16 },
+  brandRow: { alignItems: 'center', flexDirection: 'row', gap: 9 },
   brandMark: { backgroundColor: '#b8ff52', borderRadius: 3, height: 12, width: 12 },
   brand: { color: '#f3fff7', fontSize: 13, fontWeight: '900', letterSpacing: 1.6 },
-  brandTag: { color: '#91a4a6', fontSize: 10, fontWeight: '700', marginLeft: 'auto', letterSpacing: 1 },
-  title: { color: '#f3fff7', fontSize: 30, fontWeight: '900', letterSpacing: -0.8 },
-  subtitle: { color: '#b8c8c5', fontSize: 15, lineHeight: 22, marginBottom: 8 },
-  formCard: {
-    backgroundColor: '#0d1c1f',
-    borderColor: '#203638',
-    borderRadius: 22,
-    borderWidth: 1,
-    gap: 18,
-    padding: 16,
+  subtitle: { color: '#C8D3D5', fontSize: 13, marginTop: -8 },
+  formCard: { gap: 14 },
+  stationRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  stationFields: { flex: 1, gap: 8 },
+  swap: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0F2327',
   },
-  privacyNote: { color: '#b8c8c5', fontSize: 13, lineHeight: 19 },
-  formError: { color: '#ffb4ab', fontSize: 13, lineHeight: 19 },
-  timeRow: { flexDirection: 'row', gap: 12 },
-  timeField: { flex: 1, gap: 8 },
-  fieldLabel: { color: '#d8e6e2', fontSize: 11, fontWeight: '700', letterSpacing: 1 },
-  timeInput: {
-    backgroundColor: '#101f22',
-    borderColor: '#2b4647',
-    borderRadius: 12,
-    borderWidth: 1,
-    color: '#f3fff7',
-    fontSize: 15,
-    minHeight: 50,
-    paddingHorizontal: 12,
-  },
-  timeHint: { color: '#91a4a6', fontSize: 12, lineHeight: 18 },
-  submitButton: {
+  swapText: { color: '#F2F7F8', fontSize: 22 },
+  alert: { color: '#ffb4ab', fontSize: 14, lineHeight: 20 },
+  submit: {
     alignItems: 'center',
     backgroundColor: '#b8ff52',
     borderRadius: 14,
@@ -230,6 +365,17 @@ const styles = StyleSheet.create({
     minHeight: 54,
     paddingHorizontal: 16,
   },
-  submitButtonText: { color: '#102018', fontSize: 16, fontWeight: '900' },
+  submitDisabled: { opacity: 0.45 },
+  submitText: { color: '#102018', fontSize: 16, fontWeight: '900' },
   pressed: { opacity: 0.78 },
+  errorBox: { gap: 10 },
+  retry: {
+    minHeight: 48,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    justifyContent: 'center',
+    backgroundColor: '#24383D',
+  },
+  retryText: { color: '#F2F7F8', fontSize: 16, fontWeight: '600' },
 });

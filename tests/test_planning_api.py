@@ -1,4 +1,6 @@
 import asyncio
+import csv
+import json
 import logging
 import shutil
 from pathlib import Path
@@ -33,6 +35,138 @@ def _post(app: ASGIApp, path: str, **kwargs: object) -> httpx2.Response:
     return asyncio.run(send())
 
 
+def _get(app: ASGIApp, path: str, **kwargs: object) -> httpx2.Response:
+    async def send() -> httpx2.Response:
+        transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx2.AsyncClient(
+            transport=transport,
+            base_url="http://planner.test",
+        ) as client:
+            return await client.get(path, **kwargs)
+
+    return asyncio.run(send())
+
+
+NOLLENDORFPLATZ = "de:11000:900056102"
+MOHRENSTRASSE = "de:11000:900070101"
+ALEXANDERPLATZ = "de:11000:900100003"
+STATION_JOURNEY_REQUEST = {
+    "origin_station_id": NOLLENDORFPLATZ,
+    "destination_station_id": ALEXANDERPLATZ,
+    "service_date": "2026-11-03",
+    "departure_after": "08:00:00",
+}
+
+
+def _write_rows(path: Path, fieldnames: list[str], rows: list[dict[str, str]]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _write_station_snapshot(directory: Path, *, extra_bus_stops: int = 0) -> Path:
+    """Write a DHID-style snapshot: U2 Nollendorfplatz -> Alexanderplatz.
+
+    Returns the GTFS directory; the manifest sits next to it.
+    """
+    gtfs = directory / "GTFS"
+    gtfs.mkdir(parents=True)
+    shutil.copy(MANIFEST_PATH, directory / "manifest.json")
+    shutil.copy(GTFS_DIRECTORY / "calendar.txt", gtfs / "calendar.txt")
+    shutil.copy(GTFS_DIRECTORY / "calendar_dates.txt", gtfs / "calendar_dates.txt")
+    _write_rows(
+        gtfs / "routes.txt",
+        ["route_id", "route_short_name", "route_type", "route_color"],
+        [
+            {"route_id": "U2R", "route_short_name": "U2", "route_type": "400", "route_color": "da421e"},
+            {"route_id": "M48R", "route_short_name": "M48", "route_type": "700", "route_color": ""},
+        ],
+    )
+
+    def stop(
+        stop_id: str,
+        name: str,
+        location_type: str,
+        parent: str = "",
+        platform: str = "",
+        lat: str = "",
+        lon: str = "",
+    ) -> dict[str, str]:
+        return {
+            "stop_id": stop_id,
+            "stop_name": name,
+            "location_type": location_type,
+            "parent_station": parent,
+            "platform_code": platform,
+            "stop_lat": lat,
+            "stop_lon": lon,
+        }
+
+    stops = [
+        stop(NOLLENDORFPLATZ, "S+U Nollendorfplatz (Berlin)", "1"),
+        stop(f"{NOLLENDORFPLATZ}::1", "U Nollendorfplatz (Berlin)", "0", NOLLENDORFPLATZ, "1", "52.4994", "13.3537"),
+        stop(f"{NOLLENDORFPLATZ}::2", "U Nollendorfplatz (Berlin)", "0", NOLLENDORFPLATZ, "2", "52.4992", "13.3535"),
+        stop(f"{NOLLENDORFPLATZ}::9", "U Nollendorfplatz (Berlin)", "0", NOLLENDORFPLATZ, "9", "52.4990", "13.3530"),
+        stop(MOHRENSTRASSE, "U Mohrenstr. (Berlin)", "1"),
+        stop(f"{MOHRENSTRASSE}::1", "U Mohrenstr. (Berlin)", "0", MOHRENSTRASSE, "1", "52.5118", "13.3842"),
+        stop(ALEXANDERPLATZ, "S+U Alexanderplatz Bhf (Berlin)", "1"),
+        stop(f"{ALEXANDERPLATZ}::2", "S+U Alexanderplatz Bhf (Berlin)", "0", ALEXANDERPLATZ, "2", "52.5215", "13.4113"),
+        stop(f"{ALEXANDERPLATZ}:2:52", "S+U Alexanderplatz Bhf (Berlin)", "0", ALEXANDERPLATZ, "52", "52.5220", "13.4120"),
+    ]
+    extra_stop_ids = [f"de:11000:9009{index:05d}::1" for index in range(extra_bus_stops)]
+    stops.extend(
+        stop(stop_id, f"Bus stop number {index:05d} (Berlin)", "0", "", "1", "52.5", "13.4")
+        for index, stop_id in enumerate(extra_stop_ids)
+    )
+    _write_rows(
+        gtfs / "stops.txt",
+        ["stop_id", "stop_name", "location_type", "parent_station", "platform_code", "stop_lat", "stop_lon"],
+        stops,
+    )
+    _write_rows(
+        gtfs / "trips.txt",
+        ["route_id", "service_id", "trip_id", "trip_headsign", "direction_id"],
+        [
+            {"route_id": "U2R", "service_id": "WEEKDAY", "trip_id": "u2-a", "trip_headsign": "Pankow", "direction_id": "0"},
+            {"route_id": "U2R", "service_id": "WEEKDAY", "trip_id": "u2-b", "trip_headsign": "Pankow", "direction_id": "0"},
+            {"route_id": "M48R", "service_id": "WEEKDAY", "trip_id": "m48-a", "trip_headsign": "Zehlendorf", "direction_id": "1"},
+        ],
+    )
+
+    def event(trip_id: str, stop_id: str, sequence: int, time: str) -> dict[str, str]:
+        return {
+            "trip_id": trip_id,
+            "stop_id": stop_id,
+            "stop_sequence": str(sequence),
+            "arrival_time": time,
+            "departure_time": time,
+            "pickup_type": "0",
+            "drop_off_type": "0",
+        }
+
+    stop_times = [
+        event("u2-a", f"{NOLLENDORFPLATZ}::2", 1, "08:10:00"),
+        event("u2-a", f"{MOHRENSTRASSE}::1", 2, "08:16:00"),
+        event("u2-a", f"{ALEXANDERPLATZ}::2", 3, "08:24:00"),
+        event("u2-b", f"{NOLLENDORFPLATZ}::2", 1, "08:14:00"),
+        event("u2-b", f"{MOHRENSTRASSE}::1", 2, "08:20:00"),
+        event("u2-b", f"{ALEXANDERPLATZ}::2", 3, "08:28:00"),
+        event("m48-a", f"{ALEXANDERPLATZ}:2:52", 1, "08:05:00"),
+        event("m48-a", f"{NOLLENDORFPLATZ}::1", 2, "08:35:00"),
+    ]
+    stop_times.extend(
+        event("m48-a", stop_id, 3 + index, "08:40:00")
+        for index, stop_id in enumerate(extra_stop_ids)
+    )
+    _write_rows(
+        gtfs / "stop_times.txt",
+        ["trip_id", "stop_id", "stop_sequence", "arrival_time", "departure_time", "pickup_type", "drop_off_type"],
+        stop_times,
+    )
+    return gtfs
+
+
 def test_planner_app_has_only_the_two_isolated_planning_routes() -> None:
     app = create_planner_app(
         gtfs_directory=GTFS_DIRECTORY,
@@ -47,6 +181,11 @@ def test_planner_app_has_only_the_two_isolated_planning_routes() -> None:
         "/api/planner/stops/search",
         "/api/planner/journeys",
     }
+    assert {
+        route.path
+        for route in app.routes
+        if getattr(route, "methods", None) and "GET" in route.methods
+    } == {"/api/planner/stations"}
     assert not any(route.path.startswith("/ws/") for route in app.routes)
     assert not {"/docs", "/redoc", "/openapi.json"} & {
         route.path for route in app.routes
@@ -341,10 +480,8 @@ def test_journey_serialization_failure_returns_safe_500_without_asgi_logging(
 ) -> None:
     from bvg_radar.planning import api
 
-    def fail_serialization(
-        journey: object,
-        catalog: object,
-    ) -> dict[str, object]:
+    def fail_serialization(*args: object) -> dict[str, object]:
+        del args
         raise RuntimeError("PRIVATE-JOURNEY-RESULT")
 
     monkeypatch.setattr(api, "_serialize_direct_journey", fail_serialization)
@@ -505,6 +642,26 @@ def test_journey_route_returns_direct_journeys_in_departure_order_with_limit() -
         "arrival_time": "08:30:00",
         "duration_seconds": 1200,
         "operation_confirmed": False,
+        "route_mode": "other",
+        "route_color": None,
+        "path_stops": [
+            {
+                "stop_id": "S1",
+                "stop_name": "Alpha Platform",
+                "lat": None,
+                "lon": None,
+                "arrival_time": "08:10:00",
+                "departure_time": "08:10:00",
+            },
+            {
+                "stop_id": "S4",
+                "stop_name": "Destination Platform",
+                "lat": None,
+                "lon": None,
+                "arrival_time": "08:30:00",
+                "departure_time": "08:30:00",
+            },
+        ],
     }
     assert body["transfer_suggestion"] is None
 
@@ -566,6 +723,26 @@ def test_journey_route_serializes_one_non_exhaustive_multileg_suggestion() -> No
                 "departure_time": "08:10:00",
                 "arrival_time": "08:20:00",
                 "duration_seconds": 600,
+                "route_mode": "other",
+                "route_color": None,
+                "path_stops": [
+                    {
+                        "stop_id": "S5",
+                        "stop_name": "Alternate Origin Platform",
+                        "lat": None,
+                        "lon": None,
+                        "arrival_time": "08:10:00",
+                        "departure_time": "08:10:00",
+                    },
+                    {
+                        "stop_id": "S3",
+                        "stop_name": "Transfer Platform",
+                        "lat": None,
+                        "lon": None,
+                        "arrival_time": "08:20:00",
+                        "departure_time": "08:20:00",
+                    },
+                ],
             },
             {
                 "trip_id": "transfer-second",
@@ -581,6 +758,26 @@ def test_journey_route_serializes_one_non_exhaustive_multileg_suggestion() -> No
                 "departure_time": "08:30:00",
                 "arrival_time": "08:50:00",
                 "duration_seconds": 1200,
+                "route_mode": "other",
+                "route_color": None,
+                "path_stops": [
+                    {
+                        "stop_id": "S3",
+                        "stop_name": "Transfer Platform",
+                        "lat": None,
+                        "lon": None,
+                        "arrival_time": "08:30:00",
+                        "departure_time": "08:30:00",
+                    },
+                    {
+                        "stop_id": "S4",
+                        "stop_name": "Destination Platform",
+                        "lat": None,
+                        "lon": None,
+                        "arrival_time": "08:50:00",
+                        "departure_time": "08:50:00",
+                    },
+                ],
             },
         ],
         "transfers": [
@@ -752,3 +949,523 @@ def test_planner_api_reloads_catalog_when_snapshot_hash_changes(tmp_path: Path) 
     assert refreshed.json()["snapshot"]["schedule_hash"] == "b" * 64
     assert len(refreshed.json()["matches"]) == 2
 
+
+
+EXISTING_DIRECT_JOURNEY_FIELDS = {
+    "trip_id": "direct-early",
+    "route_id": "R1",
+    "route_short_name": "U1",
+    "trip_headsign": "Destination",
+    "direction_id": 0,
+    "service_date": "2026-11-03",
+    "origin_stop_id": "S1",
+    "origin_stop_name": "Alpha Platform",
+    "origin_platform_code": "2",
+    "destination_stop_id": "S4",
+    "destination_stop_name": "Destination Platform",
+    "destination_platform_code": "1",
+    "departure_time": "08:10:00",
+    "arrival_time": "08:30:00",
+    "duration_seconds": 1200,
+    "operation_confirmed": False,
+}
+
+
+def test_existing_stop_id_requests_unchanged() -> None:
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+
+    response = _post(app, "/api/planner/journeys", json=JOURNEY_REQUEST)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {
+        "snapshot",
+        "operation_confirmed",
+        "operation_message",
+        "direct_journeys",
+        "transfer_suggestion",
+    }
+    first = body["direct_journeys"][0]
+    assert {key: first[key] for key in EXISTING_DIRECT_JOURNEY_FIELDS} == (
+        EXISTING_DIRECT_JOURNEY_FIELDS
+    )
+    assert set(first) - set(EXISTING_DIRECT_JOURNEY_FIELDS) == {
+        "route_mode",
+        "route_color",
+        "path_stops",
+    }
+
+
+def test_stations_endpoint_groups_by_area_and_reports_snapshot(tmp_path: Path) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _get(app, "/api/planner/stations")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "snapshot": {
+            "schedule_hash": "a" * 64,
+            "downloaded_at": "2026-10-18T18:07:48Z",
+            "calendar_min_date": "2026-10-15",
+            "calendar_max_date": "2026-12-12",
+        },
+        "stations": [
+            {
+                "station_id": ALEXANDERPLATZ,
+                "name": "S+U Alexanderplatz Bhf (Berlin)",
+                "child_stop_ids": [f"{ALEXANDERPLATZ}:2:52", f"{ALEXANDERPLATZ}::2"],
+                "lines": [
+                    {"short_name": "U2", "mode": "u_bahn", "color": "#DA421E"},
+                    {"short_name": "M48", "mode": "bus", "color": None},
+                ],
+            },
+            {
+                "station_id": NOLLENDORFPLATZ,
+                "name": "S+U Nollendorfplatz (Berlin)",
+                "child_stop_ids": [f"{NOLLENDORFPLATZ}::1", f"{NOLLENDORFPLATZ}::2"],
+                "lines": [
+                    {"short_name": "U2", "mode": "u_bahn", "color": "#DA421E"},
+                    {"short_name": "M48", "mode": "bus", "color": None},
+                ],
+            },
+            {
+                "station_id": MOHRENSTRASSE,
+                "name": "U Mohrenstr. (Berlin)",
+                "child_stop_ids": [f"{MOHRENSTRASSE}::1"],
+                "lines": [
+                    {"short_name": "U2", "mode": "u_bahn", "color": "#DA421E"},
+                ],
+            },
+        ],
+    }
+
+
+def test_stations_response_is_gzipped_when_requested(tmp_path: Path) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot", extra_bus_stops=40)
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _get(
+        app,
+        "/api/planner/stations",
+        headers={"Accept-Encoding": "gzip"},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-encoding"] == "gzip"
+    assert len(response.json()["stations"]) == 43
+
+
+@pytest.mark.parametrize("manifest_text", [None, "{broken"])
+def test_stations_maps_missing_or_corrupt_snapshot_to_safe_503(
+    tmp_path: Path,
+    manifest_text: str | None,
+) -> None:
+    gtfs_directory = tmp_path / "GTFS"
+    gtfs_directory.mkdir()
+    manifest_path = tmp_path / "manifest.json"
+    if manifest_text is not None:
+        manifest_path.write_text(manifest_text, encoding="utf-8")
+    app = create_planner_app(gtfs_directory, manifest_path)
+
+    response = _get(app, "/api/planner/stations")
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "snapshot_unavailable"
+    assert str(tmp_path) not in response.text
+
+
+def test_stations_and_station_journeys_share_one_directory_per_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from bvg_radar.planning import api
+
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    manifest_path = gtfs.parent / "manifest.json"
+    builds: list[object] = []
+    real_build = api.build_station_directory
+
+    def counting_build(*args: object, **kwargs: object) -> object:
+        directory = real_build(*args, **kwargs)
+        builds.append(directory)
+        return directory
+
+    monkeypatch.setattr(api, "build_station_directory", counting_build)
+    app = create_planner_app(gtfs, manifest_path)
+
+    assert _get(app, "/api/planner/stations").status_code == 200
+    assert _post(app, "/api/planner/journeys", json=STATION_JOURNEY_REQUEST).status_code == 200
+    assert _get(app, "/api/planner/stations").status_code == 200
+    assert len(builds) == 1
+
+    stops_path = gtfs / "stops.txt"
+    stops_path.write_text(
+        stops_path.read_text(encoding="utf-8").replace("U Mohrenstr.", "U Renamed"),
+        encoding="utf-8",
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["archive_sha256"] = "b" * 64
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    refreshed = _get(app, "/api/planner/stations")
+
+    assert refreshed.status_code == 200
+    assert refreshed.json()["snapshot"]["schedule_hash"] == "b" * 64
+    assert "U Renamed (Berlin)" in {station["name"] for station in refreshed.json()["stations"]}
+    assert len(builds) == 2
+
+
+def test_journeys_by_station_returns_platform_codes_and_path_stops(tmp_path: Path) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/journeys", json=STATION_JOURNEY_REQUEST)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["operation_confirmed"] is False
+    assert [journey["trip_id"] for journey in body["direct_journeys"]] == ["u2-a", "u2-b"]
+    first = body["direct_journeys"][0]
+    assert first["origin_stop_id"] == f"{NOLLENDORFPLATZ}::2"
+    assert first["destination_stop_id"] == f"{ALEXANDERPLATZ}::2"
+    assert first["origin_platform_code"] == "2"
+    assert first["destination_platform_code"] == "2"
+    assert first["route_mode"] == "u_bahn"
+    assert first["route_color"] == "#DA421E"
+    assert first["operation_confirmed"] is False
+    assert first["path_stops"][0]["stop_id"] == first["origin_stop_id"]
+    assert first["path_stops"][-1]["stop_id"] == first["destination_stop_id"]
+    assert first["path_stops"][1] == {
+        "stop_id": f"{MOHRENSTRASSE}::1",
+        "stop_name": "U Mohrenstr. (Berlin)",
+        "lat": 52.5118,
+        "lon": 13.3842,
+        "arrival_time": "08:16:00",
+        "departure_time": "08:16:00",
+    }
+    # The earliest journey is the direct U2 trip, so there is no transfer suggestion.
+    assert body["transfer_suggestion"] is None
+
+
+def test_journeys_accept_a_stop_on_one_side_and_a_station_on_the_other(
+    tmp_path: Path,
+) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+    request = {
+        "origin_stop_id": f"{NOLLENDORFPLATZ}::2",
+        "destination_station_id": ALEXANDERPLATZ,
+        "service_date": "2026-11-03",
+        "departure_after": "08:12:00",
+    }
+
+    response = _post(app, "/api/planner/journeys", json=request)
+
+    assert response.status_code == 200
+    assert [journey["trip_id"] for journey in response.json()["direct_journeys"]] == ["u2-b"]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"destination_station_id": NOLLENDORFPLATZ},
+        {
+            "origin_station_id": None,
+            "origin_stop_id": f"{NOLLENDORFPLATZ}::2",
+            "destination_station_id": NOLLENDORFPLATZ,
+        },
+        {
+            "origin_station_id": None,
+            "origin_stop_id": f"{NOLLENDORFPLATZ}::2",
+            "destination_station_id": None,
+            "destination_stop_id": f"{NOLLENDORFPLATZ}::2",
+        },
+    ],
+)
+def test_journeys_with_overlapping_sides_return_empty_results(
+    tmp_path: Path,
+    overrides: dict[str, object],
+) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+    request = {
+        key: value
+        for key, value in {**STATION_JOURNEY_REQUEST, **overrides}.items()
+        if value is not None
+    }
+
+    response = _post(app, "/api/planner/journeys", json=request)
+
+    assert response.status_code == 200
+    assert response.json()["direct_journeys"] == []
+    assert response.json()["transfer_suggestion"] is None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"origin_stop_id": f"{NOLLENDORFPLATZ}::2"},
+        {"destination_stop_id": f"{ALEXANDERPLATZ}::2"},
+        {"origin_station_id": None},
+        {"destination_station_id": None},
+        {"origin_station_id": "   "},
+    ],
+)
+def test_journeys_rejects_stop_and_station_on_same_side(
+    tmp_path: Path,
+    overrides: dict[str, object],
+) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+    request = {
+        key: value
+        for key, value in {**STATION_JOURNEY_REQUEST, **overrides}.items()
+        if value is not None
+    }
+
+    response = _post(app, "/api/planner/journeys", json=request)
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {"code": "invalid_request", "message": "Invalid request"}
+    }
+
+
+@pytest.mark.parametrize("side", ["origin_station_id", "destination_station_id"])
+def test_journeys_unknown_station_is_404(tmp_path: Path, side: str) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+    request = {**STATION_JOURNEY_REQUEST, side: "de:11000:999999999"}
+
+    response = _post(app, "/api/planner/journeys", json=request)
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "error": {"code": "stop_not_found", "message": "Stop not found"}
+    }
+    assert "999999999" not in response.text
+
+
+def _write_night_snapshot(directory: Path, *, calendar_min_date: str | None = None) -> Path:
+    """Write a snapshot with Monday-only and Tuesday-only night service.
+
+    2026-11-02 is a Monday and 2026-11-03 a Tuesday. Returns the GTFS directory.
+    """
+    gtfs = directory / "GTFS"
+    gtfs.mkdir(parents=True)
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    if calendar_min_date is not None:
+        manifest["calendar_min_date"] = calendar_min_date
+    (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    weekday_flags = dict.fromkeys(
+        ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
+        "0",
+    )
+    _write_rows(
+        gtfs / "calendar.txt",
+        ["service_id", *weekday_flags, "start_date", "end_date"],
+        [
+            {"service_id": "MON", **weekday_flags, "monday": "1", "start_date": "20261015", "end_date": "20261212"},
+            {"service_id": "TUE", **weekday_flags, "tuesday": "1", "start_date": "20261015", "end_date": "20261212"},
+        ],
+    )
+    _write_rows(gtfs / "calendar_dates.txt", ["service_id", "date", "exception_type"], [])
+    _write_rows(
+        gtfs / "routes.txt",
+        ["route_id", "route_short_name", "route_type"],
+        [{"route_id": "N1", "route_short_name": "N1", "route_type": "700"}],
+    )
+    _write_rows(
+        gtfs / "stops.txt",
+        ["stop_id", "stop_name", "location_type", "parent_station", "platform_code"],
+        [
+            {"stop_id": stop_id, "stop_name": name, "location_type": "0", "parent_station": "", "platform_code": ""}
+            for stop_id, name in [
+                ("S1", "Alpha"),
+                ("S3", "Transfer"),
+                ("S4", "Destination"),
+                ("S5", "Alternate"),
+            ]
+        ],
+    )
+    _write_rows(
+        gtfs / "transfers.txt",
+        ["from_stop_id", "to_stop_id", "transfer_type", "min_transfer_time"],
+        [{"from_stop_id": "S3", "to_stop_id": "S3", "transfer_type": "2", "min_transfer_time": "120"}],
+    )
+    trips = [
+        ("night-prev", "MON", [("S1", "24:40:00"), ("S4", "25:00:00")]),
+        ("early-same", "TUE", [("S1", "05:10:00"), ("S4", "05:30:00")]),
+        ("night-same", "TUE", [("S1", "24:40:00"), ("S4", "25:00:00")]),
+        ("xfer-a-prev", "MON", [("S5", "24:45:00"), ("S3", "24:50:00")]),
+        ("xfer-b-prev", "MON", [("S3", "24:55:00"), ("S4", "25:10:00")]),
+        ("xfer-a-same", "TUE", [("S5", "00:35:00"), ("S3", "00:40:00")]),
+        ("xfer-b-same", "TUE", [("S3", "00:50:00"), ("S4", "01:05:00")]),
+    ]
+    _write_rows(
+        gtfs / "trips.txt",
+        ["route_id", "service_id", "trip_id", "trip_headsign", "direction_id"],
+        [
+            {"route_id": "N1", "service_id": service, "trip_id": trip_id, "trip_headsign": "Night", "direction_id": "0"}
+            for trip_id, service, _ in trips
+        ],
+    )
+    _write_rows(
+        gtfs / "stop_times.txt",
+        ["trip_id", "stop_id", "stop_sequence", "arrival_time", "departure_time", "pickup_type", "drop_off_type"],
+        [
+            {
+                "trip_id": trip_id,
+                "stop_id": stop_id,
+                "stop_sequence": str(sequence),
+                "arrival_time": time,
+                "departure_time": time,
+                "pickup_type": "0",
+                "drop_off_type": "0",
+            }
+            for trip_id, _, events in trips
+            for sequence, (stop_id, time) in enumerate(events, start=1)
+        ],
+    )
+    return gtfs
+
+
+NIGHT_REQUEST = {
+    "origin_stop_id": "S1",
+    "destination_stop_id": "S4",
+    "service_date": "2026-11-03",
+    "departure_after": "00:30:00",
+}
+
+
+def _direct_summary(body: dict[str, object]) -> list[tuple[str, str, str]]:
+    return [
+        (journey["trip_id"], journey["service_date"], journey["departure_time"])
+        for journey in body["direct_journeys"]  # type: ignore[union-attr]
+    ]
+
+
+def test_early_morning_search_includes_previous_service_day_night_trips(
+    tmp_path: Path,
+) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/journeys", json=NIGHT_REQUEST)
+
+    assert response.status_code == 200
+    # Ordered by absolute departure: Monday's 24:40 is Tuesday 00:40, before Tuesday 05:10.
+    assert _direct_summary(response.json()) == [
+        ("night-prev", "2026-11-02", "24:40:00"),
+        ("early-same", "2026-11-03", "05:10:00"),
+        ("night-same", "2026-11-03", "24:40:00"),
+    ]
+    assert all(
+        journey["operation_confirmed"] is False
+        for journey in response.json()["direct_journeys"]
+    )
+
+
+def test_night_merge_applies_direct_limit_after_sorting(tmp_path: Path) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(
+        app, "/api/planner/journeys", json={**NIGHT_REQUEST, "direct_limit": 2}
+    )
+
+    assert response.status_code == 200
+    assert _direct_summary(response.json()) == [
+        ("night-prev", "2026-11-02", "24:40:00"),
+        ("early-same", "2026-11-03", "05:10:00"),
+    ]
+
+
+def test_night_merge_is_skipped_when_previous_day_is_out_of_coverage(
+    tmp_path: Path,
+) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot", calendar_min_date="2026-11-03")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/journeys", json=NIGHT_REQUEST)
+
+    assert response.status_code == 200
+    assert _direct_summary(response.json()) == [
+        ("early-same", "2026-11-03", "05:10:00"),
+        ("night-same", "2026-11-03", "24:40:00"),
+    ]
+
+
+def test_night_merge_does_not_apply_from_six_in_the_morning(tmp_path: Path) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(
+        app,
+        "/api/planner/journeys",
+        json={**NIGHT_REQUEST, "service_date": "2026-11-02", "departure_after": "06:00:00"},
+    )
+
+    assert response.status_code == 200
+    assert _direct_summary(response.json()) == [("night-prev", "2026-11-02", "24:40:00")]
+
+
+@pytest.mark.parametrize(
+    ("departure_after", "service_date", "departure_time", "arrival_time"),
+    [
+        # Tuesday's own suggestion arrives at 01:05, before Monday's at 25:10 (01:10).
+        ("00:30:00", "2026-11-03", "00:35:00", "01:05:00"),
+        # Tuesday's first leg has left; only Monday's night service remains.
+        ("00:40:00", "2026-11-02", "24:45:00", "25:10:00"),
+    ],
+)
+def test_night_merge_keeps_the_transfer_suggestion_with_the_earlier_arrival(
+    tmp_path: Path,
+    departure_after: str,
+    service_date: str,
+    departure_time: str,
+    arrival_time: str,
+) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+    request = {
+        **NIGHT_REQUEST,
+        "origin_stop_id": "S5",
+        "departure_after": departure_after,
+    }
+
+    response = _post(app, "/api/planner/journeys", json=request)
+
+    assert response.status_code == 200
+    suggestion = response.json()["transfer_suggestion"]
+    assert suggestion is not None
+    assert suggestion["service_date"] == service_date
+    assert suggestion["departure_time"] == departure_time
+    assert suggestion["arrival_time"] == arrival_time
+    assert len(suggestion["legs"]) == 2
+
+
+def test_night_merge_hides_a_single_leg_earliest_journey(tmp_path: Path) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/journeys", json=NIGHT_REQUEST)
+
+    # Monday's direct night trip is the earliest arrival, so there is no suggestion.
+    assert response.json()["transfer_suggestion"] is None
+
+
+def test_night_merge_orders_by_real_instant_across_the_autumn_clock_change() -> None:
+    from datetime import date, datetime, timezone
+
+    from bvg_radar.planning.api import _absolute_time
+
+    # Service day 2026-10-25 is 25 h long: its 00:00:00 is noon minus 12 h,
+    # i.e. 23:00 UTC on the 24th, one hour after the 24th's 24:00:00.
+    assert _absolute_time(date(2026, 10, 25), "00:00:00") == datetime(
+        2026, 10, 24, 23, tzinfo=timezone.utc
+    )
+    assert _absolute_time(date(2026, 10, 24), "24:40:00") < _absolute_time(
+        date(2026, 10, 25), "00:10:00"
+    )

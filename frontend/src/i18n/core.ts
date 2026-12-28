@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext } from 'react'
 
 import { de } from './messages/de'
 import { en, type MessageKey } from './messages/en'
@@ -34,7 +34,7 @@ export function createTranslator(locale: Locale): Translator {
 }
 
 // Storage can be blocked by the browser; the site then works without remembering the choice.
-function readStoredLocale(): Locale | undefined {
+export function readStoredLocale(): Locale | undefined {
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
     return stored === 'en' || stored === 'de' || stored === 'pt' ? stored : undefined
@@ -43,7 +43,7 @@ function readStoredLocale(): Locale | undefined {
   }
 }
 
-function storeLocale(locale: Locale): void {
+export function storeLocale(locale: Locale): void {
   try {
     localStorage.setItem(STORAGE_KEY, locale)
   } catch {
@@ -52,35 +52,11 @@ function storeLocale(locale: Locale): void {
 }
 
 // Without a provider the site is in English and cannot change language.
-const I18nContext = createContext<I18nValue>({
+export const I18nContext = createContext<I18nValue>({
   t: createTranslator('en'),
   locale: 'en',
   setLocale: () => {},
 })
-
-export function I18nProvider({ locale: initialLocale, children }: { locale?: Locale; children: ReactNode }) {
-  const [locale, setLocale] = useState<Locale>(
-    () => initialLocale ?? readStoredLocale() ?? resolveLocale(navigator.language),
-  )
-
-  useLayoutEffect(() => {
-    document.documentElement.lang = locale
-  }, [locale])
-
-  const value = useMemo<I18nValue>(
-    () => ({
-      t: createTranslator(locale),
-      locale,
-      setLocale(next) {
-        storeLocale(next)
-        setLocale(next)
-      },
-    }),
-    [locale],
-  )
-
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
-}
 
 export function useI18n(): I18nValue {
   return useContext(I18nContext)

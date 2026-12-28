@@ -26,11 +26,11 @@ function optionName(station: Station): string {
   return [station.name, ...orderedLines(station.lines).map((line) => line.short_name)].join(', ')
 }
 
-function LineChips({ id, lines }: { id?: string; lines: StationLine[] }) {
+function LineChips({ lines }: { lines: StationLine[] }) {
   const ordered = orderedLines(lines)
   const extra = ordered.length - MAX_CHIPS
   return (
-    <span id={id} className="planner-chips">
+    <span className="planner-chips">
       {ordered.slice(0, MAX_CHIPS).map((line, index) => (
         <LineChip key={`${line.short_name}-${index}`} name={line.short_name} mode={line.mode} color={line.color} />
       ))}
@@ -43,9 +43,12 @@ function LineChips({ id, lines }: { id?: string; lines: StationLine[] }) {
  * Station combobox. The typed text only filters the list: a station is chosen
  * through `onSelect` alone, and leaving the field restores the chosen name.
  */
-export function StationField({ label, stations, selected, onSelect }: {
+export function StationField({ label, stations, failed = false, selected, onSelect }: {
   label: string
+  /** Null until the first list arrives. */
   stations: Station[] | null
+  /** The last attempt to load the list failed. */
+  failed?: boolean
   selected: Station | undefined
   onSelect(station: Station): void
 }) {
@@ -63,12 +66,16 @@ export function StationField({ label, stations, selected, onSelect }: {
     () => (open && stations !== null ? searchStations(stations, query ?? '') : []),
     [open, stations, query],
   )
-  const activeIndex = results.findIndex((station) => station.station_id === activeId)
+  // Typed text highlights its best match, so Enter picks a real station; derived, so it
+  // also applies to text typed before the list arrived.
+  const typed = query !== null && normalizeStationName(query) !== ''
+  const highlightedId = activeId ?? (typed ? results[0]?.station_id : undefined)
+  const activeIndex = results.findIndex((station) => station.station_id === highlightedId)
   const activeOptionId = activeIndex < 0 ? undefined : `${listId}-${activeIndex}`
   const expanded = results.length > 0
 
   let status = ''
-  if (open && stations === null) status = t('stationsUnavailable')
+  if (open && stations === null) status = t(failed ? 'stationsUnavailable' : 'loadingStations')
   else if (open && !expanded) status = t('noStationMatch')
 
   // Once closed, select the shown name again so the next typing replaces it.
@@ -78,7 +85,7 @@ export function StationField({ label, stations, selected, onSelect }: {
 
   useEffect(() => {
     if (activeOptionId) document.getElementById(activeOptionId)?.scrollIntoView?.({ block: 'nearest' })
-  }, [activeOptionId])
+  }, [activeOptionId, results])
 
   const close = () => {
     setOpen(false)
@@ -122,9 +129,7 @@ export function StationField({ label, stations, selected, onSelect }: {
   const onType = (text: string) => {
     setOpen(true)
     setQuery(text)
-    // Typed text highlights its best match, so Enter picks a real station.
-    const best = stations !== null && normalizeStationName(text) !== '' ? searchStations(stations, text, 1)[0] : undefined
-    setActiveId(best?.station_id ?? null)
+    setActiveId(null)
   }
 
   return (
@@ -178,7 +183,17 @@ export function StationField({ label, stations, selected, onSelect }: {
           <p className="planner-popup-status" role="status">{status}</p>
         </div>
       </div>
-      {selected && query === null && <LineChips id={linesId} lines={selected.lines} />}
+      {selected && query === null && (
+        <>
+          <span aria-hidden="true">
+            <LineChips lines={selected.lines} />
+          </span>
+          {/* The chips have no separators and stop at six, so the description is its own text. */}
+          <span id={linesId} hidden>
+            {orderedLines(selected.lines).map((line) => line.short_name).join(', ')}
+          </span>
+        </>
+      )}
     </div>
   )
 }

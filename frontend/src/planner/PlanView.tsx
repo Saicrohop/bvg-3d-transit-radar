@@ -1,0 +1,292 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+
+import { useI18n, type MessageKey } from '../i18n'
+import { berlinNow } from './berlinTime'
+import { DepartureChooser, type DepartureChoice } from './DepartureChooser'
+import type { JourneyItem } from './journeyFormat'
+import { JourneyList } from './JourneyList'
+import { PlannerApiError, type PlannerClient } from './plannerClient'
+import './planner.css'
+import { StationField } from './StationField'
+import { StopTimeline } from './StopTimeline'
+import type { JourneySearchResponse, Station, StationJourneySearchRequest } from './types'
+import { useNow } from './useNow'
+import type { useStations } from './useStations'
+
+type SearchError = { key: MessageKey; withCoverageDate: boolean; retryable: boolean }
+type SearchResult = { response: JourneySearchResponse; serviceDate: string; departureAfter: string }
+
+const DIRECT_LIMIT = 5
+/** After this long the search says that it may take a while and offers to cancel. */
+const SLOW_SEARCH_MS = 5_000
+/** Below this width the detail sits under the list (see planner.css). */
+const ONE_COLUMN_QUERY = '(max-width: 899px)'
+
+function errorCode(error: unknown): string | null {
+  return error instanceof PlannerApiError ? error.code : null
+}
+
+function searchError(error: unknown): SearchError {
+  switch (errorCode(error)) {
+    case 'service_date_out_of_coverage':
+      return { key: 'outOfCoverage', withCoverageDate: true, retryable: false }
+    case 'network_unavailable':
+      return { key: 'plannerUnavailable', withCoverageDate: false, retryable: true }
+    case 'unsupported_frequency_service':
+      return { key: 'unsupportedService', withCoverageDate: false, retryable: false }
+    case 'snapshot_unavailable':
+      return { key: 'scheduleUnavailable', withCoverageDate: false, retryable: false }
+    default:
+      // internal_error, invalid_response, request_failed, invalid_request, stop_not_found, unknown codes.
+      return { key: 'searchFailed', withCoverageDate: false, retryable: true }
+  }
+}
+
+/** "Now" is resolved in Europe/Berlin at the moment of searching. */
+function resolveDeparture(choice: DepartureChoice): { serviceDate: string; departureAfter: string } {
+  const { serviceDate, time } = choice.kind === 'now' ? berlinNow(new Date()) : choice
+  return { serviceDate, departureAfter: `${time}:00` }
+}
+
+function formatDay(instant: Date, locale: string, timeZone: string): string {
+  return new Intl.DateTimeFormat(locale, { timeZone, day: 'numeric', month: 'long', year: 'numeric' }).format(instant)
+}
+
+export function PlanView({ client, stations, active }: {
+  client: Pick<PlannerClient, 'planStationJourneys'>
+  stations: ReturnType<typeof useStations>
+  /** False while another area of the site is shown; a running search carries on. */
+  active: boolean
+}) {
+  const { t, locale } = useI18n()
+  const now = useNow()
+  const [origin, setOrigin] = useState<Station | undefined>()
+  const [destination, setDestination] = useState<Station | undefined>()
+  const [departure, setDeparture] = useState<DepartureChoice>({ kind: 'now' })
+  const [searching, setSearching] = useState(false)
+  const [slow, setSlow] = useState(false)
+  const [result, setResult] = useState<SearchResult | null>(null)
+  const [error, setError] = useState<SearchError | null>(null)
+  const [selected, setSelected] = useState<JourneyItem | null>(null)
+  const requestSeq = useRef(0)
+  const request = useRef<AbortController | null>(null)
+  const detailRef = useRef<HTMLDivElement>(null)
+
+  const { list, reload } = stations
+  const coverage = useMemo(
+    () => (list ? { min: list.snapshot.calendar_min_date, max: list.snapshot.calendar_max_date } : null),
+    [list],
+  )
+
+  /** Stops the running search, if any; whatever it still answers is ignored. */
+  const abortSearch = () => {
+    requestSeq.current += 1
+    request.current?.abort()
+    setSearching(false)
+    setSlow(false)
+  }
+
+  /** Any change to the form supersedes the search and clears what is shown. */
+  const invalidate = () => {
+    abortSearch()
+    setResult(null)
+    setError(null)
+    setSelected(null)
+  }
+
+  // A reloaded schedule may no longer cover the chosen day.
+  const chosenDay = departure.kind === 'at' ? departure.serviceDate : null
+  const dayDropped = chosenDay !== null && coverage !== null && (chosenDay < coverage.min || chosenDay > coverage.max)
+  useEffect(() => {
+    if (!dayDropped) return
+    invalidate()
+    setDeparture({ kind: 'now' })
+  }, [dayDropped])
+
+  useEffect(
+    () => () => {
+      requestSeq.current += 1
+      request.current?.abort()
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (!searching) return
+    const timer = setTimeout(() => setSlow(true), SLOW_SEARCH_MS)
+    return () => clearTimeout(timer)
+  }, [searching])
+
+  // In one column the detail is below the list, so bring it to the reader.
+  useEffect(() => {
+    const detail = detailRef.current
+    if (!selected || !detail || !window.matchMedia?.(ONE_COLUMN_QUERY).matches) return
+    detail.focus({ preventScroll: true })
+    detail.scrollIntoView?.({ block: 'start' })
+  }, [selected])
+
+  const today = berlinNow(now).serviceDate
+  const nowOutOfCoverage =
+    departure.kind === 'now' && coverage !== null && (today < coverage.min || today > coverage.max)
+  const sameStation = origin !== undefined && origin.station_id === destination?.station_id
+  const canSearch =
+    !searching && !nowOutOfCoverage && !sameStation
+    && coverage !== null && origin !== undefined && destination !== undefined
+
+  const search = async () => {
+    if (!canSearch) return
+    const { serviceDate, departureAfter } = resolveDeparture(departure)
+    const body: StationJourneySearchRequest = {
+      origin_station_id: origin.station_id,
+      destination_station_id: destination.station_id,
+      service_date: serviceDate,
+      departure_after: departureAfter,
+      direct_limit: DIRECT_LIMIT,
+    }
+    invalidate()
+    const sequence = requestSeq.current
+    const controller = new AbortController()
+    request.current = controller
+    setSearching(true)
+    try {
+      const response = await client.planStationJourneys(body, controller.signal)
+      if (requestSeq.current !== sequence) return
+      setResult({ response, serviceDate, departureAfter })
+      // The journey came from another schedule than the station list: refresh the list.
+      if (response.snapshot.schedule_hash !== list?.snapshot.schedule_hash) reload()
+    } catch (caught) {
+      // A cancelled or superseded search also rejects; it is not an error.
+      if (requestSeq.current !== sequence) return
+      setError(searchError(caught))
+      // A station the server no longer knows means the station list is stale.
+      if (errorCode(caught) === 'stop_not_found') reload()
+    }
+    setSearching(false)
+    setSlow(false)
+  }
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault()
+    void search()
+  }
+
+  const swap = () => {
+    invalidate()
+    setOrigin(destination)
+    setDestination(origin)
+  }
+
+  const snapshot = result?.response.snapshot ?? list?.snapshot
+  const downloadedAt = snapshot ? new Date(snapshot.downloaded_at) : null
+  const scheduleDate =
+    downloadedAt && !Number.isNaN(downloadedAt.getTime())
+      ? formatDay(downloadedAt, locale, 'Europe/Berlin')
+      : snapshot?.downloaded_at.slice(0, 10)
+  const coverageEnd = coverage ? formatDay(new Date(`${coverage.max}T12:00:00Z`), locale, 'UTC') : ''
+  const fieldProps = { stations: list?.stations ?? null, failed: stations.error !== null }
+
+  return (
+    <section className="planner planner-view" hidden={!active}>
+      <div className="planner-columns">
+        <div className="planner-column">
+          {list === null && stations.error && (
+            <div className="planner-problem">
+              <p role="alert">{t(stations.error)}</p>
+              <button type="button" className="planner-choice" onClick={reload}>{t('retry')}</button>
+            </div>
+          )}
+
+          <form className="planner-form" onSubmit={onSubmit}>
+            <div className="planner-route">
+              <div className="planner-route-fields">
+                <StationField
+                  {...fieldProps}
+                  label={t('from')}
+                  selected={origin}
+                  onSelect={(station) => {
+                    invalidate()
+                    setOrigin(station)
+                  }}
+                />
+                <StationField
+                  {...fieldProps}
+                  label={t('to')}
+                  selected={destination}
+                  onSelect={(station) => {
+                    invalidate()
+                    setDestination(station)
+                  }}
+                />
+              </div>
+              <button type="button" className="planner-choice planner-swap" aria-label={t('swap')} title={t('swap')} onClick={swap}>
+                ⇅
+              </button>
+            </div>
+
+            {coverage && (
+              <DepartureChooser
+                coverage={coverage}
+                value={departure}
+                onChange={(choice) => {
+                  invalidate()
+                  setDeparture(choice)
+                }}
+                now={now}
+              />
+            )}
+
+            {nowOutOfCoverage && (
+              <div className="planner-problem">
+                <p role="alert">{t('nowOutOfCoverage', { date: coverageEnd })}</p>
+                {/* The planner may have a newer schedule by now. */}
+                <button type="button" className="planner-choice" onClick={reload}>{t('retry')}</button>
+              </div>
+            )}
+            {sameStation && <p className="planner-message">{t('sameStation')}</p>}
+
+            <button type="submit" className="planner-submit" disabled={!canSearch}>
+              {searching ? t('searching') : t('findJourneys')}
+            </button>
+          </form>
+
+          <div className="planner-progress">
+            <p className="planner-message" role="status">{slow ? t('slowSearch') : ''}</p>
+            {slow && (
+              <button type="button" className="planner-choice" onClick={abortSearch}>{t('cancel')}</button>
+            )}
+          </div>
+
+          {error && (
+            <div className="planner-problem">
+              <p role="alert">{t(error.key, error.withCoverageDate ? { date: coverageEnd } : undefined)}</p>
+              {error.retryable && (
+                <button type="button" className="planner-choice" onClick={() => void search()}>{t('retry')}</button>
+              )}
+            </div>
+          )}
+
+          {result && (
+            <JourneyList
+              response={result.response}
+              now={now}
+              searchedServiceDate={result.serviceDate}
+              searchedDepartureAfter={result.departureAfter}
+              selected={selected}
+              onSelect={setSelected}
+            />
+          )}
+        </div>
+
+        <div ref={detailRef} className="planner-column planner-detail" tabIndex={-1}>
+          {selected ? <StopTimeline item={selected} /> : <p className="planner-message">{t('chooseJourney')}</p>}
+        </div>
+      </div>
+
+      {/* Outside the scrolling columns, so the warning stays visible however long the results are. */}
+      <footer className="planner-footer">
+        <p>{t('scheduleNotice')}</p>
+        {snapshot && <p className="planner-footer-date">{t('snapshotLine', { date: scheduleDate ?? '' })}</p>}
+      </footer>
+    </section>
+  )
+}

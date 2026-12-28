@@ -23,6 +23,7 @@ export const en = {
 
   // Station picker
   searchStation: 'Search for a station',
+  loadingStations: 'Loading stations…',
   noStationMatch: 'No station matches your search.',
   stationsUnavailable: 'The station list is not available right now.',
 

@@ -1,0 +1,216 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { I18nProvider, type Locale } from '../i18n'
+import type { JourneyItem } from './journeyFormat'
+import { JourneyList } from './JourneyList'
+import type { JourneySearchResponse, ScheduledJourney, TransferSuggestion } from './types'
+
+// 2026-12-11 21:45 Berlin (UTC+1)
+const NOW = new Date('2026-12-11T20:45:00Z')
+
+const journey = (over: Partial<ScheduledJourney> = {}): ScheduledJourney => ({
+  trip_id: 't1',
+  route_id: 'r1',
+  route_short_name: 'U2',
+  trip_headsign: 'Pankow',
+  direction_id: 0,
+  service_date: '2026-12-11',
+  origin_stop_id: 'a',
+  origin_stop_name: 'A',
+  origin_platform_code: '2',
+  destination_stop_id: 'b',
+  destination_stop_name: 'B',
+  departure_time: '21:48:00',
+  arrival_time: '22:04:00',
+  duration_seconds: 960,
+  route_mode: 'u_bahn',
+  route_color: null,
+  path_stops: [],
+  operation_confirmed: false,
+  ...over,
+})
+
+const leg = (name: string) => ({
+  trip_id: name,
+  route_id: name,
+  route_short_name: name,
+  trip_headsign: null,
+  from_stop_id: 'a',
+  from_stop_name: 'A',
+  to_stop_id: 'b',
+  to_stop_name: 'B',
+  departure_time: '21:50:00',
+  arrival_time: '22:10:00',
+  duration_seconds: 1200,
+  route_mode: 'u_bahn' as const,
+  route_color: null,
+  path_stops: [],
+})
+
+const suggestion = (legs: string[]): TransferSuggestion => ({
+  service_date: '2026-12-11',
+  departure_time: '21:50:00',
+  arrival_time: '22:40:00',
+  duration_seconds: 3000,
+  legs: legs.map(leg),
+  transfers: [],
+  operation_confirmed: false,
+})
+
+const response = (over: Partial<JourneySearchResponse> = {}): JourneySearchResponse => ({
+  snapshot: {
+    schedule_hash: 'abcdef0123456789',
+    downloaded_at: '2026-10-18T10:00:00Z',
+    calendar_min_date: '2026-10-01',
+    calendar_max_date: '2026-12-12',
+  },
+  operation_confirmed: false,
+  operation_message: '',
+  direct_journeys: [journey()],
+  transfer_suggestion: null,
+  ...over,
+})
+
+function renderList(r: JourneySearchResponse, {
+  locale = 'en' as Locale, now = NOW, departureAfter = '21:45:00', selected = null as JourneyItem | null,
+} = {}) {
+  const onSelect = vi.fn()
+  const view = render(
+    <I18nProvider locale={locale}>
+      <JourneyList
+        response={r}
+        now={now}
+        searchedServiceDate="2026-12-11"
+        searchedDepartureAfter={departureAfter}
+        selected={selected}
+        onSelect={onSelect}
+      />
+    </I18nProvider>,
+  )
+  return { onSelect, ...view }
+}
+
+const cards = () => screen.queryAllByRole('button')
+const labels = () => cards().map((card) => card.getAttribute('aria-label'))
+
+afterEach(cleanup)
+
+describe('JourneyList', () => {
+  it('shows the line, destination, countdown, times, duration and platform', () => {
+    renderList(response())
+
+    expect(cards()[0].textContent).toBe('U2→ Pankowin 3 min21:48 → 22:04 · 16 min · Platform 2')
+    expect(labels()).toEqual(['U2, Pankow, 21:48 → 22:04, 16 min, Platform 2, departs in 3 minutes, scheduled time'])
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Direct journeys')
+  })
+
+  it('marks departed journeys and keeps them', () => {
+    renderList(response({ direct_journeys: [journey({ departure_time: '21:30:00' })] }))
+
+    expect(screen.getByText('departed (scheduled)')).toBeTruthy()
+    expect(cards()[0].classList.contains('planner-card-departed')).toBe(true)
+  })
+
+  it('shows no countdown for another day and marks it +1', () => {
+    renderList(response({ direct_journeys: [journey({ service_date: '2026-12-12' })] }))
+
+    expect(cards()[0].textContent).toContain('21:48 +1 → 22:04 +1')
+    expect(cards()[0].textContent).not.toMatch(/in \d+ min|departed/)
+  })
+
+  it.each([
+    ['a single-leg suggestion', suggestion(['U2'])],
+    ['no suggestion', null],
+  ])('says nothing about transfers next to direct journeys when there is %s', (_, transfer) => {
+    const { container } = renderList(response({ transfer_suggestion: transfer }))
+
+    expect(cards()).toHaveLength(1)
+    expect(container.textContent).not.toMatch(/transfer/i)
+  })
+
+  it('shows one suggestion with a transfer after the direct journeys and selects it', () => {
+    const s = suggestion(['U2', 'U6'])
+    const { onSelect } = renderList(response({ transfer_suggestion: s }))
+
+    expect(screen.getAllByRole('heading').map((heading) => heading.textContent))
+      .toEqual(['Direct journeys', 'One suggestion with a transfer, not a complete list'])
+    fireEvent.click(screen.getByRole('button', { name: /^U2, U6/ }))
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'transfer', suggestion: s, searchedServiceDate: '2026-12-11' },
+    )
+  })
+
+  it('selects a direct journey and shows which card is selected', () => {
+    const first = journey()
+    const second = journey({ trip_id: 't2', departure_time: '21:55:00' })
+    const r = response({ direct_journeys: [first, second] })
+    const { onSelect } = renderList(r, { selected: { kind: 'direct', journey: second } })
+
+    expect(cards().map((card) => card.getAttribute('aria-pressed'))).toEqual(['false', 'true'])
+    fireEvent.click(cards()[0])
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'direct', journey: first, searchedServiceDate: '2026-12-11' },
+    )
+  })
+
+  it('says so when there is only a suggestion with a transfer', () => {
+    renderList(response({ direct_journeys: [], transfer_suggestion: suggestion(['U2', 'U6']) }))
+
+    expect(screen.getByRole('heading').textContent).toBe('No direct journey. One suggestion with a transfer:')
+    expect(cards()).toHaveLength(1)
+  })
+
+  it('names the searched time when there is nothing, without claiming there is no route', () => {
+    renderList(response({ direct_journeys: [] }), { departureAfter: '18:30:00' })
+
+    expect(screen.getByText(
+      'No direct journey after 18:30, and no transfer suggestion arriving within 4 hours. '
+        + 'This does not mean there is no route or that a service is cancelled.',
+    )).toBeTruthy()
+    expect(cards()).toHaveLength(0)
+  })
+
+  it('sorts by absolute departure and counts down a night trip of the previous service date', () => {
+    // 00:30 Berlin on 2026-12-11: the 2026-12-10 trip at 24:40 leaves before 05:10.
+    renderList(
+      response({
+        direct_journeys: [
+          journey({ trip_id: 'early', trip_headsign: 'Early', departure_time: '05:10:00', arrival_time: '05:30:00' }),
+          journey({
+            trip_id: 'night', trip_headsign: 'Night', service_date: '2026-12-10',
+            departure_time: '24:40:00', arrival_time: '25:00:00',
+          }),
+        ],
+      }),
+      { now: new Date('2026-12-10T23:30:00Z'), departureAfter: '00:30:00' },
+    )
+
+    expect(labels()[0]).toContain('Night, 00:40 → 01:00,')
+    expect(labels()[0]).toContain('departs in 10 minutes')
+    expect(labels()[1]).toContain('Early')
+  })
+
+  it('names the mode when a line has no short name', () => {
+    renderList(response({ direct_journeys: [journey({ route_short_name: null, route_mode: 'tram' })] }), { locale: 'de' })
+
+    expect(cards()[0].querySelector('.planner-chip')?.textContent).toBe('Tram')
+  })
+
+  it.each([
+    ['de', 'u_bahn', 'Gleis 2'],
+    ['de', 's_bahn', 'Gleis 2'],
+    ['de', 'regional', 'Gleis 2'],
+    ['de', 'bus', 'Steig 2'],
+    ['de', 'tram', 'Steig 2'],
+    ['de', 'ferry', 'Steig 2'],
+    ['de', 'other', 'Steig 2'],
+    ['en', 'bus', 'Platform 2'],
+    ['pt', 'bus', 'Plataforma 2'],
+  ] as const)('uses the %s platform word for %s', (locale, mode, word) => {
+    renderList(response({ direct_journeys: [journey({ route_mode: mode })] }), { locale })
+
+    expect(cards()[0].textContent?.endsWith(`· ${word}`)).toBe(true)
+  })
+})

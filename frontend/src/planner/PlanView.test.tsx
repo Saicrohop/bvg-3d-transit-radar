@@ -1,0 +1,446 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { I18nProvider, type Locale } from '../i18n'
+import { PlannerApiError, type PlannerClient } from './plannerClient'
+import { PlanView } from './PlanView'
+import { directJourneyFixture } from './testFixtures'
+import type { JourneySearchResponse, Station, StationListResponse } from './types'
+import type { useStations } from './useStations'
+
+// 08:00 in Berlin (CET) on a day inside the fixture coverage 2026-10-15..2026-12-12.
+const IN_COVERAGE_NOW = new Date('2026-11-03T07:00:00Z')
+const NOTICE = 'A departure is scheduled, but we cannot confirm the service is running.'
+const SCHEDULE_DATE = 'Schedule from October 18, 2026'
+const UNAVAILABLE = 'The journey planner is not running. Start it on this computer; it takes about a minute to get ready.'
+const FAILED = 'The planner could not answer this search. Try again.'
+const SLOW = 'Still searching. Remote stops can take more than a minute.'
+
+const station = (station_id: string, name: string): Station => ({
+  station_id, name, child_stop_ids: [], lines: [{ short_name: 'U2', mode: 'u_bahn', color: null }],
+})
+const NOLLENDORF = station('de:nollen', 'U Nollendorfplatz (Berlin)')
+const ALEX = station('de:alex', 'S+U Alexanderplatz Bhf (Berlin)')
+const ZOO = station('de:zoo', 'S+U Zoologischer Garten Bhf (Berlin)')
+
+const stationList = (snapshot: Partial<StationListResponse['snapshot']> = {}): StationListResponse => ({
+  snapshot: { ...directJourneyFixture.snapshot, ...snapshot },
+  stations: [ALEX, NOLLENDORF, ZOO],
+})
+
+type Stations = ReturnType<typeof useStations>
+type Plan = PlannerClient['planStationJourneys']
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function setup({ stations = {} as Partial<Stations>, locale = 'en' as Locale } = {}) {
+  const client = { planStationJourneys: vi.fn<Plan>().mockResolvedValue(directJourneyFixture) }
+  const state: Stations = { list: stationList(), error: null, reload: vi.fn(), ...stations }
+  const view = (next: Stations, active: boolean) => (
+    <I18nProvider locale={locale}>
+      <PlanView client={client} stations={next} active={active} />
+    </I18nProvider>
+  )
+  const rendered = render(view(state, true))
+  return {
+    client,
+    reload: state.reload,
+    update: (next: Partial<Stations>, active = true) => rendered.rerender(view({ ...state, ...next }, active)),
+    ...rendered,
+  }
+}
+
+const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
+const find = () => button('Find journeys')
+const click = (name: string | RegExp) => fireEvent.click(button(name))
+const card = () => button(/^U2, S\+U Alexanderplatz/)
+const cardOrNull = () => screen.queryByRole('button', { name: /^U2, S\+U Alexanderplatz/ })
+
+function pick(field: 'From' | 'To', chosen: Station) {
+  const input = screen.getByRole('combobox', { name: field })
+  fireEvent.click(input)
+  fireEvent.change(input, { target: { value: chosen.name } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+}
+
+function chooseRoute(origin = NOLLENDORF, destination = ALEX) {
+  pick('From', origin)
+  pick('To', destination)
+}
+
+const settle = () => act(async () => {})
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+async function search() {
+  fireEvent.click(find())
+  await settle()
+}
+
+function expectNotice() {
+  expect(screen.getByText(NOTICE)).toBeTruthy()
+  expect(screen.getByText(SCHEDULE_DATE)).toBeTruthy()
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(IN_COVERAGE_NOW)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('PlanView', () => {
+  it('plans a station journey for "Now" in Berlin at the moment of searching', async () => {
+    const { client } = setup()
+    chooseRoute()
+    // The clock moved on since the last tick of the screen.
+    vi.setSystemTime(new Date('2026-11-03T07:07:12Z'))
+    await search()
+
+    expect(client.planStationJourneys).toHaveBeenCalledExactlyOnceWith(
+      {
+        origin_station_id: NOLLENDORF.station_id,
+        destination_station_id: ALEX.station_id,
+        service_date: '2026-11-03',
+        departure_after: '08:07:00',
+        direct_limit: 5,
+      },
+      expect.any(AbortSignal),
+    )
+    expect(card()).toBeTruthy()
+  })
+
+  it('sends the chosen day and time for "Other time"', async () => {
+    const { client } = setup()
+    chooseRoute()
+    click('Other time')
+    fireEvent.click(screen.getByRole('radio', { name: 'Tomorrow' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Hour' }), { target: { value: '17' } })
+    await search()
+
+    expect(client.planStationJourneys.mock.calls[0][0])
+      .toMatchObject({ service_date: '2026-11-04', departure_after: '17:00:00' })
+  })
+
+  it('keeps search disabled until two different stations are chosen', () => {
+    setup()
+    expect(find().disabled).toBe(true)
+    chooseRoute(NOLLENDORF, NOLLENDORF)
+    expect(find().disabled).toBe(true)
+    expect(screen.getByText('Choose two different stations.')).toBeTruthy()
+
+    pick('To', ALEX)
+
+    expect(find().disabled).toBe(false)
+    expect(screen.queryByText('Choose two different stations.')).toBeNull()
+  })
+
+  it('keeps the notice and the schedule date visible before, after and on failure', async () => {
+    const { client } = setup()
+    expectNotice()
+    chooseRoute()
+    await search()
+    expectNotice()
+
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError('internal_error', 'server text', 500))
+    await search()
+
+    expect(screen.getByRole('alert').textContent).toBe(FAILED)
+    expectNotice()
+  })
+
+  it('shows the notice alone while the schedule is not loaded', () => {
+    const { container } = setup({ stations: { list: null } })
+
+    expect(screen.getByText(NOTICE)).toBeTruthy()
+    expect(container.textContent).not.toContain('Schedule from')
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByRole('combobox', { name: 'From' }))
+    expect(screen.getAllByRole('status').map((status) => status.textContent)).toContain('Loading stations…')
+  })
+
+  it('shows a station-list failure with a retry', () => {
+    const { reload } = setup({ stations: { list: null, error: 'plannerUnavailable' } })
+
+    expect(screen.getByRole('alert').textContent).toBe(UNAVAILABLE)
+    click('Try again')
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it('shows a transfer suggestion, chooses it and lists its stops', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockResolvedValueOnce({
+      ...directJourneyFixture,
+      direct_journeys: [],
+      transfer_suggestion: (await import('./testFixtures')).twoLegSuggestionFixture,
+    })
+    chooseRoute()
+    await search()
+
+    click(/^U2, S1/)
+
+    expect(screen.getByText('Transfer at S+U Potsdamer Platz')).toBeTruthy()
+  })
+
+  it('asks for a choice, then shows the stops of the chosen journey', async () => {
+    setup()
+    const hint = 'Choose a journey to see its stops and map.'
+    expect(screen.getByText(hint)).toBeTruthy()
+    chooseRoute()
+    await search()
+    expect(screen.queryByRole('listitem', { name: /Nollendorfplatz/ })).toBeNull()
+
+    fireEvent.click(card())
+
+    expect(screen.queryByText(hint)).toBeNull()
+    expect(card().getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('U Nollendorfplatz (Berlin)', { selector: '.planner-stop-name' })).toBeTruthy()
+
+    // A new result starts without a selection.
+    await search()
+    expect(screen.getByText(hint)).toBeTruthy()
+    expect(card().getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it.each([
+    ['narrow', true],
+    ['wide', false],
+  ])('on a %s screen moves to the detail: %s', async (_, narrow) => {
+    const matchMedia = vi.fn(() => ({ matches: narrow }))
+    vi.stubGlobal('matchMedia', matchMedia)
+    const scrolled: Element[] = []
+    Element.prototype.scrollIntoView = function () { scrolled.push(this) }
+    try {
+      const { container } = setup()
+      chooseRoute()
+      await search()
+      scrolled.length = 0
+      card().focus()
+
+      fireEvent.click(card())
+
+      const detail = container.querySelector('.planner-detail')
+      expect(matchMedia).toHaveBeenCalledWith('(max-width: 899px)')
+      expect(document.activeElement).toBe(narrow ? detail : card())
+      expect(scrolled).toEqual(narrow ? [detail] : [])
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
+  })
+
+  it('announces a slow search after 5 seconds and cancels it, ignoring the late answer', async () => {
+    const { client } = setup()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    chooseRoute()
+    await search()
+    expect(button('Searching…').disabled).toBe(true)
+    await wait(4_999)
+    expect(screen.queryByText(SLOW)).toBeNull()
+    await wait(1)
+    expect(screen.getByText(SLOW)).toBeTruthy()
+
+    click('Cancel')
+
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(true)
+    expect(find().disabled).toBe(false)
+    expect(screen.queryByText(SLOW)).toBeNull()
+    await act(async () => pending.resolve(directJourneyFixture))
+    expect(cardOrNull()).toBeNull()
+  })
+
+  it.each([
+    ['origin', () => pick('From', ZOO)],
+    ['destination', () => pick('To', ZOO)],
+    ['departure', () => click('Other time')],
+    ['order', () => click('Swap origin and destination')],
+  ])('aborts a running search without an error when the %s changes', async (_, change) => {
+    const { client } = setup()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    chooseRoute()
+    await search()
+
+    change()
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(true)
+    await act(async () => pending.reject(new PlannerApiError('network_unavailable', 'aborted', 0)))
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(find().disabled).toBe(false)
+  })
+
+  it('clears the results and the selection when a field changes, and swaps the stations', async () => {
+    const { client } = setup()
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+
+    click('Swap origin and destination')
+
+    expect(cardOrNull()).toBeNull()
+    expect(screen.getByText('Choose a journey to see its stops and map.')).toBeTruthy()
+    await search()
+    expect(client.planStationJourneys.mock.calls[1][0]).toMatchObject({
+      origin_station_id: ALEX.station_id,
+      destination_station_id: NOLLENDORF.station_id,
+    })
+  })
+
+  it('aborts a running search when it is unmounted', async () => {
+    const { client, unmount } = setup()
+    client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
+    chooseRoute()
+    await search()
+
+    unmount()
+
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(true)
+  })
+
+  it('is hidden while inactive but keeps the running search and its result', async () => {
+    const { client, update, container } = setup()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    chooseRoute()
+    await search()
+
+    update({}, false)
+    expect(container.querySelector<HTMLElement>('.planner-view')?.hidden).toBe(true)
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(false)
+    await act(async () => pending.resolve(directJourneyFixture))
+    update({}, true)
+
+    expect(card()).toBeTruthy()
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['service_date_out_of_coverage', 'The schedule available runs until December 12, 2026. It needs an update before you can search this date.', false],
+    ['unsupported_frequency_service', 'This service has no fixed timetable and cannot be planned here.', false],
+    ['snapshot_unavailable', 'No schedule is available. It needs an update before you can search.', false],
+    ['network_unavailable', UNAVAILABLE, true],
+    ['internal_error', FAILED, true],
+    ['invalid_response', FAILED, true],
+    ['request_failed', FAILED, true],
+    ['invalid_request', FAILED, true],
+    ['something_new', FAILED, true],
+  ])('maps the %s error to its message', async (code, message, retryable) => {
+    const { client, reload } = setup()
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError(code, 'server text', 500))
+    chooseRoute()
+    await search()
+
+    expect(screen.getByRole('alert').textContent).toBe(message)
+    expect(screen.queryByText('server text')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' }) !== null).toBe(retryable)
+    expect(reload).not.toHaveBeenCalled()
+    if (!retryable) return
+
+    click('Try again')
+    await settle()
+
+    expect(card()).toBeTruthy()
+    expect(client.planStationJourneys.mock.calls[1][0]).toEqual(client.planStationJourneys.mock.calls[0][0])
+  })
+
+  it('reloads the station list when a station is not found', async () => {
+    const { client, reload } = setup()
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError('stop_not_found', 'x', 404))
+    chooseRoute()
+    await search()
+
+    expect(screen.getByRole('alert').textContent).toBe(FAILED)
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['another', 'ffffffff', 1],
+    ['the same', directJourneyFixture.snapshot.schedule_hash, 0],
+  ])('reloads the list for %s schedule hash', async (_, schedule_hash, calls) => {
+    const { client, reload } = setup()
+    client.planStationJourneys.mockResolvedValueOnce({
+      ...directJourneyFixture,
+      snapshot: { ...directJourneyFixture.snapshot, schedule_hash },
+    })
+    chooseRoute()
+    await search()
+
+    expect(reload).toHaveBeenCalledTimes(calls)
+  })
+
+  it('blocks searching when "Now" is outside the schedule, and offers a reload', () => {
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+    const { reload } = setup()
+    chooseRoute()
+
+    expect(screen.getByRole('alert').textContent)
+      .toBe('The current time is outside the available schedule, which runs until December 12, 2026.')
+    expect(find().disabled).toBe(true)
+    click('Try again')
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it('returns to "Now" when a reloaded schedule no longer covers the chosen day', async () => {
+    const { update } = setup()
+    chooseRoute()
+    click('Other time')
+    await search()
+
+    update({ list: stationList({ calendar_max_date: '2026-11-30' }) })
+    expect(button('Other time').getAttribute('aria-pressed')).toBe('true')
+    expect(card()).toBeTruthy()
+
+    update({ list: stationList({ calendar_min_date: '2026-11-10' }) })
+    expect(button('Now').getAttribute('aria-pressed')).toBe('true')
+    expect(cardOrNull()).toBeNull()
+  })
+
+  it('also aborts a running search for a day the reloaded schedule no longer covers', async () => {
+    const { client, update } = setup()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    chooseRoute()
+    click('Other time')
+    fireEvent.click(screen.getByRole('radio', { name: 'Tomorrow' }))
+    await search()
+
+    update({ list: stationList({ calendar_max_date: '2026-11-03' }) })
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(true)
+    await act(async () => pending.resolve(directJourneyFixture))
+
+    expect(cardOrNull()).toBeNull()
+    expect(find().disabled).toBe(false)
+  })
+
+  it('writes no station or time to the address, storage or console', async () => {
+    const storage = () => ({ getItem: vi.fn(() => null), setItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() })
+    const local = storage()
+    const session = storage()
+    vi.stubGlobal('localStorage', local)
+    vi.stubGlobal('sessionStorage', session)
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => vi.spyOn(console, level))
+    const href = location.href
+    setup()
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+
+    expect(location.href).toBe(href)
+    expect(local.setItem).not.toHaveBeenCalled()
+    expect(session.setItem).not.toHaveBeenCalled()
+    logs.forEach((log) => expect(log).not.toHaveBeenCalled())
+  })
+})

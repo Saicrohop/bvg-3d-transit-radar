@@ -1,0 +1,59 @@
+// Translated wording for journey cards and the stop timeline (no React).
+import type { MessageKey, Translator } from '../i18n'
+import type { Countdown } from './berlinTime'
+import type { ScheduledTransfer, TransitMode } from './types'
+
+const MODE_LABEL_KEYS: Record<TransitMode, MessageKey> = {
+  u_bahn: 'mode_u_bahn',
+  s_bahn: 'mode_s_bahn',
+  tram: 'mode_tram',
+  bus: 'mode_bus',
+  regional: 'mode_regional',
+  ferry: 'mode_ferry',
+  other: 'mode_other',
+}
+
+const RAIL_MODES: readonly TransitMode[] = ['u_bahn', 's_bahn', 'regional']
+
+/** Line chip text: the short name, or the localized mode when the feed has none. */
+export function lineLabel(shortName: string | null, mode: TransitMode, t: Translator): string {
+  return shortName ?? t(MODE_LABEL_KEYS[mode])
+}
+
+/** "Platform 2"; German distinguishes a rail "Gleis" from a bus/tram/ferry "Steig". */
+export function platformLabel(platform: string | null | undefined, mode: TransitMode, t: Translator): string | null {
+  if (!platform) return null
+  return t(RAIL_MODES.includes(mode) ? 'platform' : 'platformStop', { platform })
+}
+
+export function countdownText(countdown: Countdown, t: Translator): string | null {
+  switch (countdown.kind) {
+    case 'minutes':
+      return t('inMinutes', { minutes: countdown.minutes })
+    case 'now':
+      return t('departingNow')
+    case 'departed':
+      return t('departed')
+    default:
+      return null
+  }
+}
+
+/** Spoken form: says that the minutes are the scheduled ones. */
+export function countdownLabel(countdown: Countdown, t: Translator): string | null {
+  return countdown.kind === 'minutes'
+    ? t('departsInA11y', { minutes: countdown.minutes })
+    : countdownText(countdown, t)
+}
+
+/** "Transfer at X", the scheduled gap and, when the timetable has it, the walk; never an accessibility claim. */
+export function transferLines(transfer: ScheduledTransfer, t: Translator): string[] {
+  const lines = [
+    t('transferAt', { station: transfer.from_stop_name }),
+    t('scheduledGap', { minutes: Math.floor(transfer.scheduled_gap_seconds / 60) }),
+  ]
+  if (transfer.pathway_traversal_seconds !== null) {
+    lines.push(t('pathwayWalk', { minutes: Math.max(1, Math.ceil(transfer.pathway_traversal_seconds / 60)) }))
+  }
+  return lines
+}

@@ -82,7 +82,7 @@ describe('StationField', () => {
     expect(screen.queryByRole('listbox')).toBeNull()
     expect(input().value).toBe(ALEX.name)
     const lines = document.getElementById(input().getAttribute('aria-describedby') ?? '')
-    expect(lines?.textContent).toBe('U2S5')
+    expect(lines?.textContent).toBe('U2, S5')
   })
 
   it('keeps the focus on the field when an option is pressed, so blur does not eat the click', () => {
@@ -174,12 +174,49 @@ describe('StationField', () => {
     expect(options()).toHaveLength(3)
   })
 
-  it('says the list is unavailable while there are no stations', () => {
+  it('reads as loading while the first list is on its way', () => {
     render(<Harness stations={null} />)
     fireEvent.click(input())
 
     expect(input().getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('status').textContent).toBe('Loading stations…')
+  })
+
+  it('says the list is unavailable after a failure', () => {
+    render(<StationField label="From" stations={null} failed selected={undefined} onSelect={() => {}} />)
+    fireEvent.click(input())
+
     expect(screen.getByRole('status').textContent).toBe('The station list is not available right now.')
+  })
+
+  it('highlights the first match of text typed before the list arrived', () => {
+    const onSelect = vi.fn()
+    const { rerender } = render(<StationField label="From" stations={null} selected={undefined} onSelect={onSelect} />)
+    type('nollen')
+    rerender(<StationField label="From" stations={STATIONS} selected={undefined} onSelect={onSelect} />)
+
+    expect(activeOption()).toContain('Nollendorfplatz')
+    key('Enter')
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(NOLLENDORF)
+  })
+
+  it('scrolls the highlighted option into view again when the results change', () => {
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    try {
+      render(<Harness />)
+      key('ArrowDown')
+      expect(scrolled).toHaveBeenLastCalledWith({ block: 'nearest' })
+      scrolled.mockClear()
+
+      // The highlighted position stays the first one, over a different station.
+      type('nollen')
+
+      expect(activeOption()).toContain('Nollendorfplatz')
+      expect(scrolled).toHaveBeenCalledOnce()
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
   })
 
   it('still shows the chosen station after the list is replaced', () => {

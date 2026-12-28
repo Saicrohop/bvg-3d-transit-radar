@@ -66,4 +66,15 @@ describe('timelineOf', () => {
       ['S+U Alexanderplatz Bhf (Berlin)', '08:18:30', '2'],
     ])
   })
+
+  it('uses the departure time and no platform for an intermediate stop', () => {
+    const journey = directJourneyFixture.direct_journeys[0]
+    const at = (id: string, arrival_time: string, departure_time: string) =>
+      ({ stop_id: id, stop_name: id, lat: null, lon: null, arrival_time, departure_time })
+    const path = [at('a', '08:02:00', '08:02:00'), at('m', '08:05:00', '08:06:00'), at('b', '08:10:00', '08:12:00')]
+
+    const [leg] = timelineOf({ kind: 'direct', journey: { ...journey, path_stops: path } }).legs
+
+    expect(leg.stops[1]).toMatchObject({ name: 'm', time: '08:06:00', platform: null })
+  })
 })

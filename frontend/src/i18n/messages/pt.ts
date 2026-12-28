@@ -24,6 +24,7 @@ export const pt: Record<MessageKey, string> = {
 
   // Station picker
   searchStation: 'Buscar estação',
+  loadingStations: 'Carregando estações…',
   noStationMatch: 'Nenhuma estação corresponde à busca.',
   stationsUnavailable: 'A lista de estações não está disponível agora.',
 

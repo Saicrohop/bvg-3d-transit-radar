@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from 'react'
 
-import { useI18n, type MessageKey } from '../i18n'
+import { dateLocale, useI18n, type Locale, type MessageKey } from '../i18n'
 import { berlinNow } from './berlinTime'
 import { DepartureChooser, type DepartureChoice } from './DepartureChooser'
 import { JourneyDetail } from './JourneyDetail'
@@ -48,8 +48,9 @@ function resolveDeparture(choice: DepartureChoice): { serviceDate: string; depar
   return { serviceDate, departureAfter: `${time}:00` }
 }
 
-function formatDay(instant: Date, locale: string, timeZone: string): string {
-  return new Intl.DateTimeFormat(locale, { timeZone, day: 'numeric', month: 'long', year: 'numeric' }).format(instant)
+function formatDay(instant: Date, locale: Locale, timeZone: string): string {
+  return new Intl.DateTimeFormat(dateLocale(locale), { timeZone, day: 'numeric', month: 'long', year: 'numeric' })
+    .format(instant)
 }
 
 export function PlanView({ client, stations, active, ref }: {

@@ -41,7 +41,26 @@ describe('StopTimeline', () => {
       .toEqual(['U2 → Pankow', 'S1 → Oranienburg'])
   })
 
-  it('shows the transfer with its scheduled gap rounded down and no walking time', () => {
+  it('shows the scheduled gap between the displayed arrival and departure', () => {
+    const [first, second] = transferWithPathFixture.legs
+    const arriving = first.path_stops.map((stop, index, all) => (
+      index === all.length - 1 ? { ...stop, arrival_time: '23:58:50' } : stop
+    ))
+    renderTimeline({
+      kind: 'transfer',
+      suggestion: {
+        ...transferWithPathFixture,
+        legs: [{ ...first, arrival_time: '23:58:50', path_stops: arriving }, second],
+        transfers: [{ ...transferWithPathFixture.transfers[0], scheduled_gap_seconds: 310 }],
+      },
+    })
+
+    expect(stops()[3]).toContain('23:58 ')
+    expect(stops()[4]).toContain('00:04 +1')
+    expect(screen.getByText('scheduled gap 6 min')).toBeTruthy()
+  })
+
+  it('shows the transfer with its scheduled gap and no walking time', () => {
     const { container } = renderTimeline(withTransfer({ scheduled_gap_seconds: 419 }))
 
     expect(screen.getByText('Transfer at S+U Potsdamer Platz')).toBeTruthy()

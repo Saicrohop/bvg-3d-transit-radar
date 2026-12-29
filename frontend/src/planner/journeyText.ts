@@ -1,6 +1,7 @@
 // Translated wording for journey cards and the stop timeline (no React).
 import { countText, type Locale, type MessageKey, type Translator } from '../i18n'
 import type { Countdown } from './berlinTime'
+import { displayedMinutes } from './journeyFormat'
 import type { ScheduledTransfer, TransitMode } from './types'
 
 const MODE_LABEL_KEYS: Record<TransitMode, MessageKey> = {
@@ -46,11 +47,12 @@ export function countdownLabel(countdown: Countdown, t: Translator, locale: Loca
   return countdownText(countdown, t)
 }
 
-/** "Transfer at X", the scheduled gap and, when the timetable has it, the walk; never an accessibility claim. */
-export function transferLines(transfer: ScheduledTransfer, t: Translator): string[] {
+/** "Transfer at X", the gap between the displayed `arrival` and next `departure` and, when the timetable has it, the walk; never an accessibility claim. */
+export function transferLines(transfer: ScheduledTransfer, arrival: string, departure: string, t: Translator): string[] {
+  const gap = displayedMinutes(arrival, departure, Math.floor(transfer.scheduled_gap_seconds / 60))
   const lines = [
     t('transferAt', { station: transfer.from_stop_name }),
-    t('scheduledGap', { minutes: Math.floor(transfer.scheduled_gap_seconds / 60) }),
+    t('scheduledGap', { minutes: gap }),
   ]
   if (transfer.pathway_traversal_seconds !== null) {
     lines.push(t('pathwayWalk', { minutes: Math.max(1, Math.ceil(transfer.pathway_traversal_seconds / 60)) }))

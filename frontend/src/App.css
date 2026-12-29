@@ -367,7 +367,6 @@
   text-shadow: none;
 }
 .network-panel > p:not(.eyebrow):not(.freshness-note) { margin: 4px 0 8px; color: #c0cdd4; font: 12px/1.35 'Segoe UI',sans-serif; }
-.network-panel > p.empty-state:not(.freshness-note) { font-size: 12px; }
 .freshness-note { display: flex; align-items: flex-start; gap: 7px; margin: 6px 0 8px; padding: 6px 8px; border: 1px solid #645438; border-radius: 7px; background: #211c14; color: #ffe0aa; font: 12px/1.35 'Segoe UI',sans-serif; }
 .freshness-note-mark { flex: 0 0 16px; display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid currentColor; border-radius: 50%; font: 700 12px Consolas,monospace; }
 .search-field { gap: 6px; margin: 5px 0 8px; }

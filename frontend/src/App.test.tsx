@@ -285,8 +285,13 @@ describe('Site areas', () => {
       dataStatus: 'awaiting', dataStatusReason: 'awaiting_snapshot',
     })
     renderRadar()
-    expect(screen.getByText('No live data right now. You can still plan a journey with scheduled times.')).toBeTruthy()
+    const message = screen.getByText('No live data right now. You can still plan a journey with scheduled times.')
     const offer = within(radar()).getByRole('button', { name: 'Plan a journey' })
+    // Directly under the total: in a short window anything after the search is below the fold.
+    const inOrder = [screen.getByTestId('snapshot-count'), message, offer, screen.getByRole('searchbox')]
+    for (const [index, element] of inOrder.slice(1).entries()) {
+      expect(inOrder[index].compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
     offer.focus()
     fireEvent.click(offer)
 
@@ -297,7 +302,7 @@ describe('Site areas', () => {
   })
 
   it.each([
-    ['connecting', null], ['open', null], ['reconnecting', vehicle],
+    ['connecting', null], ['reconnecting', vehicle],
   ] as const)('does not claim that live data is missing while %s', (connectionStatus, position) => {
     mocks.realtime.mockReturnValue(position ? feed([position], connectionStatus) : {
       connectionStatus, vehicles: [], snapshot: null, rejectedMessages: 0,
@@ -306,6 +311,85 @@ describe('Site areas', () => {
     renderRadar()
     expect(screen.queryByText(/No live data right now/)).toBeNull()
     expect(within(radar()).queryByRole('button', { name: 'Plan a journey' })).toBeNull()
+  })
+
+  describe('connected without any live data', () => {
+    const NO_DATA = 'No live data right now. You can still plan a journey with scheduled times.'
+    const WAITING = 'Waiting for the first live data.'
+    const receive = (connectionStatus: string) => mocks.realtime.mockReturnValue({
+      connectionStatus, vehicles: [], snapshot: null, rejectedMessages: 0,
+      dataStatus: 'awaiting', dataStatusReason: 'awaiting_snapshot',
+    })
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    const expectWaiting = () => {
+      expect(screen.getByText(WAITING)).toBeTruthy()
+      expect(screen.queryByText(NO_DATA)).toBeNull()
+      expect(within(radar()).queryByRole('button', { name: 'Plan a journey' })).toBeNull()
+    }
+    const expectNoData = () => {
+      expect(screen.getByText(NO_DATA)).toBeTruthy()
+      expect(screen.queryByText(WAITING)).toBeNull()
+      expect(within(radar()).getByRole('button', { name: 'Plan a journey' })).toBeTruthy()
+    }
+    beforeEach(() => {
+      vi.useFakeTimers()
+      receive('open')
+    })
+
+    it('waits for 45 s before it says that there is none and offers the planner', async () => {
+      renderRadar()
+      await wait(44_999)
+      expectWaiting()
+      await wait(1)
+      expectNoData()
+    })
+
+    it('starts counting again after a disconnection', async () => {
+      const view = renderRadar()
+      await wait(30_000)
+      receive('reconnecting')
+      view.rerender(<App />)
+      expectNoData()
+      receive('open')
+      view.rerender(<App />)
+      await wait(44_999)
+      expectWaiting()
+      await wait(1)
+      expectNoData()
+
+      receive('reconnecting')
+      view.rerender(<App />)
+      receive('open')
+      view.rerender(<App />)
+      expectWaiting()
+    })
+
+    it('takes a snapshot without vehicles as data', async () => {
+      const view = renderRadar()
+      await wait(45_000)
+      expectNoData()
+      mocks.realtime.mockReturnValue(feed([]))
+      view.rerender(<App />)
+      await wait(60_000)
+      expect(screen.getByText('The live data has no estimated positions right now.')).toBeTruthy()
+      expect(screen.queryByText(NO_DATA)).toBeNull()
+      expect(within(radar()).queryByRole('button', { name: 'Plan a journey' })).toBeNull()
+    })
+
+    it('keeps counting while the planner is shown, and leaves no timer behind', async () => {
+      const view = renderRadar()
+      openArea('Plan a journey')
+      await wait(45_000)
+      openArea('Live radar')
+      expectNoData()
+
+      receive('reconnecting')
+      view.rerender(<App />)
+      receive('open')
+      view.rerender(<App />)
+      view.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    })
   })
 
   it('changes the language without reconnecting, loading again or cancelling a search', async () => {
@@ -500,7 +584,6 @@ describe('Orbital production radar', () => {
     expectSourcePanelsUnchanged()
     fireEvent.click(screen.getByRole('button', { name: 'Reduce motion' }))
     expect(caption.textContent).toContain('While the map is available, vehicles glide')
-    expect(caption.textContent).toContain('While the map is available')
     expectSourcePanelsUnchanged()
     fireEvent.click(screen.getByRole('button', { name: 'No map' }))
     expect(caption.textContent).not.toMatch(/glide|jump/i)

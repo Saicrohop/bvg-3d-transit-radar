@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { I18nProvider } from '../i18n'
 import { DepartureChooser, type DepartureChoice } from './DepartureChooser'
 
 const COVERAGE = { min: '2026-12-01', max: '2027-01-03' }
@@ -81,6 +82,18 @@ describe('DepartureChooser', () => {
     expect(labels.slice(0, 2)).toEqual(['Today', 'Tomorrow'])
     expect(labels[2]).toContain('30')
     expect(labels[6]).toContain('3')
+  })
+
+  it.each([
+    ['en', 'Sat 2 Jan'],
+    ['de', 'Sa., 2. Jan.'],
+    ['pt', 'sáb., 2 de jan.'],
+  ] as const)('writes the month of a day, so that 2 January cannot be read as 1 February (%s)', (locale, label) => {
+    render(<I18nProvider locale={locale}><Harness initial={at('2026-12-28', '21:45')} /></I18nProvider>)
+    const labels = screen.getAllByRole('radio').map((day) => day.textContent ?? '')
+
+    expect(labels[5]).toBe(label)
+    expect(labels.filter((text) => /\d+\s*[/.-]\s*\d+/.test(text))).toEqual([])
   })
 
   it('offers hours 00 to 23 and minutes in steps of 5, without typed inputs', () => {

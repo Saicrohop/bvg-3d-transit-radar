@@ -1,6 +1,6 @@
 import { useI18n } from '../i18n'
 import { departureCountdown } from './berlinTime'
-import { formatGtfsTime, sortDirect, type JourneyItem } from './journeyFormat'
+import { displayedMinutes, formatGtfsTime, sortDirect, type JourneyItem } from './journeyFormat'
 import { countdownLabel, countdownText, lineLabel, platformLabel } from './journeyText'
 import { LineChip } from './LineChip'
 import './planner.css'
@@ -26,7 +26,7 @@ function JourneyCard({ lines, headsign, platform, serviceDate, searchedServiceDa
   const countdown = departureCountdown(now, serviceDate, departure)
   const names = lines.map((line) => lineLabel(line.name, line.mode, t))
   const times = `${formatGtfsTime(departure, serviceDate, searchedServiceDate)} → ${formatGtfsTime(arrival, serviceDate, searchedServiceDate)}`
-  const duration = t('durationMinutes', { minutes: Math.round(durationSeconds / 60) })
+  const duration = t('durationMinutes', { minutes: displayedMinutes(departure, arrival, Math.round(durationSeconds / 60)) })
   const platformText = platformLabel(platform, lines[0].mode, t)
   const soon = countdownText(countdown, t)
   const label = [names.join(', '), headsign, times, duration, platformText, countdownLabel(countdown, t, locale)]

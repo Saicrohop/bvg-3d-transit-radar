@@ -33,6 +33,20 @@ export function formatGtfsTime(time: string, serviceDate?: string, referenceDate
   return days > 0 ? `${base} +${days}` : `${base} ${days}`
 }
 
+/**
+ * Whole minutes between two times of one service date, as they are shown: seconds
+ * are never displayed, so counting them would contradict the times beside it
+ * (08:04:00 → 08:20:30 is 16 min). `fallback` is for times that run backwards.
+ */
+export function displayedMinutes(from: string, to: string, fallback: number): number {
+  const minuteOf = (time: string) => {
+    const [h, m] = time.split(':').map(Number)
+    return h * 60 + m
+  }
+  const minutes = minuteOf(to) - minuteOf(from)
+  return minutes >= 0 ? minutes : fallback
+}
+
 function absoluteDeparture(j: ScheduledJourney): number {
   return gtfsTimeToEpochMs(j.service_date, j.departure_time)
 }

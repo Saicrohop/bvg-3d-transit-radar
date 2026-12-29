@@ -95,7 +95,7 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
 
     expect(screen.getByLabelText('Karte von Berlin mit geschätzten Fahrzeugpositionen')).toBe(element)
-    expect(screen.getByText('Einige Teile der Karte wurden nicht geladen. Die Seitenleisten funktionieren weiter.')).toBeTruthy()
+    expect(screen.getByText('Einige Teile der Karte wurden nicht geladen. Die Infobereiche funktionieren weiter.')).toBeTruthy()
     expect(activity()).toEqual(before)
   })
 

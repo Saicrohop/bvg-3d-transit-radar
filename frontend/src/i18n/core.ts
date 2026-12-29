@@ -22,6 +22,11 @@ export function resolveLocale(tag?: string): Locale {
   return 'en'
 }
 
+/** Language tag for dates: plain `en` would put the month first, as in the US. */
+export function dateLocale(locale: Locale): string {
+  return locale === 'en' ? 'en-GB' : locale
+}
+
 export function createTranslator(locale: Locale): Translator {
   return (key, params) => {
     // Resolved on every call so a missing entry always falls back to English.

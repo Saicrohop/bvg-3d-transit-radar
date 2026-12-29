@@ -14,13 +14,14 @@ export function StopTimeline({ item }: { item: JourneyItem }) {
     <div className="planner-timeline">
       {legs.map((leg, legIndex) => {
         const transfer = legIndex > 0 ? transfers[legIndex - 1] : undefined
+        const arrival = legs[legIndex - 1]?.stops.at(-1)?.time ?? ''
         // The rail has to stand out from the page even for lines with a very dark colour.
         const rail = mapLineColor(leg.mode, leg.lineName, leg.color)
         return (
           <section key={leg.key} className="planner-leg">
             {transfer && (
               <div className="planner-transfer">
-                {transferLines(transfer, t).map((line) => <p key={line}>{line}</p>)}
+                {transferLines(transfer, arrival, leg.stops[0].time, t).map((line) => <p key={line}>{line}</p>)}
               </div>
             )}
             <h2 className="planner-leg-header">

@@ -395,7 +395,7 @@ describe('OrbitalRadar line, destination and trip search', () => {
     expect(mostPunctualTable.textContent).toContain('80')
     expect(leastPunctualTable.textContent).toContain('U8')
     expect(leastPunctualTable.textContent).toContain('42%')
-    expect(screen.getByRole('region', { name: 'Daily punctuality by line' }).textContent).toContain('Oct 19, 2026')
+    expect(screen.getByRole('region', { name: 'Daily punctuality by line' }).textContent).toContain('19 Oct 2026')
     expect(mostPunctualTable.textContent).toContain('+16.5 sec')
     expect(screen.getByText(/up to 60 seconds late/)).toBeTruthy()
     expect([...mostPunctualTable.querySelectorAll('thead th')].every(header => header.getAttribute('scope') === 'col')).toBe(true)
@@ -447,7 +447,7 @@ describe('OrbitalRadar line, destination and trip search', () => {
     const title = screen.getByText('Punctuality by line')
     const summary = title.closest('summary')
     expect(summary?.textContent).toContain('No figures yet')
-    expect(summary?.textContent).toContain('Oct 19, 2026')
+    expect(summary?.textContent).toContain('19 Oct 2026')
     expect(screen.queryByRole('table', { name: 'Most punctual lines' })).toBeNull()
 
     fireEvent.click(summary!)

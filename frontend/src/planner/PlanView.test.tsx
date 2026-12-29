@@ -15,7 +15,7 @@ vi.mock('../map/JourneyMap', () => ({ JourneyMap: () => <div data-testid="journe
 // 08:00 in Berlin (CET) on a day inside the fixture coverage 2026-10-15..2026-12-12.
 const IN_COVERAGE_NOW = new Date('2026-11-03T07:00:00Z')
 const NOTICE = 'A departure is scheduled, but we cannot confirm the service is running.'
-const SCHEDULE_DATE = 'Schedule from October 18, 2026'
+const SCHEDULE_DATE = 'Schedule from 18 October 2026'
 const UNAVAILABLE = 'The journey planner is not running. Start it on this computer; it takes about a minute to get ready.'
 const FAILED = 'The planner could not answer this search. Try again.'
 const SLOW = 'Still searching. Remote stops can take more than a minute.'
@@ -354,7 +354,7 @@ describe('PlanView', () => {
   })
 
   it.each([
-    ['service_date_out_of_coverage', 'The schedule available runs until December 12, 2026. It needs an update before you can search this date.', false],
+    ['service_date_out_of_coverage', 'The schedule available runs until 12 December 2026. It needs an update before you can search this date.', false],
     ['unsupported_frequency_service', 'This service has no fixed timetable and cannot be planned here.', false],
     ['snapshot_unavailable', 'No schedule is available. It needs an update before you can search.', false],
     ['network_unavailable', UNAVAILABLE, true],
@@ -413,7 +413,7 @@ describe('PlanView', () => {
     chooseRoute()
 
     expect(screen.getByRole('alert').textContent)
-      .toBe('The current time is outside the available schedule, which runs until December 12, 2026.')
+      .toBe('The current time is outside the available schedule, which runs until 12 December 2026.')
     expect(find().disabled).toBe(true)
     click('Try again')
     expect(reload).toHaveBeenCalledOnce()

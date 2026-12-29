@@ -106,6 +106,26 @@ describe('JourneyList', () => {
     expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Direct journeys')
   })
 
+  // The feed has seconds that are not shown: the duration has to match the times beside it.
+  it.each([
+    ['hidden seconds', '2026-12-11', '08:04:00', '08:20:30', 990, '08:04 → 08:20', 16],
+    ['midnight', '2026-12-11', '23:50:40', '24:10:00', 1160, '23:50 → 00:10 +1', 20],
+    ['a night trip of the previous service day', '2026-12-10', '24:40:00', '25:00:40', 1240, '00:40 → 01:00', 20],
+    ['a night trip that starts on the previous day', '2026-12-10', '23:58:50', '24:05:10', 380, '23:58 -1 → 00:05', 7],
+    ['an arrival written without its day', '2026-12-11', '23:50:00', '00:10:00', 1200, '23:50 → 00:10', 20],
+  ])('shows and says the duration between the displayed times: %s', (_, service_date, departure_time, arrival_time, duration_seconds, times, minutes) => {
+    renderList(response({
+      direct_journeys: [journey({ service_date, departure_time, arrival_time, duration_seconds })],
+      transfer_suggestion: { ...suggestion(['U2', 'U6']), service_date, departure_time, arrival_time, duration_seconds },
+    }))
+
+    expect(cards()).toHaveLength(2)
+    for (const card of cards()) {
+      expect(card.textContent).toContain(`${times} · ${minutes} min`)
+      expect(card.getAttribute('aria-label')?.split(', ')).toEqual(expect.arrayContaining([times, `${minutes} min`]))
+    }
+  })
+
   it.each([
     ['en', 'departs in 1 minute, scheduled time', 'departs in 2 minutes, scheduled time'],
     ['de', 'Abfahrt in 1 Minute, laut Fahrplan', 'Abfahrt in 2 Minuten, laut Fahrplan'],

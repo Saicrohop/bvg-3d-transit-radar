@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { countText, useI18n } from '../i18n'
 import type { EstimatedVehiclePosition, VehicleCategory } from '../realtime/vehiclePositions'
@@ -30,6 +30,23 @@ type OrbitalRadarProps = ReturnType<typeof useEstimatedVehiclePositions> & {
 }
 
 const noStopName = () => null
+
+/** Without a feed the server keeps the connection open and sends nothing at all. */
+const FIRST_DATA_WAIT_MS = 45_000
+
+/** True once `waiting` has lasted `ms` without a break. */
+function useWaitedTooLong(waiting: boolean, ms: number): boolean {
+  const [elapsed, setElapsed] = useState(false)
+  useEffect(() => {
+    if (!waiting) return undefined
+    const timer = setTimeout(() => setElapsed(true), ms)
+    return () => {
+      clearTimeout(timer)
+      setElapsed(false)
+    }
+  }, [waiting, ms])
+  return waiting && elapsed
+}
 
 const CATEGORIES = ['u_bahn', 's_bahn', 'bus', 'tram', 'regional', 'unknown'] as const
 type CategoryFilter = VehicleCategory | 'unknown'
@@ -132,11 +149,13 @@ export function OrbitalRadar({
     setCameraTarget(previous => ({ longitude: vehicle.longitude, latitude: vehicle.latitude, requestId: (previous?.requestId ?? 0) + 1 }))
   }
   const connectionLost = connectionStatus !== 'open' && connectionStatus !== 'connecting'
+  // Counted while the radar is hidden too: the connection, and so the wait, goes on there.
+  const waitedTooLong = useWaitedTooLong(connectionStatus === 'open' && !snapshot, FIRST_DATA_WAIT_MS)
+  const noLiveData = !snapshot && (connectionLost || waitedTooLong)
   const dataTime = snapshot && liveDataTime(snapshot, locale)
 
   function emptyText() {
     if (selectedDirections.length > 0) return t('noPositionsForSelection')
-    if (!snapshot) return t(connectionLost ? 'noLiveData' : 'awaitingFirstData')
     return t(vehicles.length === 0 ? 'noPositions' : 'noVehicleMatch')
   }
 
@@ -187,6 +206,12 @@ export function OrbitalRadar({
           <p className="eyebrow">{t('liveData')}</p>
           <strong className="snapshot-total" data-testid="snapshot-count">{snapshot ? new Intl.NumberFormat(locale).format(vehicles.length) : '—'}</strong>
           <p>{t(snapshot && vehicles.length === 1 ? 'positionsTotalOne' : 'positionsTotalMany')}</p>
+          {!snapshot && (
+            <div className="empty-state">
+              <p>{t(noLiveData ? 'noLiveData' : 'awaitingFirstData')}</p>
+              {noLiveData && onPlan && <button type="button" onClick={onPlan}>{t('navPlan')}</button>}
+            </div>
+          )}
           {dataTime && <p>{t('liveDataFrom', { time: dataTime })}</p>}
           {snapshot && dataStatus === 'stale' && (
             <p className="freshness-note">
@@ -233,12 +258,7 @@ export function OrbitalRadar({
           <p className="filter-summary">
             {countText(t, locale, selectedDirections.length > 0 ? 'tripsOnMap' : 'tripsFound', mapVehicles.length)}
           </p>
-          {mapVehicles.length === 0 && (
-            <div className="empty-state">
-              <p>{emptyText()}</p>
-              {!snapshot && connectionLost && onPlan && <button type="button" onClick={onPlan}>{t('navPlan')}</button>}
-            </div>
-          )}
+          {snapshot && mapVehicles.length === 0 && <div className="empty-state"><p>{emptyText()}</p></div>}
           <RouteList vehicles={filteredVehicles} selectedDirectionKeys={selectedDirectionKeys} onToggleDirection={toggleRouteDirection} />
         </aside>
         <aside className={`inspector-panel hardware-panel${selectedVehicle ? ' has-selection' : ' is-empty'}`} aria-label={t('tripPanel')} hidden={panelsHidden}>

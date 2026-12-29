@@ -129,8 +129,8 @@ const RADAR_STATES: RadarState[] = [
     name: 'recent data with a chosen trip', selectTrip: true,
     feed: { ...received, connectionStatus: 'open', dataStatus: 'fresh', dataStatusReason: 'recent_snapshot' },
     says: {
-      en: ['Connected', 'Up to date', 'about 2 min late', 'Live data from Sep 11, 10:00 (Berlin time)'],
-      de: ['Verbunden', 'Aktuell', 'etwa 2 Min. verspätet', 'Live-Daten vom 11. Sept., 10:00 (Berliner Zeit)'],
+      en: ['Connected', 'Up to date', 'about 2 min late', 'Live data from 11 Sept, 10:00 (Berlin time)'],
+      de: ['Verbunden', 'Aktuell', 'etwa 2 Min. verspätet', 'Live-Daten vom 11. Sept., 10:00 Uhr (Berliner Zeit)'],
       pt: ['Conectado', 'Atualizado', 'cerca de 2 min de atraso', 'Dados ao vivo de 11 de set., 10:00 (horário de Berlim)'],
     },
   },
@@ -148,7 +148,7 @@ const RADAR_STATES: RadarState[] = [
     feed: { ...received, connectionStatus: 'reconnecting', dataStatus: 'stale', dataStatusReason: 'no_recent_snapshot', rejectedMessages: 2 },
     says: {
       en: ['Reconnecting…', 'reconnecting automatically', 'Some live data could not be read and was ignored.'],
-      de: ['Wird neu verbunden…', 'wird automatisch wiederhergestellt', 'Einige Live-Daten waren nicht lesbar und wurden ignoriert.'],
+      de: ['Verbindung wird wiederhergestellt…', 'wird automatisch wiederhergestellt', 'Einige Live-Daten waren nicht lesbar und wurden ignoriert.'],
       pt: ['Reconectando…', 'a reconexão é automática', 'Alguns dados ao vivo não puderam ser lidos e foram ignorados.'],
     },
   },
@@ -292,8 +292,8 @@ describe.each(LOCALES)('the whole site in %s', locale => {
         'The map is not available right now. The panels keep working. Choose “2D map” or “No map” at the top.',
       ],
       de: [
-        'Die Karte konnte nicht gestartet werden. Wähle oben „Ohne Karte“; die Seitenleisten funktionieren weiter.',
-        'Die Karte ist zurzeit nicht verfügbar. Die Seitenleisten funktionieren weiter. Wähle oben „2D-Karte“ oder „Ohne Karte“.',
+        'Die Karte konnte nicht gestartet werden. Wähle oben „Ohne Karte“; die Infobereiche funktionieren weiter.',
+        'Die Karte ist zurzeit nicht verfügbar. Die Infobereiche funktionieren weiter. Wähle oben „2D-Karte“ oder „Ohne Karte“.',
       ],
       pt: [
         'Não foi possível iniciar o mapa. Escolha “Sem mapa” no topo; os painéis continuam funcionando.',

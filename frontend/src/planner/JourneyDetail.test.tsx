@@ -72,6 +72,19 @@ describe('JourneyDetail', () => {
     expect(runtime.construct).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the room of the map while its code loads, so that the stops do not move', async () => {
+    const { container } = render(view(first))
+
+    const room = container.querySelector('.planner-map')
+    expect(room?.childNodes).toHaveLength(0)
+    expect(room?.nextElementSibling?.className).toBe('planner-timeline')
+    expect(map()).toBeNull()
+
+    await settle()
+    expect(container.querySelectorAll('.planner-map')).toHaveLength(1)
+    expect(map()).toBeTruthy()
+  })
+
   it('unmounts the map while inactive and mounts it again, keeping the stops', async () => {
     const rendered = render(view(first))
     await settle()

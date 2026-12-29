@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 
 import { READ_API_BASE_URL } from '../config'
-import { countText, useI18n, type I18nValue, type Locale } from '../i18n'
+import { countText, dateLocale, useI18n, type I18nValue, type Locale } from '../i18n'
 import { getBerlinTransitLineColor } from './berlinTransitColors'
 import { categoryLabel, routeLabel } from './transportPresentation'
 import {
@@ -187,7 +187,7 @@ function getRankingStatus(data: DailyPunctualityResponse, { t, locale }: I18nVal
 
 function formatServiceDate(value: string, locale: Locale): string {
   const [year, month, day] = value.split('-').map(Number)
-  return new Intl.DateTimeFormat(locale, {
+  return new Intl.DateTimeFormat(dateLocale(locale), {
     day: 'numeric',
     month: 'short',
     year: 'numeric',

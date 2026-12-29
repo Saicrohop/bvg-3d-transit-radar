@@ -61,7 +61,8 @@ export function JourneyDetail({ item, active }: { item: JourneyItem | null; acti
             current.failedFor === item ? current : { ...current, failedFor: item }
           ))} />}
         >
-          <Suspense fallback={null}>
+          {/* The room of the map, so that the stops below do not move when it loads. */}
+          <Suspense fallback={<div className="planner-map" />}>
             <JourneyMap legs={legs} reducedMotion={reducedMotion} />
           </Suspense>
         </MapErrorBoundary>

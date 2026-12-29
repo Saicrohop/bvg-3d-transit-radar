@@ -1,6 +1,6 @@
 import { useMemo, type KeyboardEvent } from 'react'
 
-import { useI18n } from '../i18n'
+import { dateLocale, useI18n } from '../i18n'
 import { addDays, berlinNow } from './berlinTime'
 import './planner.css'
 
@@ -42,8 +42,9 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
   )
   // A year of days is formatted once, not on every clock tick.
   const labels = useMemo(() => {
-    const format = new Intl.DateTimeFormat(locale, {
-      timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'numeric',
+    const format = new Intl.DateTimeFormat(dateLocale(locale), {
+      // A written month: "1/2" and "1.2." depend on the reader's country.
+      timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short',
     })
     const tomorrow = addDays(today, 1)
     return new Map(shownDays.map((date) => {

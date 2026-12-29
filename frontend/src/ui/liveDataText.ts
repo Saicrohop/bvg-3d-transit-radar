@@ -1,4 +1,4 @@
-import type { Locale, MessageKey } from '../i18n'
+import { dateLocale, type Locale, type MessageKey } from '../i18n'
 import type { SnapshotFreshnessReason, SnapshotFreshnessStatus } from '../realtime/connectionPolicy'
 import type { WebSocketConnectionStatus } from '../realtime/useEstimatedVehiclePositions'
 import type { VehiclePositionSnapshot } from '../realtime/vehiclePositions'
@@ -36,7 +36,7 @@ export function liveDataTime(
 ): string | null {
   const instant = new Date(snapshot.feed_timestamp ?? snapshot.observed_at)
   if (Number.isNaN(instant.getTime())) return null
-  return new Intl.DateTimeFormat(locale, {
+  return new Intl.DateTimeFormat(dateLocale(locale), {
     timeZone: 'Europe/Berlin', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(instant)
 }

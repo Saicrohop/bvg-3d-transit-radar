@@ -920,6 +920,83 @@ def test_journey_route_serializes_one_non_exhaustive_multileg_suggestion() -> No
     }
 
 
+def _write_change_snapshot(directory: Path, first_legs: list[str], second_legs: list[str]) -> Path:
+    """A copy of the fixture with S5 -> S3 (10 min) and S3 -> S4 (10 min) at these times."""
+    shutil.copytree(GTFS_DIRECTORY.parent, directory)
+    gtfs = directory / "GTFS"
+    trips = (gtfs / "trips.txt").read_text(encoding="utf-8").splitlines()
+    columns = trips[0].split(",")
+    like_first = next(row for row in trips if "transfer-first" in row.split(","))
+    like_second = next(row for row in trips if "transfer-second" in row.split(","))
+    stop_times: list[str] = []
+    new_trips: list[str] = []
+    for like, name, origin, destination, times in (
+        (like_first, "transfer-first", "S5", "S3", first_legs),
+        (like_second, "transfer-second", "S3", "S4", second_legs),
+    ):
+        for index, departure in enumerate(times):
+            trip_id = f"{name}-{index}"
+            row = like.split(",")
+            row[columns.index("trip_id")] = trip_id
+            new_trips.append(",".join(row))
+            hours, minutes = map(int, departure.split(":"))
+            arrival = f"{hours + (minutes + 10) // 60:02d}:{(minutes + 10) % 60:02d}:00"
+            stop_times += [
+                f"{trip_id},{origin},1,{departure}:00,{departure}:00,0,0",
+                f"{trip_id},{destination},2,{arrival},{arrival},0,0",
+            ]
+    kept = [row for row in trips if "transfer-first" not in row and "transfer-second" not in row]
+    (gtfs / "trips.txt").write_text("\n".join(kept + new_trips) + "\n", encoding="utf-8")
+    rows = [
+        row
+        for row in (gtfs / "stop_times.txt").read_text(encoding="utf-8").splitlines()
+        if not row.startswith("transfer-")
+    ]
+    (gtfs / "stop_times.txt").write_text("\n".join(rows + stop_times) + "\n", encoding="utf-8")
+    return gtfs
+
+
+def _change_times(body: dict) -> list[tuple[str, str]]:
+    return [
+        (suggestion["departure_time"][:5], suggestion["arrival_time"][:5])
+        for suggestion in [body["transfer_suggestion"], *body["later_transfer_suggestions"]]
+    ]
+
+
+def test_without_a_direct_journey_the_next_four_with_a_change_are_given(
+    tmp_path: Path,
+) -> None:
+    gtfs = _write_change_snapshot(
+        tmp_path / "snapshot",
+        ["08:00", "08:05", "08:20", "08:40", "09:00", "09:20"],
+        ["08:20", "08:35", "08:55", "09:15", "09:35"],
+    )
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/journeys", json={**JOURNEY_REQUEST, "origin_stop_id": "S5"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["direct_journeys"] == []
+    # 08:00 is left out: it only waits longer for the same connection as 08:05.
+    assert _change_times(body) == [
+        ("08:05", "08:30"),
+        ("08:20", "08:45"),
+        ("08:40", "09:05"),
+        ("09:00", "09:25"),
+    ]
+    assert all(len(later["legs"]) == 2 for later in body["later_transfer_suggestions"])
+
+
+def test_next_to_direct_journeys_no_later_changes_are_given() -> None:
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+
+    response = _post(app, "/api/planner/journeys", json=JOURNEY_REQUEST)
+
+    assert response.json()["direct_journeys"] != []
+    assert response.json()["later_transfer_suggestions"] == []
+
+
 def test_journey_route_preserves_times_above_twenty_four_hours() -> None:
     app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
     request = {**JOURNEY_REQUEST, "departure_after": "24:00:00"}
@@ -1105,6 +1182,7 @@ def test_existing_stop_id_requests_unchanged() -> None:
         "operation_message",
         "direct_journeys",
         "transfer_suggestion",
+        "later_transfer_suggestions",
     }
     first = body["direct_journeys"][0]
     assert {key: first[key] for key in EXISTING_DIRECT_JOURNEY_FIELDS} == (
@@ -1652,6 +1730,23 @@ def test_night_merge_keeps_the_transfer_suggestion_with_the_earlier_arrival(
     assert suggestion["departure_time"] == departure_time
     assert suggestion["arrival_time"] == arrival_time
     assert len(suggestion["legs"]) == 2
+
+
+def test_night_merge_gives_the_changes_of_both_days_in_order(tmp_path: Path) -> None:
+    gtfs = _write_night_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(
+        app, "/api/planner/journeys", json={**NIGHT_REQUEST, "origin_stop_id": "S5"}
+    )
+
+    body = response.json()
+    # Tuesday's 00:35 arrives at 01:05; Monday's 24:45 leaves and arrives after it.
+    assert body["transfer_suggestion"]["service_date"] == "2026-11-03"
+    assert [
+        (later["service_date"], later["departure_time"], later["arrival_time"])
+        for later in body["later_transfer_suggestions"]
+    ] == [("2026-11-02", "24:45:00", "25:10:00")]
 
 
 def test_night_merge_hides_a_single_leg_earliest_journey(tmp_path: Path) -> None:

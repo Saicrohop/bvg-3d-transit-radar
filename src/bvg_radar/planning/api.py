@@ -62,6 +62,8 @@ _LOGGER = logging.getLogger(__name__)
 # night service (GTFS times past 24:00:00), e.g. 00:30:00 -> 24:30:00.
 _NIGHT_SERVICE_CUTOFF_SECONDS = 6 * 3600
 _SECONDS_PER_DAY = 24 * 3600
+# Journeys with a change shown when no direct one exists, the earliest included.
+_TRANSFER_JOURNEY_LIMIT = 4
 
 
 class _SanitizedServerErrorBoundary:
@@ -451,11 +453,11 @@ def create_planner_app(
         try:
             schedule_planner = get_planner(metadata.schedule_hash)
             direct_journeys: list[DirectScheduledJourney] = []
-            earliest_journey: ScheduledJourney | None = None
+            next_journeys: list[ScheduledJourney] = []
             # Overlapping sides (same station or shared platform) have no
             # journey, matching the single-stop origin == destination result.
             if set(origin).isdisjoint(destination):
-                direct_journeys, earliest_journey = _search_service_days(
+                direct_journeys, next_journeys = _search_service_days(
                     schedule_planner,
                     _service_day_queries(
                         metadata, service_date, payload.departure_after
@@ -476,11 +478,23 @@ def create_planner_app(
                         )
                         for journey in direct_journeys
                     ],
-                    "transfer_suggestion": _serialize_transfer_suggestion(
-                        earliest_journey,
-                        catalog_instance,
-                        schedule_planner,
+                    "transfer_suggestion": (
+                        _serialize_transfer_suggestion(
+                            next_journeys[0], catalog_instance, schedule_planner
+                        )
+                        if next_journeys
+                        else None
                     ),
+                    "later_transfer_suggestions": [
+                        suggestion
+                        for journey in next_journeys[1:]
+                        if (
+                            suggestion := _serialize_transfer_suggestion(
+                                journey, catalog_instance, schedule_planner
+                            )
+                        )
+                        is not None
+                    ],
                 },
             )
         except UnsupportedFrequencyService:
@@ -539,10 +553,13 @@ def _search_service_days(
     origin: tuple[str, ...],
     destination: tuple[str, ...],
     direct_limit: int,
-) -> tuple[list[DirectScheduledJourney], ScheduledJourney | None]:
-    """Merge the service days by absolute time; each result keeps its service_date."""
+) -> tuple[list[DirectScheduledJourney], list[ScheduledJourney]]:
+    """Direct journeys, then the earliest arrival and what follows it.
+
+    The service days are merged by absolute time; each result keeps its
+    service_date. Next to direct journeys only the earliest arrival is given.
+    """
     direct_journeys: list[DirectScheduledJourney] = []
-    earliest_candidates: list[ScheduledJourney] = []
     for query_date, query_departure_after in queries:
         direct_journeys.extend(
             planner.find_direct_journeys_between(
@@ -553,23 +570,32 @@ def _search_service_days(
                 limit=direct_limit,
             )
         )
-        earliest = planner.find_earliest_journey_between(
+    direct_journeys.sort(
+        key=lambda journey: _absolute_time(journey.service_date, journey.departure_time)
+    )
+    journey_limit = 1 if direct_journeys else _TRANSFER_JOURNEY_LIMIT
+    candidates = [
+        journey
+        for query_date, query_departure_after in queries
+        for journey in planner.find_next_journeys_between(
             origin_stop_ids=origin,
             destination_stop_ids=destination,
             service_date=query_date,
             departure_after=query_departure_after,
+            limit=journey_limit,
         )
-        if earliest is not None:
-            earliest_candidates.append(earliest)
-    direct_journeys.sort(
-        key=lambda journey: _absolute_time(journey.service_date, journey.departure_time)
+    ]
+    candidates.sort(
+        key=lambda journey: _absolute_time(journey.service_date, journey.arrival_time)
     )
-    earliest_journey = min(
-        earliest_candidates,
-        key=lambda journey: _absolute_time(journey.service_date, journey.arrival_time),
-        default=None,
-    )
-    return direct_journeys[:direct_limit], earliest_journey
+    next_journeys: list[ScheduledJourney] = []
+    for journey in candidates:
+        # Between two service days too, each next one has to depart later.
+        if not next_journeys or _absolute_time(
+            journey.service_date, journey.departure_time
+        ) > _absolute_time(next_journeys[-1].service_date, next_journeys[-1].departure_time):
+            next_journeys.append(journey)
+    return direct_journeys[:direct_limit], next_journeys[:journey_limit]
 
 
 def _absolute_time(service_date: date, gtfs_time: str) -> datetime:
@@ -685,11 +711,11 @@ def _serialize_direct_journey(
 
 
 def _serialize_transfer_suggestion(
-    journey: ScheduledJourney | None,
+    journey: ScheduledJourney,
     catalog: StopCatalog,
     planner: LocalGtfsSchedulePlanner,
 ) -> dict[str, Any] | None:
-    if journey is None or len(journey.legs) < 2:
+    if len(journey.legs) < 2:
         return None
     return {
         "service_date": journey.service_date.isoformat(),

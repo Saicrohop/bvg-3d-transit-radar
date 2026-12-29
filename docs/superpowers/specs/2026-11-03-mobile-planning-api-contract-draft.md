@@ -187,12 +187,14 @@ Cada lado aceita **ou** `*_stop_id` (plataforma, como antes) **ou** `*_station_i
 
 - Os dois IDs num mesmo lado, ou nenhum, ou ID em branco → `422 invalid_request`.
 - `station_id` desconhecido → `404 stop_not_found` (mesmo código e mensagem do `stop_id` desconhecido; o ID não é ecoado).
-- A estação é expandida para `child_stop_ids`; um `stop_id` vira um conjunto de uma plataforma. O serviço chama `find_direct_journeys_between(...)` e `find_earliest_journey_between(...)` com esses conjuntos, num único caminho para os dois formatos de requisição.
+- A estação é expandida para `child_stop_ids`; um `stop_id` vira um conjunto de uma plataforma. O serviço chama `find_direct_journeys_between(...)` e `find_next_journeys_between(...)` com esses conjuntos, num único caminho para os dois formatos de requisição.
 - Viagens diretas: uma por viagem (o melhor par embarque/desembarque entre as plataformas), ordenadas por partida absoluta, limitadas por `direct_limit` (antes das 06:00 incluem o serviço noturno do dia anterior, §6.5). `origin_stop_id`/`destination_stop_id` e os códigos de plataforma de cada item dizem qual plataforma foi escolhida.
 - Lados que se sobrepõem (mesma estação nos dois lados, ou plataforma contida na estação do outro lado) → `200` com `direct_journeys: []` e `transfer_suggestion: null`, igual ao comportamento existente de origem == destino.
 - Requisições só com `*_stop_id` continuam válidas e com os mesmos campos de antes, mais os campos aditivos de §6.3.
 
 **`transfer_suggestion` nula tem significado limitado.** A sugestão vem da busca de chegada mais cedo, que só considera jornadas que chegam até **4 h** após `departure_after`. `null` significa "nenhuma sugestão dentro de 4 h" (ou sugestão de perna única, já coberta por `direct_journeys`), **não** "não existe rota". `direct_journeys` pode listar uma viagem posterior a essa janela enquanto `transfer_suggestion` é `null`; o app não deve dizer que não há conexão.
+
+**`later_transfer_suggestions[]`** (2026-12-29): as próximas viagens com troca depois de `transfer_suggestion`, com os mesmos campos, no máximo 3 (4 no total). Só são buscadas quando `direct_journeys` está vazia; ao lado de viagens diretas a lista vem vazia. Cada uma parte e chega depois da anterior, então uma saída mais cedo que só espera mais pela mesma conexão não aparece. A janela de 4 h vale para todas, e por isso podem vir menos de 3. Um client deve aceitar a resposta de um serviço anterior, sem o campo.
 
 ### 6.3 Campos aditivos em viagens diretas e pernas
 
@@ -219,7 +221,7 @@ Em GTFS, uma viagem da madrugada pode pertencer ao dia de serviço **anterior** 
 
 - Quando `departure_after` é anterior a `06:00:00` e o dia de serviço anterior a `service_date` está dentro da cobertura do snapshot (`calendar_min_date`..`calendar_max_date`), o serviço também consulta o dia anterior com `departure_after` + 24 h (por exemplo `00:30:00` → `24:30:00`).
 - `direct_journeys`: os resultados dos dois dias são unidos, ordenados pelo instante absoluto de partida (`service_date` + horário GTFS, medido a partir de "meio-dia menos 12 h" em `Europe/Berlin`) e só então limitados por `direct_limit`.
-- `transfer_suggestion`: a busca de chegada mais cedo roda nos dois dias; fica a jornada com a chegada absoluta mais cedo. Se ela tiver uma só perna, `transfer_suggestion` continua `null`, como antes.
+- `transfer_suggestion`: a busca de chegada mais cedo roda nos dois dias; fica a jornada com a chegada absoluta mais cedo. Se ela tiver uma só perna, `transfer_suggestion` continua `null`, como antes. `later_transfer_suggestions` junta os dois dias do mesmo modo, por chegada absoluta.
 - Cada item mantém o seu próprio `service_date`; o client calcula horários absolutos (contagem regressiva, ordenação) a partir de `service_date` + horário, e não pode supor que todos os itens têm o `service_date` pedido.
 - A verificação de cobertura de `service_date` não muda (`422 service_date_out_of_coverage`); se só o dia anterior estiver fora da cobertura, a consulta extra é omitida sem erro.
 - A partir de `06:00:00` nada muda.

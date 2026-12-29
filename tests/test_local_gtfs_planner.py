@@ -1718,3 +1718,104 @@ def test_earliest_journey_arriving_after_four_hour_horizon_is_not_returned(
         departure_after=departure_after,
     )
     assert [journey.trip_id for journey in direct] == ["overnight"]
+
+
+def _write_lines(
+    directory: Path,
+    lines: dict[str, list[list[tuple[str, str]]]],
+    transfers: list[dict[str, str]],
+) -> LocalGtfsSchedulePlanner:
+    """Append trips per route, each a list of (stop, "HH:MM"), to the fixture without its trips."""
+    gtfs_directory = _write_gtfs(directory)
+    for filename in ("trips.txt", "stop_times.txt"):
+        path = gtfs_directory / filename
+        path.write_text(path.read_text(encoding="utf-8").splitlines()[0] + "\n", encoding="utf-8")
+    trips, stop_times = [], []
+    for route_id, route_trips in lines.items():
+        for index, calls in enumerate(route_trips):
+            trip_id = f"{route_id}-{index}"
+            trips.append({"route_id": route_id, "service_id": "WEEKDAY", "trip_id": trip_id})
+            stop_times += [
+                _stop_time(trip_id, stop_id, sequence, f"{time}:00")
+                for sequence, (stop_id, time) in enumerate(calls)
+            ]
+    _append_trips(gtfs_directory, trips, stop_times)
+    _write_transfers(gtfs_directory, transfers)
+    return LocalGtfsSchedulePlanner(gtfs_directory)
+
+
+def _next_journeys(
+    planner: LocalGtfsSchedulePlanner, *, limit: int = 4, destination: str = "S3"
+) -> list[tuple[str, str, list[str]]]:
+    return [
+        (journey.departure_time[:5], journey.arrival_time[:5], [leg.trip_id for leg in journey.legs])
+        for journey in planner.find_next_journeys_between(
+            origin_stop_ids=("S1",),
+            destination_stop_ids=(destination,),
+            service_date=SERVICE_DATE,
+            departure_after="08:00:00",
+            limit=limit,
+        )
+    ]
+
+
+def test_next_journeys_each_depart_and_arrive_later(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", f"08:{minute:02d}"), ("S2", f"08:{minute + 5:02d}")] for minute in range(0, 50, 10)],
+            "R2": [[("S2", f"08:{minute:02d}"), ("S3", f"08:{minute + 5:02d}")] for minute in (27, 47, 54)],
+        },
+        [_transfer_row("S2", "S2", 2, 120)],
+    )
+
+    # 08:00 and 08:10 only wait longer for the 08:27 that 08:20 catches too.
+    expected = [
+        ("08:20", "08:32", ["R1-2", "R2-0"]),
+        ("08:40", "08:52", ["R1-4", "R2-1"]),
+    ]
+    assert _next_journeys(planner) == expected
+    assert _next_journeys(planner, limit=1) == expected[:1]
+    with pytest.raises(ValueError):
+        _next_journeys(planner, limit=0)
+
+
+def test_a_later_trip_that_overtakes_is_not_missed(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:00"), ("S2", "08:05")]],
+            # Same line and stops; the second one passes the first.
+            "R2": [[("S2", "08:10"), ("S3", "08:50")], [("S2", "08:15"), ("S3", "08:30")]],
+        },
+        [_transfer_row("S2", "S2", 2, 120)],
+    )
+
+    assert _next_journeys(planner) == [("08:00", "08:30", ["R1-0", "R2-1"])]
+
+
+def test_a_slower_arrival_with_a_faster_change_is_not_missed(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:00"), ("S2", "08:05")]],
+            "R3": [[("S1", "08:00"), ("S2", "08:08")]],
+            "R2": [[("S2", "08:10"), ("S3", "08:20")], [("S2", "08:40"), ("S3", "08:50")]],
+        },
+        [
+            _transfer_row("S2", "S2", 2, 1200),
+            _transfer_row("S2", "S2", 2, 60, from_route_id="R3"),
+        ],
+    )
+
+    assert _next_journeys(planner) == [("08:00", "08:20", ["R3-0", "R2-0"])]
+
+
+def test_next_journeys_stay_inside_the_arrival_window(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {"R1": [[("S1", "11:00"), ("S2", "12:00")], [("S1", "11:01"), ("S2", "12:01")]]},
+        [],
+    )
+
+    assert _next_journeys(planner, destination="S2") == [("11:00", "12:00", ["R1-0"])]

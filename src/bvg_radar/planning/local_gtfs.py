@@ -15,6 +15,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from heapq import heappop, heappush
+from operator import le
 from pathlib import Path
 import threading
 from typing import Iterable, Iterator, Mapping, Sequence
@@ -26,9 +27,8 @@ OPERATION_UNCONFIRMED_MESSAGE = (
 MAX_JOURNEY_RESULTS = 100
 MAX_DEPARTURE_RESULTS = 100
 # The earliest-journey search only returns journeys arriving at most this long
-# after departure_after; it first tries a shorter window to stay fast.
+# after departure_after.
 EARLIEST_JOURNEY_MAX_HORIZON_SECONDS = 4 * 3600
-_EARLIEST_SEARCH_HORIZON_OFFSETS_SECONDS = (3600, EARLIEST_JOURNEY_MAX_HORIZON_SECONDS)
 _SERVICE_TIME_ZONE = ZoneInfo("Europe/Berlin")
 _WEEKDAY_FIELDS = (
     "monday",
@@ -253,6 +253,8 @@ class _TripTimeColumns:
         "drop_off_types",
         "stop_headsign_indexes",
         "trip_offsets",
+        "lanes",
+        "lane_ranks",
     )
 
     def __init__(self, trip_offsets: list[int]) -> None:
@@ -264,6 +266,10 @@ class _TripTimeColumns:
         self.drop_off_types = array("I")
         self.stop_headsign_indexes = array("I")
         self.trip_offsets = array("I", trip_offsets)
+        # Trips of one lane serve the same stops in the same way, and a higher
+        # rank is never earlier at any of them: see _assign_trip_lanes.
+        self.lanes = array("I")
+        self.lane_ranks = array("I")
 
 
 class _StopTimeColumns:
@@ -508,6 +514,7 @@ class LocalGtfsSchedulePlanner:
         self._frequency_service_present: bool | None = None
         self._stop_time_index: dict[str, _StopTimeColumns] | None = None
         self._trip_time_index: _TripTimeColumns | None = None
+        self._least_seconds_into: tuple[tuple[tuple[int, int], ...], ...] = ()
         self._transfer_rules_by_pair = self._load_transfers()
         transfer_rules_by_from: dict[
             str, list[tuple[str, tuple[_TransferRule, ...]]]
@@ -520,7 +527,7 @@ class LocalGtfsSchedulePlanner:
         }
         self._pathways_by_from = self._load_pathways()
         self._pathway_transfer_cache: dict[str, dict[str, _PathwayPath]] = {}
-        self._index_lock = threading.Lock()
+        self._index_lock = threading.RLock()
         self._served_route_ids: dict[str, frozenset[str]] | None = None
 
     def warm_up(self) -> None:
@@ -940,12 +947,14 @@ class LocalGtfsSchedulePlanner:
         """
         _require_stop_id(origin_stop_id, "origin_stop_id")
         _require_stop_id(destination_stop_id, "destination_stop_id")
-        return self._earliest_journey_between(
+        journeys = self._next_journeys_between(
             (origin_stop_id,),
             (destination_stop_id,),
             service_date=service_date,
             departure_after=departure_after,
+            limit=1,
         )
+        return journeys[0] if journeys else None
 
     def find_earliest_journey_between(
         self,
@@ -961,24 +970,52 @@ class LocalGtfsSchedulePlanner:
         non-empty, disjoint boardable platforms. Returns None when no journey
         arrives within EARLIEST_JOURNEY_MAX_HORIZON_SECONDS of departure_after.
         """
+        journeys = self.find_next_journeys_between(
+            origin_stop_ids=origin_stop_ids,
+            destination_stop_ids=destination_stop_ids,
+            service_date=service_date,
+            departure_after=departure_after,
+            limit=1,
+        )
+        return journeys[0] if journeys else None
+
+    def find_next_journeys_between(
+        self,
+        *,
+        origin_stop_ids: Sequence[str],
+        destination_stop_ids: Sequence[str],
+        service_date: date,
+        departure_after: str,
+        limit: int,
+    ) -> tuple[ScheduledJourney, ...]:
+        """The earliest-arrival route and the ones worth taking after it.
+
+        Each next journey departs later and arrives later than the one before
+        it. The first is find_earliest_journey_between's; the same arrival
+        window applies to all, so there may be fewer than ``limit``.
+        """
+        if type(limit) is not int or limit < 1:
+            raise ValueError("limit must be a positive integer")
         origins, destinations = _disjoint_stop_id_sets(
             origin_stop_ids, destination_stop_ids
         )
-        return self._earliest_journey_between(
+        return self._next_journeys_between(
             origins,
             destinations,
             service_date=service_date,
             departure_after=departure_after,
+            limit=limit,
         )
 
-    def _earliest_journey_between(
+    def _next_journeys_between(
         self,
         origin_stop_ids: tuple[str, ...],
         destination_stop_ids: tuple[str, ...],
         *,
         service_date: date,
         departure_after: str,
-    ) -> ScheduledJourney | None:
+        limit: int,
+    ) -> tuple[ScheduledJourney, ...]:
         if type(service_date) is not date:
             raise ValueError("service_date must be a date, not a datetime")
         departure_after_seconds = parse_gtfs_time(departure_after)
@@ -990,7 +1027,7 @@ class LocalGtfsSchedulePlanner:
             )
         # Only the single-stop entry point can reach this with shared stops.
         if not set(origin_stop_ids).isdisjoint(destination_stop_ids):
-            return None
+            return ()
 
         active_services = self._active_service_ids(service_date)
         active_trip_indexes = {
@@ -999,228 +1036,298 @@ class LocalGtfsSchedulePlanner:
             if trip.service_id in active_services
         }
         if not active_trip_indexes:
-            return None
+            return ()
 
         stop_time_index, trip_events = self._ensure_stop_time_index()
         # Seed in stop_id order so equal-cost ties do not depend on caller order.
         origin_columns = _present_columns(stop_time_index, sorted(origin_stop_ids))
         if not origin_columns:
-            return None
+            return ()
         destination_stop_indexes = frozenset(
             self._stop_index_by_id[stop_id] for stop_id in destination_stop_ids
         )
 
-        # Labels are popped in arrival order and every label is pruned by its
-        # arrival time, so a pass that finds a destination within its horizon
-        # has found the earliest arrival overall. Widen the horizon only if the
-        # pass was cut short; journeys arriving after the last one are dropped.
-        for horizon_offset in _EARLIEST_SEARCH_HORIZON_OFFSETS_SECONDS:
-            horizon_seconds = departure_after_seconds + horizon_offset
-            truncated = False
-            labels: list[_SearchLabel] = []
-            best_label_by_state: dict[tuple[int, int], int] = {}
-            queue: list[tuple[int, int, int, int, int, int]] = []
-            for origin_events in origin_columns:
-                first_origin_row = bisect_left(
-                    origin_events.departure_order,
-                    departure_after_seconds,
-                    key=origin_events.departure_seconds.__getitem__,
-                )
-                for ordered_position in range(
-                    first_origin_row, len(origin_events.departure_order)
+        # Labels are popped by the arrival at the destination they could still
+        # make at best. That is never later than the real one, so destinations
+        # are popped in arrival order: the first is the earliest overall, and
+        # going on finds the next ones.
+        least_seconds = self._least_seconds_to(destination_stop_indexes)
+        horizon_seconds = departure_after_seconds + EARLIEST_JOURNEY_MAX_HORIZON_SECONDS
+        # Per stop, the (transfers, origin departure) of the labels that
+        # already changed there.
+        changed_at: dict[tuple[int, object], list[tuple[int, int]]] = {}
+        changes_by_stop: dict[
+            int,
+            tuple[
+                tuple[tuple[str, tuple[_TransferRule, ...], _PathwayPath | None], ...],
+                bool,
+                bool,
+            ],
+        ] = {}
+        lanes_by_stop: dict[int, tuple[list[tuple[int, int, int, int]], ...]] = {}
+        found: list[ScheduledJourney] = []
+        last_departure_seconds = -1
+        labels: list[_SearchLabel] = []
+        best_label_by_state: dict[tuple[int, int], int] = {}
+        queue: list[tuple[int, int, int, int, int, int, int]] = []
+        for origin_events in origin_columns:
+            first_origin_row = bisect_left(
+                origin_events.departure_order,
+                departure_after_seconds,
+                key=origin_events.departure_seconds.__getitem__,
+            )
+            for ordered_position in range(
+                first_origin_row, len(origin_events.departure_order)
+            ):
+                row_index = origin_events.departure_order[ordered_position]
+                # Departure > horizon implies arrival > horizon.
+                if origin_events.departure_seconds[row_index] > horizon_seconds:
+                    break
+                trip_index = origin_events.trip_indexes[row_index]
+                event_index = origin_events.event_indexes[row_index]
+                if (
+                    trip_index not in active_trip_indexes
+                    or origin_events.pickup_types[row_index] != 0
                 ):
-                    row_index = origin_events.departure_order[ordered_position]
-                    # Departure > horizon implies arrival > horizon.
-                    if origin_events.departure_seconds[row_index] > horizon_seconds:
-                        truncated = True
-                        break
-                    trip_index = origin_events.trip_indexes[row_index]
-                    event_index = origin_events.event_indexes[row_index]
-                    if (
-                        trip_index not in active_trip_indexes
-                        or origin_events.pickup_types[row_index] != 0
-                    ):
-                        continue
-                    position = event_index - trip_events.trip_offsets[trip_index]
-                    next_position = position + 1
-                    if next_position >= (
-                        trip_events.trip_offsets[trip_index + 1]
-                        - trip_events.trip_offsets[trip_index]
-                    ):
-                        continue
-                    next_event = event_index + 1
-                    departure_seconds = origin_events.departure_seconds[row_index]
-                    if trip_events.arrival_seconds[next_event] < departure_seconds:
-                        continue
-                    if not self._enqueue_search_label(
+                    continue
+                position = event_index - trip_events.trip_offsets[trip_index]
+                next_position = position + 1
+                if next_position >= (
+                    trip_events.trip_offsets[trip_index + 1]
+                    - trip_events.trip_offsets[trip_index]
+                ):
+                    continue
+                next_event = event_index + 1
+                departure_seconds = origin_events.departure_seconds[row_index]
+                if trip_events.arrival_seconds[next_event] < departure_seconds:
+                    continue
+                self._enqueue_search_label(
+                    _SearchLabel(
+                        trip_index=trip_index,
+                        position=next_position,
+                        parent_label_id=None,
+                        board_position=position,
+                        transfer_from_parent=None,
+                        transfer_count=0,
+                        origin_departure_seconds=departure_seconds,
+                    ),
+                    labels,
+                    best_label_by_state,
+                    queue,
+                    horizon_seconds,
+                    least_seconds,
+                )
+
+        while queue:
+            *_, label_id = heappop(queue)
+            label = labels[label_id]
+            state = (label.trip_index, label.position)
+            if best_label_by_state.get(state) != label_id:
+                continue
+            event_index = trip_events.trip_offsets[label.trip_index] + label.position
+            current_arrival = trip_events.arrival_seconds[event_index]
+            current_stop_index = trip_events.stop_indexes[event_index]
+            current_stop = self._stops_by_index[current_stop_index]
+            if (
+                current_stop_index in destination_stop_indexes
+                and trip_events.drop_off_types[event_index] == 0
+            ):
+                # Leaving no later than the journey before it, this one
+                # only arrives later: nobody would choose it.
+                if label.origin_departure_seconds > last_departure_seconds:
+                    last_departure_seconds = label.origin_departure_seconds
+                    found.append(
+                        self._journey_from_search_labels(
+                            label_id,
+                            labels,
+                            service_date,
+                        )
+                    )
+                    if len(found) == limit:
+                        return tuple(found)
+                continue
+
+            next_position = label.position + 1
+            if next_position < (
+                trip_events.trip_offsets[label.trip_index + 1]
+                - trip_events.trip_offsets[label.trip_index]
+            ):
+                next_event = event_index + 1
+                current_departure = trip_events.departure_seconds[event_index]
+                if trip_events.arrival_seconds[next_event] >= current_departure:
+                    self._enqueue_search_label(
                         _SearchLabel(
-                            trip_index=trip_index,
+                            trip_index=label.trip_index,
                             position=next_position,
-                            parent_label_id=None,
-                            board_position=position,
+                            parent_label_id=label_id,
+                            board_position=label.board_position,
                             transfer_from_parent=None,
-                            transfer_count=0,
-                            origin_departure_seconds=departure_seconds,
+                            transfer_count=label.transfer_count,
+                            origin_departure_seconds=label.origin_departure_seconds,
                         ),
                         labels,
                         best_label_by_state,
                         queue,
                         horizon_seconds,
-                    ):
-                        truncated = True
-
-            while queue:
-                _, _, _, _, _, label_id = heappop(queue)
-                label = labels[label_id]
-                state = (label.trip_index, label.position)
-                if best_label_by_state.get(state) != label_id:
-                    continue
-                event_index = trip_events.trip_offsets[label.trip_index] + label.position
-                current_arrival = trip_events.arrival_seconds[event_index]
-                current_stop_index = trip_events.stop_indexes[event_index]
-                current_stop = self._stops_by_index[current_stop_index]
-                if (
-                    current_stop_index in destination_stop_indexes
-                    and trip_events.drop_off_types[event_index] == 0
-                ):
-                    return self._journey_from_search_labels(
-                        label_id,
-                        labels,
-                        service_date,
+                        least_seconds,
                     )
 
-                next_position = label.position + 1
-                if next_position < (
-                    trip_events.trip_offsets[label.trip_index + 1]
-                    - trip_events.trip_offsets[label.trip_index]
-                ):
-                    next_event = event_index + 1
-                    current_departure = trip_events.departure_seconds[event_index]
-                    if trip_events.arrival_seconds[next_event] >= current_departure:
-                        if not self._enqueue_search_label(
-                            _SearchLabel(
-                                trip_index=label.trip_index,
-                                position=next_position,
-                                parent_label_id=label_id,
-                                board_position=label.board_position,
-                                transfer_from_parent=None,
-                                transfer_count=label.transfer_count,
-                                origin_departure_seconds=label.origin_departure_seconds,
-                            ),
-                            labels,
-                            best_label_by_state,
-                            queue,
-                            horizon_seconds,
-                        ):
-                            truncated = True
-
-                if trip_events.drop_off_types[event_index] != 0:
+            if trip_events.drop_off_types[event_index] != 0:
+                continue
+            current_trip = self._trips_by_index[label.trip_index]
+            changes = changes_by_stop.get(current_stop_index)
+            if changes is None:
+                options = self._transfer_options_from(current_stop.stop_id)
+                rules_here = [rule for _, rules, _ in options for rule in rules]
+                changes = (
+                    options,
+                    any(rule.from_trip_id for rule in rules_here),
+                    any(rule.from_route_id for rule in rules_here),
+                )
+                changes_by_stop[current_stop_index] = changes
+            transfer_options, by_trip, by_route = changes
+            # Someone who got here no later, with no more changes and without
+            # having left earlier, can catch all that this one can. Where rules
+            # depend on the arriving trip or route, that holds only among
+            # people arriving with the same one.
+            arrived_with = (
+                label.trip_index if by_trip else current_trip.route_id if by_route else None
+            )
+            earlier = changed_at.setdefault((current_stop_index, arrived_with), [])
+            if any(
+                transfer_count <= label.transfer_count
+                and origin_departure >= label.origin_departure_seconds
+                for transfer_count, origin_departure in earlier
+            ):
+                continue
+            earlier.append((label.transfer_count, label.origin_departure_seconds))
+            for to_stop_id, rules, pathway in transfer_options:
+                target_events = stop_time_index.get(to_stop_id)
+                if target_events is None:
                     continue
-                transfer_options = self._transfer_options_from(current_stop.stop_id)
-                for to_stop_id, rules, pathway in transfer_options:
-                    target_events = stop_time_index.get(to_stop_id)
-                    if target_events is None:
+                to_stop_index = self._stop_index_by_id[to_stop_id]
+                lanes = lanes_by_stop.get(to_stop_index)
+                if lanes is None:
+                    lanes = self._boardable_lanes(
+                        target_events,
+                        trip_events,
+                        active_trip_indexes,
+                        departure_after_seconds,
+                        horizon_seconds - least_seconds.get(to_stop_index, horizon_seconds),
+                    )
+                    lanes_by_stop[to_stop_index] = lanes
+                pathway_seconds = pathway.traversal_seconds if pathway is not None else 0
+                for lane in lanes:
+                    # Trips with a transfer rule of their own are alone in
+                    # their lane, so one rule holds for the whole lane.
+                    transfer_rule = self._select_transfer_rule(
+                        rules,
+                        current_trip,
+                        self._trips_by_index[lane[0][2]],
+                    ) if rules else None
+                    if transfer_rule is None and pathway is None:
                         continue
-                    first_departure = bisect_left(
-                        target_events.departure_order,
-                        current_arrival,
-                        key=target_events.departure_seconds.__getitem__,
-                    )
-                    for ordered_position in range(
-                        first_departure,
-                        len(target_events.departure_order),
+                    if transfer_rule is not None and transfer_rule.transfer_type in (3, 4, 5):
+                        continue
+                    if (
+                        transfer_rule is not None
+                        and transfer_rule.transfer_type == 0
+                        and pathway is None
                     ):
-                        row_index = target_events.departure_order[ordered_position]
-                        if target_events.departure_seconds[row_index] > horizon_seconds:
-                            truncated = True
-                            break
-                        next_trip_index = target_events.trip_indexes[row_index]
-                        if (
-                            next_trip_index not in active_trip_indexes
-                            or next_trip_index == label.trip_index
-                            or target_events.pickup_types[row_index] != 0
-                        ):
-                            continue
-                        next_trip = self._trips_by_index[next_trip_index]
-                        current_trip = self._trips_by_index[label.trip_index]
-                        transfer_rule = self._select_transfer_rule(
-                            rules,
-                            current_trip,
-                            next_trip,
-                        ) if rules else None
-                        if transfer_rule is None and pathway is None:
-                            continue
-                        if transfer_rule is not None and transfer_rule.transfer_type in (3, 4, 5):
-                            continue
-                        if (
-                            transfer_rule is not None
-                            and transfer_rule.transfer_type == 0
-                            and pathway is None
-                        ):
-                            continue
-                        rule_minimum = (
-                            transfer_rule.min_transfer_time_seconds or 0
-                            if transfer_rule is not None
-                            else 0
-                        )
-                        pathway_seconds = (
-                            pathway.traversal_seconds if pathway is not None else 0
-                        )
-                        # The transfer minimum covers the connection as a whole;
-                        # do not add the same in-station traversal a second time.
-                        minimum_seconds = max(rule_minimum, pathway_seconds)
-                        departure_seconds = target_events.departure_seconds[row_index]
-                        if departure_seconds - current_arrival < minimum_seconds:
-                            continue
+                        continue
+                    rule_minimum = (
+                        transfer_rule.min_transfer_time_seconds or 0
+                        if transfer_rule is not None
+                        else 0
+                    )
+                    # The transfer minimum covers the connection as a whole;
+                    # do not add the same in-station traversal a second time.
+                    minimum_seconds = max(rule_minimum, pathway_seconds)
+                    # Only the first trip to catch: later ones of the lane get
+                    # nowhere sooner.
+                    first = bisect_left(lane, (current_arrival + minimum_seconds,))
+                    if first < len(lane) and lane[first][2] == label.trip_index:
+                        first += 1
+                    if first == len(lane):
+                        continue
+                    _, _, next_trip_index, board_position = lane[first]
+                    self._enqueue_search_label(
+                        _SearchLabel(
+                            trip_index=next_trip_index,
+                            position=board_position + 1,
+                            parent_label_id=label_id,
+                            board_position=board_position,
+                            transfer_from_parent=_TransferInfo(transfer_rule, pathway),
+                            transfer_count=label.transfer_count + 1,
+                            origin_departure_seconds=label.origin_departure_seconds,
+                        ),
+                        labels,
+                        best_label_by_state,
+                        queue,
+                        horizon_seconds,
+                        least_seconds,
+                    )
+        return tuple(found)
 
-                        board_event = target_events.event_indexes[row_index]
-                        next_position = board_event - trip_events.trip_offsets[next_trip_index] + 1
-                        trip_length = (
-                            trip_events.trip_offsets[next_trip_index + 1]
-                            - trip_events.trip_offsets[next_trip_index]
-                        )
-                        if next_position >= trip_length:
-                            continue
-                        next_event = board_event + 1
-                        if trip_events.arrival_seconds[next_event] < departure_seconds:
-                            continue
-                        if not self._enqueue_search_label(
-                            _SearchLabel(
-                                trip_index=next_trip_index,
-                                position=next_position,
-                                parent_label_id=label_id,
-                                board_position=board_event
-                                - trip_events.trip_offsets[next_trip_index],
-                                transfer_from_parent=_TransferInfo(transfer_rule, pathway),
-                                transfer_count=label.transfer_count + 1,
-                                origin_departure_seconds=label.origin_departure_seconds,
-                            ),
-                            labels,
-                            best_label_by_state,
-                            queue,
-                            horizon_seconds,
-                        ):
-                            truncated = True
-            if not truncated:
-                return None
-        return None
+
+    def _boardable_lanes(
+        self,
+        stop_events: _StopTimeColumns,
+        trip_events: _TripTimeColumns,
+        active_trip_indexes: set[int],
+        departure_after_seconds: int,
+        departure_until_seconds: int,
+    ) -> tuple[list[tuple[int, int, int, int]], ...]:
+        """The stop's departures in the window as (departure, rank, trip, position).
+
+        One list per lane and position in the trip, which may call here twice.
+        """
+        lanes: dict[tuple[int, int], list[tuple[int, int, int, int]]] = defaultdict(list)
+        first_departure = bisect_left(
+            stop_events.departure_order,
+            departure_after_seconds,
+            key=stop_events.departure_seconds.__getitem__,
+        )
+        for ordered_position in range(first_departure, len(stop_events.departure_order)):
+            row_index = stop_events.departure_order[ordered_position]
+            departure_seconds = stop_events.departure_seconds[row_index]
+            if departure_seconds > departure_until_seconds:
+                break
+            trip_index = stop_events.trip_indexes[row_index]
+            if trip_index not in active_trip_indexes or stop_events.pickup_types[row_index] != 0:
+                continue
+            next_event = stop_events.event_indexes[row_index] + 1
+            if (
+                next_event >= trip_events.trip_offsets[trip_index + 1]
+                or trip_events.arrival_seconds[next_event] < departure_seconds
+            ):
+                continue
+            position = next_event - 1 - trip_events.trip_offsets[trip_index]
+            lanes[trip_events.lanes[trip_index], position].append(
+                (departure_seconds, trip_events.lane_ranks[trip_index], trip_index, position)
+            )
+        for lane in lanes.values():
+            lane.sort()
+        return tuple(lanes.values())
 
     def _enqueue_search_label(
         self,
         label: _SearchLabel,
         labels: list[_SearchLabel],
         best_label_by_state: dict[tuple[int, int], int],
-        queue: list[tuple[int, int, int, int, int, int]],
+        queue: list[tuple[int, int, int, int, int, int, int]],
         horizon_seconds: int,
-    ) -> bool:
-        """Queue a label; return False only when it arrives after the horizon."""
+        least_seconds: Mapping[int, int],
+    ) -> None:
+        """Queue a label unless it cannot reach a destination by the horizon."""
         trip_events = self._trip_time_index
         if trip_events is None:
             raise LocalGtfsDataError("The local stop-time index was not initialized")
         event_index = trip_events.trip_offsets[label.trip_index] + label.position
         arrival_seconds = trip_events.arrival_seconds[event_index]
-        if arrival_seconds > horizon_seconds:
-            return False
+        seconds_left = least_seconds.get(trip_events.stop_indexes[event_index])
+        if seconds_left is None or arrival_seconds + seconds_left > horizon_seconds:
+            return
         state = (label.trip_index, label.position)
         existing_id = best_label_by_state.get(state)
         candidate_cost = (label.transfer_count, -label.origin_departure_seconds)
@@ -1231,13 +1338,14 @@ class LocalGtfsSchedulePlanner:
                 -existing.origin_departure_seconds,
             )
             if candidate_cost >= existing_cost:
-                return True
+                return
         label_id = len(labels)
         labels.append(label)
         best_label_by_state[state] = label_id
         heappush(
             queue,
             (
+                arrival_seconds + seconds_left,
                 arrival_seconds,
                 label.transfer_count,
                 -label.origin_departure_seconds,
@@ -1246,7 +1354,6 @@ class LocalGtfsSchedulePlanner:
                 label_id,
             ),
         )
-        return True
 
     def _select_transfer_rule(
         self,
@@ -1483,8 +1590,467 @@ class LocalGtfsSchedulePlanner:
             trip_events.trip_offsets[offset_index] = event_count
         for columns in index.values():
             columns.sort_by_departure()
+        self._assign_trip_lanes(trip_events)
+        self._least_seconds_into = self._load_least_seconds(index, trip_events)
         self._trip_time_index = trip_events
         return index
+
+    def _assign_trip_lanes(self, trip_events: _TripTimeColumns) -> None:
+        """Group the trips among which only the first one to catch matters.
+
+        A lane holds trips of one route with the same stops and the same
+        boarding rules, ordered so that none overtakes the one before it.
+        """
+        trips_with_own_rules = {
+            trip_id
+            for rules in self._transfer_rules_by_pair.values()
+            for rule in rules
+            for trip_id in (rule.from_trip_id, rule.to_trip_id)
+            if trip_id is not None
+        }
+        trips_by_pattern: dict[tuple[object, ...], list[int]] = defaultdict(list)
+        times: list[tuple[array[int], array[int]]] = []
+        for trip_index, trip in enumerate(self._trips_by_index):
+            events = slice(
+                trip_events.trip_offsets[trip_index],
+                trip_events.trip_offsets[trip_index + 1],
+            )
+            departures = trip_events.departure_seconds[events]
+            arrivals = trip_events.arrival_seconds[events]
+            times.append((departures, arrivals))
+            runs_forward = all(map(le, arrivals, departures)) and all(
+                map(le, departures, arrivals[1:])
+            )
+            alone = not runs_forward or trip.trip_id in trips_with_own_rules
+            trips_by_pattern[
+                (
+                    trip.route_id,
+                    trip_events.stop_indexes[events].tobytes(),
+                    trip_events.pickup_types[events].tobytes(),
+                    trip_events.drop_off_types[events].tobytes(),
+                    trip_index if alone else None,
+                )
+            ].append(trip_index)
+
+        trip_events.lanes = array("I", bytes(4 * len(self._trips_by_index)))
+        trip_events.lane_ranks = array("I", bytes(4 * len(self._trips_by_index)))
+        lane_count = 0
+        for trip_indexes in trips_by_pattern.values():
+            trip_indexes.sort(key=times.__getitem__)
+            open_lanes: list[tuple[int, int, int]] = []
+            for trip_index in trip_indexes:
+                departures, arrivals = times[trip_index]
+                for position, (lane, rank, last_trip_index) in enumerate(open_lanes):
+                    last_departures, last_arrivals = times[last_trip_index]
+                    if all(map(le, last_departures, departures)) and all(
+                        map(le, last_arrivals, arrivals)
+                    ):
+                        rank += 1
+                        open_lanes[position] = (lane, rank, trip_index)
+                        break
+                else:
+                    lane, rank = lane_count, 0
+                    lane_count += 1
+                    open_lanes.append((lane, rank, trip_index))
+                trip_events.lanes[trip_index] = lane
+                trip_events.lane_ranks[trip_index] = rank
+
+    def _boardable_stop(self, stop_id: str) -> _Stop:
+        stop = self._stops.get(stop_id)
+        if stop is None:
+            raise ValueError(f"Unknown GTFS stop_id: {stop_id}")
+        if stop.location_type != 0:
+            raise UnsupportedStopLocation(
+                "Select a platform stop (location_type=0); the prototype does not model station walking"
+            )
+        return stop
+
+    def _load_routes(self) -> dict[str, str | None]:
+        routes: dict[str, str | None] = {}
+        for row in _read_rows(self._directory, "routes.txt", ("route_id",)):
+            route_id = row.get("route_id", "")
+            if not route_id or route_id in routes:
+                raise LocalGtfsDataError("Blank or duplicate route_id in routes.txt")
+            short_name = _optional_text(row.get("route_short_name"))
+            routes[route_id] = short_name
+            self._route_details[route_id] = RouteDetails(
+                route_id=route_id,
+                short_name=short_name,
+                route_type=_optional_integer(
+                    row.get("route_type"), field="route_type", filename="routes.txt"
+                ),
+                color=_normalised_route_color(row.get("route_color")),
+                agency_id=_optional_text(row.get("agency_id")),
+            )
+        return routes
+
+    def _load_stops(self) -> dict[str, _Stop]:
+        stops: dict[str, _Stop] = {}
+        for row in _read_rows(
+            self._directory,
+            "stops.txt",
+            ("stop_id", "stop_name"),
+        ):
+            stop_id = row.get("stop_id", "")
+            if not stop_id or stop_id in stops:
+                raise LocalGtfsDataError("Blank or duplicate stop_id in stops.txt")
+            location_type = _optional_integer(
+                row.get("location_type"),
+                field="location_type",
+                filename="stops.txt",
+            )
+            stop_access = _optional_integer(
+                row.get("stop_access"),
+                field="stop_access",
+                filename="stops.txt",
+            )
+            if stop_access not in (None, 0, 1):
+                raise LocalGtfsDataError("Invalid stop_access in stops.txt")
+            stops[stop_id] = _Stop(
+                stop_id=stop_id,
+                name=row.get("stop_name", ""),
+                location_type=0 if location_type is None else location_type,
+                parent_station=_optional_text(row.get("parent_station")),
+                stop_access=stop_access,
+                lat=_optional_coordinate(row.get("stop_lat"), field="stop_lat", limit=90),
+                lon=_optional_coordinate(row.get("stop_lon"), field="stop_lon", limit=180),
+            )
+        return stops
+
+    def _load_transfers(
+        self,
+    ) -> dict[tuple[str, str], tuple[_TransferRule, ...]]:
+        path = self._directory / "transfers.txt"
+        if not path.exists():
+            return {}
+
+        rules_by_pair: dict[tuple[str, str], list[_TransferRule]] = defaultdict(list)
+        source_keys: set[tuple[str, str, str, str, str, str]] = set()
+        for row in _read_rows(
+            self._directory,
+            "transfers.txt",
+            ("from_stop_id", "to_stop_id", "transfer_type"),
+        ):
+            from_stop_id = row.get("from_stop_id", "")
+            to_stop_id = row.get("to_stop_id", "")
+            if from_stop_id not in self._stops or to_stop_id not in self._stops:
+                raise LocalGtfsDataError("transfers.txt references an unknown stop_id")
+            transfer_type = _optional_integer(
+                row.get("transfer_type"),
+                field="transfer_type",
+                filename="transfers.txt",
+            )
+            transfer_type = 0 if transfer_type is None else transfer_type
+            if transfer_type not in range(6):
+                raise LocalGtfsDataError("Unsupported transfer_type in transfers.txt")
+            min_transfer_time = _optional_integer(
+                row.get("min_transfer_time"),
+                field="min_transfer_time",
+                filename="transfers.txt",
+            )
+            if min_transfer_time is not None and min_transfer_time < 0:
+                raise LocalGtfsDataError("Negative min_transfer_time in transfers.txt")
+            if transfer_type == 2 and min_transfer_time is None:
+                raise LocalGtfsDataError(
+                    "transfer_type=2 requires min_transfer_time in transfers.txt"
+                )
+
+            from_route_id = _optional_text(row.get("from_route_id"))
+            to_route_id = _optional_text(row.get("to_route_id"))
+            from_trip_id = _optional_text(row.get("from_trip_id"))
+            to_trip_id = _optional_text(row.get("to_trip_id"))
+            for route_id in (from_route_id, to_route_id):
+                if route_id is not None and route_id not in self._routes:
+                    raise LocalGtfsDataError("transfers.txt references an unknown route_id")
+            for trip_id, route_id in (
+                (from_trip_id, from_route_id),
+                (to_trip_id, to_route_id),
+            ):
+                if trip_id is not None and trip_id not in self._trips:
+                    raise LocalGtfsDataError("transfers.txt references an unknown trip_id")
+                if (
+                    trip_id is not None
+                    and route_id is not None
+                    and self._trips[trip_id].route_id != route_id
+                ):
+                    raise LocalGtfsDataError(
+                        "transfers.txt trip selector conflicts with its route selector"
+                    )
+            if transfer_type in (4, 5) and not (from_trip_id and to_trip_id):
+                raise LocalGtfsDataError(
+                    "transfer_type 4/5 requires both trip selectors"
+                )
+
+            source_key = (
+                from_stop_id,
+                to_stop_id,
+                from_trip_id or "",
+                to_trip_id or "",
+                from_route_id or "",
+                to_route_id or "",
+            )
+            if source_key in source_keys:
+                raise LocalGtfsDataError("Duplicate transfer rule primary key")
+            source_keys.add(source_key)
+
+            rule = _TransferRule(
+                from_stop_id=from_stop_id,
+                to_stop_id=to_stop_id,
+                transfer_type=transfer_type,
+                min_transfer_time_seconds=min_transfer_time,
+                from_route_id=from_route_id,
+                to_route_id=to_route_id,
+                from_trip_id=from_trip_id,
+                to_trip_id=to_trip_id,
+                specificity=_transfer_specificity(
+                    from_trip_id,
+                    to_trip_id,
+                    from_route_id,
+                    to_route_id,
+                ),
+            )
+            for from_platform in self._transfer_stop_platforms(from_stop_id):
+                for to_platform in self._transfer_stop_platforms(to_stop_id):
+                    rules_by_pair[(from_platform, to_platform)].append(rule)
+
+        return {
+            key: tuple(sorted(rules, key=lambda rule: rule.specificity))
+            for key, rules in rules_by_pair.items()
+        }
+
+    def _transfer_stop_platforms(self, stop_id: str) -> tuple[str, ...]:
+        stop = self._stops[stop_id]
+        if stop.location_type == 0:
+            return (stop_id,)
+        if stop.location_type != 1:
+            raise LocalGtfsDataError(
+                "transfers.txt endpoints must be platforms or parent stations"
+            )
+        platforms = tuple(self._station_platforms_by_id.get(stop_id, ()))
+        if not platforms:
+            raise LocalGtfsDataError("Transfer station has no platform children")
+        return platforms
+
+    def _load_pathways(self) -> dict[str, tuple[_PathwayEdge, ...]]:
+        if not (self._directory / "pathways.txt").exists():
+            return {}
+
+        adjacency: dict[str, list[_PathwayEdge]] = defaultdict(list)
+        pathway_ids: set[str] = set()
+        for row in _read_rows(
+            self._directory,
+            "pathways.txt",
+            (
+                "pathway_id",
+                "from_stop_id",
+                "to_stop_id",
+                "pathway_mode",
+                "is_bidirectional",
+            ),
+        ):
+            pathway_id = row.get("pathway_id", "")
+            from_stop_id = row.get("from_stop_id", "")
+            to_stop_id = row.get("to_stop_id", "")
+            if not pathway_id or pathway_id in pathway_ids:
+                raise LocalGtfsDataError("Blank or duplicate pathway_id in pathways.txt")
+            pathway_ids.add(pathway_id)
+            if from_stop_id not in self._stops or to_stop_id not in self._stops:
+                raise LocalGtfsDataError("pathways.txt references an unknown stop_id")
+
+            pathway_mode = _optional_integer(
+                row.get("pathway_mode"),
+                field="pathway_mode",
+                filename="pathways.txt",
+            )
+            bidirectional = _optional_integer(
+                row.get("is_bidirectional"),
+                field="is_bidirectional",
+                filename="pathways.txt",
+            )
+            if pathway_mode not in range(1, 8) or bidirectional not in (0, 1):
+                raise LocalGtfsDataError("Invalid mode/direction in pathways.txt")
+            if pathway_mode == 7 and bidirectional == 1:
+                raise LocalGtfsDataError("Exit-gate pathway cannot be bidirectional")
+            for stop_id in (from_stop_id, to_stop_id):
+                stop = self._stops[stop_id]
+                if stop.location_type not in (0, 2, 3, 4):
+                    raise LocalGtfsDataError(
+                        "pathways.txt endpoint has an unsupported location_type"
+                    )
+                if stop.stop_access == 1:
+                    raise LocalGtfsDataError(
+                        "pathways.txt endpoint is marked stop_access=1"
+                    )
+
+            traversal_seconds = _optional_integer(
+                row.get("traversal_time"),
+                field="traversal_time",
+                filename="pathways.txt",
+            )
+            # GTFS requires a positive traversal_time. A zero value carries no
+            # usable timing, so it is skipped like a missing one instead of
+            # making the whole snapshot unavailable; negative values still fail.
+            if traversal_seconds is None or traversal_seconds == 0:
+                continue
+            if traversal_seconds < 0:
+                raise LocalGtfsDataError("traversal_time must be positive")
+            adjacency[from_stop_id].append(
+                _PathwayEdge(
+                    to_stop_id=to_stop_id,
+                    pathway_id=pathway_id,
+                    pathway_mode=pathway_mode,
+                    traversal_seconds=traversal_seconds,
+                )
+            )
+            if bidirectional == 1:
+                adjacency[to_stop_id].append(
+                    _PathwayEdge(
+                        to_stop_id=from_stop_id,
+                        pathway_id=pathway_id,
+                        pathway_mode=pathway_mode,
+                        traversal_seconds=traversal_seconds,
+                    )
+                )
+
+        return {
+            stop_id: tuple(
+                sorted(edges, key=lambda edge: (edge.to_stop_id, edge.pathway_id))
+            )
+            for stop_id, edges in adjacency.items()
+        }
+
+    def _has_frequency_rows(self) -> bool:
+        if self._frequency_service_present is not None:
+            return self._frequency_service_present
+        with self._index_lock:
+            if self._frequency_service_present is not None:
+                return self._frequency_service_present
+            if not (self._directory / "frequencies.txt").exists():
+                self._frequency_service_present = False
+                return False
+
+            rows = _read_rows(
+                self._directory,
+                "frequencies.txt",
+                ("trip_id", "start_time", "end_time", "headway_secs"),
+            )
+            try:
+                self._frequency_service_present = next(rows, None) is not None
+            finally:
+                rows.close()
+            return self._frequency_service_present
+
+    def _pathway_paths_from(self, from_stop_id: str) -> dict[str, _PathwayPath]:
+        with self._index_lock:
+            cached = self._pathway_transfer_cache.get(from_stop_id)
+        if cached is not None:
+            return cached
+
+        shortest_seconds = {from_stop_id: 0}
+        previous: dict[str, tuple[str, _PathwayEdge]] = {}
+        queue = [(0, from_stop_id)]
+        while queue:
+            total_seconds, stop_id = heappop(queue)
+            if total_seconds != shortest_seconds.get(stop_id):
+                continue
+            for edge in self._pathways_by_from.get(stop_id, ()):
+                candidate_seconds = total_seconds + edge.traversal_seconds
+                known_seconds = shortest_seconds.get(edge.to_stop_id)
+                if known_seconds is not None and candidate_seconds >= known_seconds:
+                    continue
+                shortest_seconds[edge.to_stop_id] = candidate_seconds
+                previous[edge.to_stop_id] = (stop_id, edge)
+                heappush(queue, (candidate_seconds, edge.to_stop_id))
+
+        paths: dict[str, _PathwayPath] = {}
+        for to_stop_id in shortest_seconds:
+            stop = self._stops[to_stop_id]
+            if (
+                to_stop_id == from_stop_id
+                or stop.location_type != 0
+                or stop.stop_access == 1
+            ):
+                continue
+            path_stops = [to_stop_id]
+            path_edges: list[_PathwayEdge] = []
+            current_stop_id = to_stop_id
+            while current_stop_id != from_stop_id:
+                prior = previous.get(current_stop_id)
+                if prior is None:
+                    path_edges = []
+                    break
+                current_stop_id, edge = prior
+                path_stops.append(current_stop_id)
+                path_edges.append(edge)
+            if not path_edges:
+                continue
+            path_stops.reverse()
+            path_edges.reverse()
+            paths[to_stop_id] = _PathwayPath(
+                traversal_seconds=shortest_seconds[to_stop_id],
+                stop_ids=tuple(path_stops),
+                pathway_ids=tuple(edge.pathway_id for edge in path_edges),
+                pathway_modes=tuple(edge.pathway_mode for edge in path_edges),
+            )
+        with self._index_lock:
+            self._pathway_transfer_cache[from_stop_id] = paths
+        return paths
+
+    def _load_least_seconds(
+        self,
+        stop_time_index: Mapping[str, _StopTimeColumns],
+        trip_events: _TripTimeColumns,
+    ) -> tuple[tuple[tuple[int, int], ...], ...]:
+        """Per stop, the stops one step before it and the least time that takes.
+
+        A step is a ride to the next stop of a trip, on any day, or a change.
+        """
+        least: list[dict[int, int]] = [{} for _ in self._stops_by_index]
+        for trip_index in range(len(self._trips_by_index)):
+            for event in range(
+                trip_events.trip_offsets[trip_index],
+                trip_events.trip_offsets[trip_index + 1] - 1,
+            ):
+                seconds = trip_events.arrival_seconds[event + 1] - max(
+                    trip_events.arrival_seconds[event],
+                    trip_events.departure_seconds[event],
+                )
+                into = least[trip_events.stop_indexes[event + 1]]
+                from_stop_index = trip_events.stop_indexes[event]
+                if seconds < into.get(from_stop_index, seconds + 1):
+                    into[from_stop_index] = max(seconds, 0)
+        for from_stop_id in stop_time_index:
+            from_stop_index = self._stop_index_by_id[from_stop_id]
+            for to_stop_id, rules, pathway in self._transfer_options_from(from_stop_id):
+                seconds = max(
+                    min((rule.min_transfer_time_seconds or 0 for rule in rules), default=0),
+                    pathway.traversal_seconds if pathway is not None else 0,
+                )
+                into = least[self._stop_index_by_id[to_stop_id]]
+                if seconds < into.get(from_stop_index, seconds + 1):
+                    into[from_stop_index] = seconds
+        return tuple(tuple(into.items()) for into in least)
+
+    def _least_seconds_to(self, destination_stop_indexes: frozenset[int]) -> dict[int, int]:
+        """Least time from each stop to a destination, however good the connections.
+
+        Stops from which none can be reached within the search window are left out.
+        """
+        least = dict.fromkeys(destination_stop_indexes, 0)
+        queue = [(0, stop_index) for stop_index in sorted(destination_stop_indexes)]
+        while queue:
+            seconds, stop_index = heappop(queue)
+            if seconds > least[stop_index]:
+                continue
+            for from_stop_index, step_seconds in self._least_seconds_into[stop_index]:
+                candidate = seconds + step_seconds
+                if (
+                    candidate <= EARLIEST_JOURNEY_MAX_HORIZON_SECONDS
+                    and candidate < least.get(from_stop_index, candidate + 1)
+                ):
+                    least[from_stop_index] = candidate
+                    heappush(queue, (candidate, from_stop_index))
+        return least
 
     def _boardable_stop(self, stop_id: str) -> _Stop:
         stop = self._stops.get(stop_id)

@@ -27,6 +27,7 @@ STATIONS_GZIP_BUDGET_BYTES = 1_500_000
 NOLLENDORFPLATZ = "de:11000:900056102"
 ALEXANDERPLATZ = "de:11000:900100003"
 ALEXANDERPLATZ_TRAM = "de:11000:900100005"
+BRANDENBURGER_TOR = "S+U Brandenburger Tor (Berlin)"
 QUERY_COUNT = 20
 P95_BUDGET_SECONDS = 2.0
 
@@ -120,6 +121,40 @@ def test_station_query_p95_under_two_seconds(
 
     assert p95 <= P95_BUDGET_SECONDS
     assert "U2" in direct_route_names
+
+
+def test_next_journeys_with_a_change_under_two_seconds(
+    planner: LocalGtfsSchedulePlanner,
+) -> None:
+    stations = build_station_directory(
+        planner.stop_records(),
+        planner.served_route_ids_by_stop(),
+        planner.route_details,
+    )
+    origins = next(s for s in stations if s.station_id == NOLLENDORFPLATZ).child_stop_ids
+    destinations = next(s for s in stations if s.name == BRANDENBURGER_TOR).child_stop_ids
+
+    durations: list[float] = []
+    for departure_after in _query_times():
+        started = time.perf_counter()
+        journeys = planner.find_next_journeys_between(
+            origin_stop_ids=origins,
+            destination_stop_ids=destinations,
+            service_date=SERVICE_DATE,
+            departure_after=departure_after,
+            limit=4,
+        )
+        durations.append(time.perf_counter() - started)
+        assert len(journeys) == 4
+        departures = [journey.departure_time for journey in journeys]
+        arrivals = [journey.arrival_time for journey in journeys]
+        assert departures == sorted(set(departures))
+        assert arrivals == sorted(arrivals)
+
+    ordered = sorted(durations)
+    p95 = ordered[math.ceil(0.95 * len(ordered)) - 1]
+    print(f"\nnext four with a change: p95={p95:.3f}s max={ordered[-1]:.3f}s")
+    assert p95 <= P95_BUDGET_SECONDS
 
 
 def test_tram_stop_of_alexanderplatz_leads_to_the_direct_u2(

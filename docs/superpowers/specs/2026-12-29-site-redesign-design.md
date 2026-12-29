@@ -1,8 +1,8 @@
 # Novo visual do site, etapa 1: planejador
 
 - **Data:** 2026-12-29
-- **Estado:** direção e maquete **aprovadas pelo usuário em 2026-12-29**; este desenho aguarda a
-  confirmação do usuário.
+- **Estado:** direção e maquete **aprovadas pelo usuário em 2026-12-29**; este desenho foi
+  **aprovado pelo usuário em 2026-12-29**. Plano: `docs/superpowers/plans/2026-12-29-site-redesign.md`.
 - **Branch:** `feat/site-redesign`, criada a partir de `feat/favorite-delay-alerts` (PR 3).
 - **Base:** `2026-12-28-web-planner-design.md`. O que este documento não muda continua valendo.
 - **Referência visual:** `.superpowers/brainstorm/2026-12-29-site-redesign/maquete.html`, só neste
@@ -78,6 +78,9 @@ As estações vão apenas ao planejador deste computador, como já acontece ao c
 - **Cartão escolhido:** abre no próprio lugar, com paradas, trocas, "se perder a conexão", "se
   perder esta viagem" e as ações. As paradas intermediárias ficam recolhidas em "3 paradas no
   caminho". O primeiro resultado já vem aberto; só um fica aberto por vez.
+- **Nomes de estação** aparecem sem "U", "S+U", "Bhf" e "(Berlin)", como na maquete. Ficam inteiros
+  quando duas estações teriam o mesmo nome curto e quando dizem de qual outra parada sair.
+  (Acrescentado depois da aprovação; a maquete já mostrava assim.)
 - **Ações:** Iniciar viagem, Salvar, Copiar e Calendário. O formulário de salvar não muda de função.
 - **Mais tarde** aumenta o grupo principal: as diretas, se houver; senão, as com troca. Busca a partir
   de um minuto depois da última saída listada e acrescenta ao fim,
@@ -178,8 +181,8 @@ Uma coluna: mapa no alto com 36% da altura e as viagens numa folha por cima dele
 | Journey copied. / Could not copy. | Fahrt kopiert. / Kopieren nicht möglich. | Viagem copiada. / Não foi possível copiar. |
 | Countdown by the timetable. We do not use your location or confirm that the service is on time. | Countdown nach Fahrplan. Wir nutzen deinen Standort nicht und können nicht bestätigen, ob die Fahrt pünktlich ist. | Contagem pelo horário programado. Não usamos sua localização nem confirmamos se o trem está no horário. |
 
-Singular e plural são chaves separadas, como hoje. "A linha {line}" serve também para ônibus e bonde;
-em alemão, ônibus pede "den Bus {line}", numa chave própria. O português usa "troca" no site novo;
+Singular e plural são chaves separadas, como hoje. Ônibus e trem regional têm frases próprias ("Pegue
+o ônibus 100", "Nimm den Zug RE1"); o plano traz os textos. O português usa "troca" no site novo;
 "baldeação" sai dos textos do planejador.
 
 ## 8. Verificação

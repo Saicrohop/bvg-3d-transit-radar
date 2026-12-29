@@ -1,7 +1,8 @@
 # Favoritos e alerta de atraso antes da saída
 
 - **Data:** 2026-12-29
-- **Estado:** desenho aguardando aprovação do usuário. Nada foi implementado.
+- **Estado:** desenho aprovado pelo usuário em 2026-12-29, com o endereço do repositório como
+  contato. Nada foi implementado. O documento de privacidade continua pendente.
 - **Vale para:** site (`frontend/`), app (`mobile/`) e um novo serviço local de alertas.
 - **Documento irmão:** `2026-12-29-favorite-delay-alerts-privacy.md`, com aprovação separada.
 
@@ -36,13 +37,14 @@ O resto deste documento é proposta minha, salvo indicação em contrário.
 
 ## 2. O que existe hoje
 
-- **Fonte ao vivo.** Em 2026-12-29, uma leitura autorizada respondeu HTTP 403. O servidor do
-  VBB informou que a identificação do programa parece não ter contato (site do projeto,
-  repositório ou e-mail) ou versão, e pediu compressão. O projeto envia
-  `bvg-3d-radar/1.0`, sem contato. Esta é a causa provável; só uma nova leitura confirma.
+- **Fonte ao vivo.** Em 2026-12-29, uma leitura com `bvg-3d-radar/1.0` respondeu HTTP 403 e
+  pediu contato e compressão. Outra, às 08:50, com o contato do §10 e compressão, respondeu
+  HTTP 200 com 8.539 viagens, 24 delas canceladas. O código do projeto já pede compressão; falta
+  nele o contato.
 - **Atrasos.** Em outubro, a fonte trouxe de 7.496 a 9.453 viagens por leitura, com
   cancelamentos, e os códigos bateram com a tabela de horários da época. A tabela instalada
-  hoje é outra e ainda não foi comparada com a fonte.
+  hoje não serve mais: só 844 das 8.539 viagens foram encontradas nela. A fonte informa o código
+  da tabela que usa (`schedule_sha256=48b5df99`), diferente da instalada (`16335f2d…`).
 - **Linhas.** Um nome não identifica uma linha: 200 pares de nome e tipo de transporte são
   usados por mais de uma empresa. A S1 de Berlim também tem quatro códigos de rota.
 - **Planejador.** Devolve linha, modo e sentido nas viagens diretas. Nas viagens com
@@ -157,11 +159,14 @@ trajeto é salvo sem alerta e a tela explica como mudar.
 
 ## 8. Etapas
 
-1. **Recuperar a fonte.** Incluir o contato na identificação, confirmar o acesso, comparar
-   com a tabela de horários e calibrar o limite. Se a fonte não voltar, as etapas 3 e 4 param.
+1. **Recuperar a fonte.** Incluir o contato na identificação, atualizar a tabela de horários,
+   comparar as duas e calibrar o limite. Se a fonte voltar a recusar, as etapas 3 e 4 param.
 2. **Favoritos no site e no app.** Só no aparelho, sem alerta e sem serviço novo.
 3. **Serviço e alerta no site.** Só depois da aprovação do documento de privacidade.
 4. **Alerta no app Android.** Mesma condição, mais o projeto no Firebase.
+
+A tabela muda com frequência. O plano da etapa 3 precisa dizer como o serviço percebe a troca
+pelo código informado pela fonte e o que mostra até a tabela nova ser instalada.
 
 Cada etapa tem plano e revisão próprios. As etapas 1 e 2 não guardam dados pessoais no
 servidor.
@@ -180,7 +185,7 @@ O celular precisa estar ligado por USB para ativar ou mudar um alerta, mas não 
 
 ## 10. Contato enviado ao VBB
 
-A identificação passaria a ser:
+A identificação passa a ser:
 
 `bvg-3d-radar/1.0 (+https://github.com/Saicrohop/bvg-3d-transit-radar)`
 
@@ -190,8 +195,9 @@ permite; se isso for obrigatório, a etapa 1 vai mostrar.
 
 ## 11. Aprovações
 
-- [ ] Este desenho, que libera as etapas 1 e 2, inclusive as leituras periódicas da fonte.
-- [ ] O endereço do repositório como contato (§10).
+- [x] Este desenho, que libera as etapas 1 e 2, inclusive as leituras periódicas da fonte
+  (2026-12-29).
+- [x] O endereço do repositório como contato, §10 (2026-12-29).
 - [ ] O documento de privacidade, antes das etapas 3 e 4.
 - [ ] Ajuste do `AGENTS.md` pelo usuário: ele limita o site ao WebSocket de posições, e o
   site passaria a usar também o serviço local de alertas.

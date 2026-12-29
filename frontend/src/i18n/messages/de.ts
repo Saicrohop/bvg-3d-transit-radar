@@ -40,6 +40,13 @@ export const de: Record<MessageKey, string> = {
   saveWithReturn: 'Speichern und Rückweg anlegen',
   chooseReturn: 'Wähle jetzt den Rückweg. Du kannst die Uhrzeit ändern.',
   journeySaved: 'Strecke auf diesem Gerät gespeichert.',
+  favorites: 'Gespeicherte Strecken',
+  openFavorite: 'Verbindungen für {name} suchen',
+  editFavorite: '{name} bearbeiten',
+  deleteFavorite: '{name} löschen',
+  confirmDelete: '{name} löschen?',
+  delete: 'Löschen',
+  stationGone: 'Eine Haltestelle dieser Strecke ist nicht mehr im Fahrplan. Lösche sie und speichere sie neu.',
 
   // Search progress and errors
   searching: 'Suche läuft…',

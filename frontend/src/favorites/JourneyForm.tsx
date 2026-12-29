@@ -1,14 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 
-import { dateLocale, useI18n } from '../i18n'
+import { useI18n } from '../i18n'
 import { lineLabel } from '../planner/journeyText'
 import { TimeSelect } from '../planner/TimeSelect'
 import '../planner/planner.css'
-import type { JourneyDraft } from './favorites'
-
-const NAME_LIMIT = 60
-/** 1 is Monday; 1 January 2024 was a Monday. */
-const DAYS = [1, 2, 3, 4, 5, 6, 7]
+import { NAME_LIMIT, type JourneyDraft } from './favorites'
+import { WEEKDAYS, weekdayName } from './weekdays'
 
 /** Saves a new journey or edits a saved one; storing it is up to the caller. */
 export function JourneyForm({ draft, allowReturn, onSave, onCancel }: {
@@ -25,10 +22,6 @@ export function JourneyForm({ draft, allowReturn, onSave, onCancel }: {
   const [days, setDays] = useState(draft.days)
 
   useEffect(() => nameRef.current?.focus(), [])
-
-  const weekday = (day: number, width: 'short' | 'long') =>
-    new Intl.DateTimeFormat(dateLocale(locale), { timeZone: 'UTC', weekday: width })
-      .format(new Date(Date.UTC(2024, 0, day)))
 
   const save = (withReturn: boolean) => {
     if (days.length === 0) return
@@ -73,16 +66,16 @@ export function JourneyForm({ draft, allowReturn, onSave, onCancel }: {
       <div className="planner-save-group" role="group" aria-labelledby={`${id}-days`}>
         <span id={`${id}-days`} className="planner-label">{t('travelDays')}</span>
         <div className="planner-weekdays">
-          {DAYS.map((day) => (
+          {WEEKDAYS.map((day) => (
             <button
               key={day}
               type="button"
               className="planner-choice planner-weekday"
-              aria-label={weekday(day, 'long')}
+              aria-label={weekdayName(day, 'long', locale)}
               aria-pressed={days.includes(day)}
               onClick={() => toggle(day)}
             >
-              {weekday(day, 'short')}
+              {weekdayName(day, 'short', locale)}
             </button>
           ))}
         </div>

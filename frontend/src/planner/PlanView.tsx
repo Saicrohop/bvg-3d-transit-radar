@@ -3,11 +3,16 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from '
 import {
   addJourney,
   draftOf,
-  returnNameOf,
+  removeJourney,
+  replaceJourney,
+  returnNameAfter,
   returnTimeOf,
   toggleStation,
+  type Favorites,
   type JourneyDraft,
 } from '../favorites/favorites'
+import { FavoriteList } from '../favorites/FavoriteList'
+import { NotSaved } from '../favorites/NotSaved'
 import { ReturnHint } from '../favorites/ReturnHint'
 import { SaveJourney } from '../favorites/SaveJourney'
 import { useFavorites } from '../favorites/useFavorites'
@@ -79,11 +84,12 @@ export function PlanView({ client, stations, active, ref }: {
   const now = useNow()
   const { favorites, update } = useFavorites()
   const starred = useMemo(() => new Set(favorites.stations), [favorites.stations])
-  const [saveFailed, setSaveFailed] = useState(false)
+  const [starFailures, setStarFailures] = useState(0)
   const [origin, setOrigin] = useState<Station | undefined>()
   const [destination, setDestination] = useState<Station | undefined>()
   const [departure, setDeparture] = useState<DepartureChoice>({ kind: 'now' })
-  const [searching, setSearching] = useState(false)
+  /** The running search; each one gets the full time before it is called slow. */
+  const [searching, setSearching] = useState<AbortController | null>(null)
   const [slow, setSlow] = useState(false)
   const [result, setResult] = useState<SearchResult | null>(null)
   const [error, setError] = useState<SearchError | null>(null)
@@ -92,6 +98,7 @@ export function PlanView({ client, stations, active, ref }: {
   const requestSeq = useRef(0)
   const request = useRef<AbortController | null>(null)
   const detailRef = useRef<HTMLDivElement>(null)
+  const formRef = useRef<HTMLFormElement>(null)
 
   const { list, reload } = stations
   const coverage = useMemo(
@@ -103,7 +110,7 @@ export function PlanView({ client, stations, active, ref }: {
   const abortSearch = () => {
     requestSeq.current += 1
     request.current?.abort()
-    setSearching(false)
+    setSearching(null)
     setSlow(false)
   }
 
@@ -151,11 +158,11 @@ export function PlanView({ client, stations, active, ref }: {
   const nowOutOfCoverage = departure.kind === 'now' && todayOutOfCoverage
   const sameStation = origin !== undefined && origin.station_id === destination?.station_id
   const searchable = (query: SearchQuery): query is SearchQuery & { origin: Station; destination: Station } =>
-    !searching && coverage !== null
+    coverage !== null
     && query.origin !== undefined && query.destination !== undefined
     && query.origin.station_id !== query.destination.station_id
     && !(query.departure.kind === 'now' && todayOutOfCoverage)
-  const canSearch = searchable({ origin, destination, departure })
+  const canSearch = !searching && searchable({ origin, destination, departure })
 
   /** Takes what to search for, so that it does not depend on state that has not changed yet. */
   const search = async (query: SearchQuery) => {
@@ -173,7 +180,7 @@ export function PlanView({ client, stations, active, ref }: {
     const sequence = requestSeq.current
     const controller = new AbortController()
     request.current = controller
-    setSearching(true)
+    setSearching(controller)
     try {
       const response = await client.planStationJourneys(body, controller.signal)
       if (requestSeq.current !== sequence) return
@@ -187,7 +194,7 @@ export function PlanView({ client, stations, active, ref }: {
       // A station the server no longer knows means the station list is stale.
       if (errorCode(caught) === 'stop_not_found') reload()
     }
-    setSearching(false)
+    setSearching(null)
     setSlow(false)
   }
 
@@ -203,6 +210,40 @@ export function PlanView({ client, stations, active, ref }: {
     setDestination(origin)
   }
 
+  /** Stores a change to the favourites; false when it could not be saved. */
+  const store = (change: (current: Favorites) => Favorites) => {
+    const saved = update(change)
+    // A later change that is saved takes the star's failure message away.
+    if (saved) setStarFailures(0)
+    return saved
+  }
+
+  /** Searches a saved journey again, leaving now. */
+  const openFavorite = (from: Station, to: Station) => {
+    const way: SearchQuery = { origin: from, destination: to, departure: { kind: 'now' } }
+    // Also when no search can start, the old one and its results no longer match the form.
+    invalidate()
+    setReturning(null)
+    setOrigin(way.origin)
+    setDestination(way.destination)
+    setDeparture(way.departure)
+    void search(way)
+  }
+
+  // The list moves the focus to its title after a deletion; the last one takes the title with it.
+  const removed = useRef(false)
+  useEffect(() => {
+    if (!removed.current) return
+    removed.current = false
+    if (favorites.journeys.length === 0) formRef.current?.querySelector('input')?.focus()
+  }, [favorites.journeys])
+
+  const removeFavorite = (id: number) => {
+    if (!store((current) => removeJourney(current, id))) return false
+    removed.current = true
+    return true
+  }
+
   const chosenSource = selected && (selected.kind === 'direct' ? selected.journey : selected.suggestion)
   let draft: JourneyDraft | null = null
   if (selected && origin && destination) {
@@ -212,9 +253,10 @@ export function PlanView({ client, stations, active, ref }: {
 
   /** False when it could not be saved. */
   const saveJourney = (journey: JourneyDraft, withReturn: boolean) => {
-    if (!update((current) => addJourney(current, journey))) return false
-    setSaveFailed(false)
-    setReturning(withReturn ? { name: returnNameOf(journey.name), days: journey.days } : null)
+    // Before storing: the draft still holds the suggestion that the form started with.
+    const returnName = returnNameAfter(journey.name, draft?.name ?? '')
+    if (!store((current) => addJourney(current, journey))) return false
+    setReturning(withReturn ? { name: returnName, days: journey.days } : null)
     if (withReturn && result) {
       const way: SearchQuery = {
         origin: destination,
@@ -242,7 +284,9 @@ export function PlanView({ client, stations, active, ref }: {
     failed: stations.error !== null,
     starred,
     // Saving a station is not a change to the form: the search and its results stay.
-    onToggleStar: (stationId: string) => setSaveFailed(!update((current) => toggleStation(current, stationId))),
+    onToggleStar: (stationId: string) => {
+      if (!store((current) => toggleStation(current, stationId))) setStarFailures((failures) => failures + 1)
+    },
   }
 
   return (
@@ -256,7 +300,15 @@ export function PlanView({ client, stations, active, ref }: {
             </div>
           )}
 
-          <form className="planner-form" onSubmit={onSubmit}>
+          <FavoriteList
+            journeys={favorites.journeys}
+            stations={list?.stations ?? null}
+            onOpen={openFavorite}
+            onReplace={(journey) => store((current) => replaceJourney(current, journey))}
+            onRemove={removeFavorite}
+          />
+
+          <form ref={formRef} className="planner-form" onSubmit={onSubmit}>
             <div className="planner-route">
               <div className="planner-route-fields">
                 <StationField
@@ -279,11 +331,7 @@ export function PlanView({ client, stations, active, ref }: {
                     setDestination(station)
                   }}
                 />
-                {saveFailed && (
-                  <div className="planner-problem">
-                    <p role="alert">{t('notSaved')}</p>
-                  </div>
-                )}
+                <NotSaved attempt={starFailures} />
               </div>
               <button type="button" className="planner-choice planner-swap" aria-label={t('swap')} title={t('swap')} onClick={swap}>
                 ⇅

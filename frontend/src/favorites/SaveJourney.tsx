@@ -4,6 +4,7 @@ import { useI18n } from '../i18n'
 import '../planner/planner.css'
 import type { JourneyDraft } from './favorites'
 import { JourneyForm } from './JourneyForm'
+import { NotSaved } from './NotSaved'
 
 type View = 'closed' | 'open' | 'failed' | 'saved'
 
@@ -18,10 +19,12 @@ export function SaveJourney({ source, draft, allowReturn, onSave }: {
   onSave(draft: JourneyDraft, withReturn: boolean): boolean
 }) {
   const { t } = useI18n()
-  const [state, setState] = useState<{ source: object | null; view: View }>({ source, view: 'closed' })
+  const [state, setState] = useState<{ source: object | null; view: View; failures: number }>(
+    { source, view: 'closed', failures: 0 },
+  )
   const buttonRef = useRef<HTMLButtonElement>(null)
   const refocus = useRef(false)
-  if (state.source !== source) setState({ source, view: 'closed' })
+  if (state.source !== source) setState({ source, view: 'closed', failures: 0 })
   const view = state.source === source ? state.view : 'closed'
   const formShown = view === 'open' || view === 'failed'
 
@@ -31,7 +34,8 @@ export function SaveJourney({ source, draft, allowReturn, onSave }: {
     buttonRef.current?.focus()
   }, [formShown])
 
-  const show = (next: View) => setState({ source, view: next })
+  const show = (next: View) =>
+    setState({ source, view: next, failures: next === 'failed' ? state.failures + 1 : state.failures })
 
   const save = (saved: JourneyDraft, withReturn: boolean) => {
     if (!onSave(saved, withReturn)) return show('failed')
@@ -55,11 +59,7 @@ export function SaveJourney({ source, draft, allowReturn, onSave }: {
       {draft && formShown && (
         <JourneyForm draft={draft} allowReturn={allowReturn} onSave={save} onCancel={cancel} />
       )}
-      {view === 'failed' && (
-        <div className="planner-problem">
-          <p role="alert">{t('notSaved')}</p>
-        </div>
-      )}
+      <NotSaved attempt={view === 'failed' ? state.failures : 0} />
       {/* Always rendered, so that the message is announced. */}
       <p className="planner-message planner-save-status" role="status">
         {view === 'saved' ? t('journeySaved') : ''}

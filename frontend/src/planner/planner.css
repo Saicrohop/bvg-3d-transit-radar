@@ -191,6 +191,22 @@
 .planner-save-status:empty { margin-top: -8px; }
 .planner-column > .planner-return-hint:empty { margin-top: -16px; }
 
+.planner-favorites,
+.planner-favorite,
+.planner-favorite-confirm { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.planner-favorites .planner-heading { margin: 0; }
+.planner-favorites .planner-cards > li { min-width: 0; }
+.planner-favorite { padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.planner-favorite h3,
+.planner-favorite p { margin: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
+.planner-favorite h3 { font-size: 15px; }
+.planner-favorite .planner-chips { margin: 0; padding: 0; list-style: none; }
+/* Names make the buttons long, so their text may wrap. */
+.planner-favorite .planner-choice { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.planner-favorite .planner-choice:disabled { border-style: dashed; color: var(--muted); }
+/* Read by a screen reader, not shown. */
+.planner-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 .planner-footer { padding: 8px 16px 12px; border-top: 1px solid var(--line); }
 .planner-footer p { margin: 0; font-size: 14px; }
 .planner-footer .planner-footer-date { font-size: 12px; color: var(--muted); }
@@ -198,6 +214,7 @@
 .planner-card:focus-visible,
 .planner-submit:focus-visible,
 .planner-detail:focus-visible,
-.planner-return-hint:focus-visible { outline: 2px solid #e7ff49; outline-offset: 2px; }
+.planner-return-hint:focus-visible,
+.planner-favorites h2:focus-visible { outline: 2px solid #e7ff49; outline-offset: 2px; }
 /* Inset: the planner reaches the edges of the page. */
 .planner-view:focus-visible { outline: 2px solid #e7ff49; outline-offset: -2px; }

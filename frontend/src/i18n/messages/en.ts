@@ -38,6 +38,13 @@ export const en = {
   saveWithReturn: 'Save and create the return',
   chooseReturn: 'Now choose the return journey. You can change the time.',
   journeySaved: 'Journey saved on this device.',
+  favorites: 'Saved journeys',
+  openFavorite: 'Find journeys for {name}',
+  editFavorite: 'Edit {name}',
+  deleteFavorite: 'Delete {name}',
+  confirmDelete: 'Delete {name}?',
+  delete: 'Delete',
+  stationGone: 'A station of this journey is no longer in the schedule. Delete it and save it again.',
 
   // Search progress and errors
   searching: 'Searching…',

@@ -28,6 +28,8 @@ export type Favorites = { version: 1; nextId: number; journeys: FavoriteJourney[
 
 export const EMPTY_FAVORITES: Favorites = { version: 1, nextId: 1, journeys: [], stations: [] }
 
+/** Longest name of a saved journey. */
+export const NAME_LIMIT = 60
 const SEPARATOR = ' → '
 const WORKDAYS = [1, 2, 3, 4, 5]
 // A record, so that a new mode cannot be forgotten here.
@@ -131,6 +133,15 @@ export function draftOf(item: JourneyItem, origin: Station, destination: Station
 export function returnNameOf(name: string): string | null {
   const parts = name.split(SEPARATOR)
   return parts.length === 2 && parts[0] && parts[1] ? `${parts[1]}${SEPARATOR}${parts[0]}` : null
+}
+
+/**
+ * The way back's name after `name` was saved where `suggested` was offered. A suggestion cut
+ * by the limit would be inverted as a fragment, so then the way back takes its own.
+ */
+export function returnNameAfter(name: string, suggested: string): string | null {
+  const cut = suggested.length > NAME_LIMIT && name === suggested.slice(0, NAME_LIMIT).trim()
+  return cut ? null : returnNameOf(name)
 }
 
 export function returnTimeOf(time: string): string {

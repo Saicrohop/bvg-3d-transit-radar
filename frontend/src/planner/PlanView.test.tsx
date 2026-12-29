@@ -821,3 +821,225 @@ describe('PlanView: saving a journey', () => {
     expect(screen.getByText(hint)).toBeTruthy()
   })
 })
+
+describe('PlanView: saved journeys', () => {
+  const NOT_SAVED = 'This could not be saved on this device.'
+  const saved = (id: number, name: string, destination = ALEX) => ({
+    id,
+    name,
+    origin: { stationId: NOLLENDORF.station_id, name: NOLLENDORF.name },
+    destination: { stationId: destination.station_id, name: destination.name },
+    lines: [{ agencyId: '796', mode: 'u_bahn', shortName: 'U2', directionId: 1, headsign: null }],
+    time: '08:02',
+    days: [1, 2, 3, 4, 5],
+  })
+  const store = (...journeys: ReturnType<typeof saved>[]) =>
+    items.set('berlin-pulse-favorites', JSON.stringify({ version: 1, nextId: 10, stations: [], journeys }))
+  const storedNames = () =>
+    JSON.parse(items.get('berlin-pulse-favorites') ?? 'null').journeys.map((other: { name: string }) => other.name)
+  const field = (name: 'From' | 'To') => screen.getByRole<HTMLInputElement>('combobox', { name })
+  const heading = () => screen.queryByRole('heading', { name: 'Saved journeys' })
+  const blocked = () => {
+    throw new Error('blocked')
+  }
+
+  it('fills the stations and "Now", and searches at once', async () => {
+    store(saved(1, 'Work'))
+    const { client } = setup()
+    chooseRoute(ZOO, ALEX)
+    click('Other time')
+
+    click('Find journeys for Work')
+    await settle()
+
+    expect(field('From').value).toBe(NOLLENDORF.name)
+    expect(field('To').value).toBe(ALEX.name)
+    expect(button('Now').getAttribute('aria-pressed')).toBe('true')
+    expect(client.planStationJourneys).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        origin_station_id: NOLLENDORF.station_id,
+        destination_station_id: ALEX.station_id,
+        service_date: '2026-11-03',
+        departure_after: '08:00:00',
+      }),
+      expect.any(AbortSignal),
+    )
+    expect(card()).toBeTruthy()
+  })
+
+  it('supersedes a running search, ignores its late answer and counts the wait anew', async () => {
+    store(saved(1, 'Work'), saved(2, 'Zoo', ZOO))
+    const { client } = setup()
+    const old = deferred<JourneySearchResponse>()
+    const next = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise)
+    click('Find journeys for Work')
+    await wait(6_000)
+    expect(screen.getByText(SLOW)).toBeTruthy()
+
+    click('Find journeys for Zoo')
+
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(true)
+    expect(client.planStationJourneys.mock.calls[1][0]).toMatchObject({ destination_station_id: ZOO.station_id })
+    expect(screen.queryByText(SLOW)).toBeNull()
+    await act(async () => old.resolve(directJourneyFixture))
+    expect(cardOrNull()).toBeNull()
+    expect(button('Searching…').disabled).toBe(true)
+    await wait(5_000)
+    expect(screen.getByText(SLOW)).toBeTruthy()
+
+    await act(async () => next.resolve(directJourneyFixture))
+    expect(card()).toBeTruthy()
+  })
+
+  it('ends the return mode and closes the save form', async () => {
+    store(saved(1, 'Work'))
+    setup()
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+    click('Save journey')
+    click('Save and create the return')
+    await settle()
+    fireEvent.click(card())
+    click('Save journey')
+
+    click('Find journeys for Work')
+    await settle()
+
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull()
+    expect(screen.queryByText('Now choose the return journey. You can change the time.')).toBeNull()
+  })
+
+  it('only fills the form when today is outside the schedule', async () => {
+    store(saved(1, 'Work'))
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+    const { client } = setup()
+
+    click('Find journeys for Work')
+    await settle()
+
+    expect(field('From').value).toBe(NOLLENDORF.name)
+    expect(field('To').value).toBe(ALEX.name)
+    expect(client.planStationJourneys).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toContain('outside the available schedule')
+  })
+
+  it('does not search a journey whose station is gone', () => {
+    store(saved(1, 'Work', station('de:gone', ALEX.name)))
+    const { client } = setup()
+
+    expect(screen.queryByRole('button', { name: 'Find journeys for Work' })).toBeNull()
+    expect(screen.getByText(/no longer in the schedule/)).toBeTruthy()
+    expect(client.planStationJourneys).not.toHaveBeenCalled()
+  })
+
+  it('keeps edits and deletions on the device, also after a remount', () => {
+    store(saved(1, 'Work'), saved(2, 'Gym'), saved(3, 'Zoo', ZOO))
+    const { unmount } = setup()
+    click('Edit Work')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Office' } })
+    click('Save')
+    click('Delete Gym')
+    click('Cancel')
+    click('Delete Zoo')
+    click('Delete')
+
+    expect(storedNames()).toEqual(['Office', 'Gym'])
+    unmount()
+    setup()
+
+    expect(screen.getAllByRole('heading', { level: 3 }).map((title) => title.textContent)).toEqual(['Office', 'Gym'])
+  })
+
+  it('moves the focus to the first station field when the list disappears', () => {
+    store(saved(1, 'Work'))
+    setup()
+    click('Delete Work')
+
+    click('Delete')
+
+    expect(heading()).toBeNull()
+    expect(document.activeElement).toBe(field('From'))
+  })
+
+  it.each([
+    ['edit', () => click('Edit Work'), () => click('Save')],
+    ['deletion', () => click('Delete Work'), () => click('Delete')],
+  ])('keeps the stored journey and says so when the %s cannot be saved', (_, open, confirm) => {
+    store(saved(1, 'Work'))
+    setup()
+    open()
+    setItem.mockImplementationOnce(blocked)
+
+    confirm()
+
+    expect(screen.getByRole('alert').textContent).toBe(NOT_SAVED)
+    expect(storedNames()).toEqual(['Work'])
+    expect(heading()).toBeTruthy()
+  })
+
+  it('removes the form of a journey deleted in another tab', () => {
+    store(saved(1, 'Work'))
+    setup()
+    click('Edit Work')
+
+    store()
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: 'berlin-pulse-favorites' })))
+
+    expect(heading()).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull()
+  })
+
+  it('announces a star that could not be saved every time', () => {
+    setup()
+    chooseRoute()
+    const star = () => click(`Show ${ALEX.name} first in the list`)
+    setItem.mockImplementationOnce(blocked).mockImplementationOnce(blocked)
+
+    star()
+    const first = screen.getByRole('alert')
+    star()
+
+    expect(screen.getByRole('alert').textContent).toBe(NOT_SAVED)
+    expect(screen.getByRole('alert')).not.toBe(first)
+  })
+
+  it('announces a journey that could not be saved every time', async () => {
+    setup()
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+    click('Save journey')
+    setItem.mockImplementationOnce(blocked).mockImplementationOnce(blocked)
+
+    click('Save')
+    const first = screen.getByRole('alert')
+    click('Save')
+
+    expect(screen.getByRole('alert').textContent).toBe(NOT_SAVED)
+    expect(screen.getByRole('alert')).not.toBe(first)
+  })
+
+  const LONG_ORIGIN = station('de:long-a', 'S+U Aaaaaaaaaa Bbbbbbbbbb Strasse (Berlin)')
+  const LONG_DESTINATION = station('de:long-b', 'S+U Cccccccccc Dddddddddd Platz (Berlin)')
+
+  it.each([
+    ['kept', undefined, 'S+U Cccccccccc Dddddddddd Platz → S+U Aaaaaaaaaa Bbbbbbbbbb '],
+    ['replaced', 'Casa → Trabalho', 'Trabalho → Casa'],
+  ])('names the return of a journey whose cut suggestion was %s', async (_, typed, expected) => {
+    setup({ stations: { list: { ...stationList(), stations: [LONG_ORIGIN, LONG_DESTINATION] } } })
+    chooseRoute(LONG_ORIGIN, LONG_DESTINATION)
+    await search()
+    fireEvent.click(card())
+    click('Save journey')
+    const name = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' })
+    if (typed) fireEvent.change(name(), { target: { value: typed } })
+    click('Save and create the return')
+    await settle()
+    fireEvent.click(card())
+    click('Save journey')
+
+    expect(name().value).toBe(expected)
+  })
+})

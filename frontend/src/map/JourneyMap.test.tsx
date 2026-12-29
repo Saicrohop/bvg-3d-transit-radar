@@ -63,7 +63,7 @@ describe('JourneyMap (mocked renderer)', () => {
     expect(screen.getByRole('group', { name: 'Map of the journey' })).toBeTruthy()
   })
 
-  it('draws one GeoJSON source with coloured lines and stop circles, framed to the route', () => {
+  it('draws one GeoJSON source with coloured lines, dotted walks and stop circles, framed to the route', () => {
     render(view(LEGS))
     emit('style.load')
 
@@ -71,10 +71,14 @@ describe('JourneyMap (mocked renderer)', () => {
       'journey-route', { type: 'geojson', data: buildRouteGeoJson(LEGS) },
     )
     const layers = runtime.addLayer.mock.calls.map(([layer]) => layer)
-    expect(layers.map((layer) => layer.type)).toEqual(['line', 'circle'])
+    expect(layers.map((layer) => layer.type)).toEqual(['line', 'line', 'circle'])
     expect(layers.every((layer) => layer.source === 'journey-route')).toBe(true)
     expect(layers[0].paint).toEqual({ 'line-color': ['get', 'color'], 'line-width': 5 })
-    expect(layers[1].paint['circle-radius'])
+    expect(layers[1].filter).toEqual(['==', ['get', 'role'], 'walk'])
+    // Round caps on dashes without a length are dots.
+    expect(layers[1].layout['line-cap']).toBe('round')
+    expect(layers[1].paint['line-dasharray'][0]).toBe(0)
+    expect(layers[2].paint['circle-radius'])
       .toEqual(['match', ['get', 'role'], ['origin', 'destination'], 7, 'transfer', 6, 3.5])
     expect(runtime.fitBounds).toHaveBeenCalledExactlyOnceWith(routeBounds(LEGS), {
       padding: { top: 48, right: 32, bottom: 48, left: 32 }, duration: 0,

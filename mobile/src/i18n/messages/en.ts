@@ -42,6 +42,9 @@ export const en = {
   mode_ferry: 'Ferry',
   mode_other: 'Other',
   transferAt: 'Transfer at {station}',
+  ifMissed: 'If you miss it: {lines} at {departure}, arrives {arrival}',
+  ifMissedLater:
+    'If you miss it: {lines} at {departure}, arrives {arrival} ({minutes} min later)',
   scheduledGap: 'scheduled gap {minutes} min',
   durationMinutes: '{minutes} min',
   back: 'Back',

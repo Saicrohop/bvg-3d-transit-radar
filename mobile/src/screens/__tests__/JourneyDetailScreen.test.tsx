@@ -2,26 +2,32 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { AccessibilityInfo, Modal } from 'react-native';
 import { draftOf } from '../../favorites/favorites';
-import { I18nProvider } from '../../i18n';
+import { I18nProvider, type Locale } from '../../i18n';
 import { CARTO_DARK_STYLE_URL } from '../../map/mapStyle';
 import { buildRouteGeoJson, journeyItemToMapLegs } from '../../map/routeGeoJson';
 import { JourneyDetailScreen } from '../JourneyDetailScreen';
 import { directJourneyFixture } from './fixtures/journeyFixtures';
 import { directItem, transferItem, transferWithPathFixture } from './fixtures/detailFixtures';
 import type { JourneyItem } from '../../components/JourneyList';
+import type { JourneySearchResponse } from '../../types/planner';
 
 const snapshot = directJourneyFixture.snapshot;
+// 07:00 in Berlin, before the journeys of the fixtures.
+const NOW = new Date('2026-11-03T06:00:00Z');
+
+beforeEach(() => jest.useFakeTimers({ now: NOW }));
+afterEach(() => jest.useRealTimers());
 const ORIGIN = { station_id: 'a', name: 'U Nollendorfplatz (Berlin)', child_stop_ids: [], lines: [] };
 const DESTINATION = { station_id: 'b', name: 'S+U Alexanderplatz Bhf (Berlin)', child_stop_ids: [], lines: [] };
 
 const draft = draftOf(directItem, ORIGIN, DESTINATION);
 
-function renderDetail(item: JourneyItem, onBack = jest.fn(), canSave = true, onSave = jest.fn().mockResolvedValue(true), allowReturn = false) {
+function renderDetail(item: JourneyItem, onBack = jest.fn(), canSave = true, onSave = jest.fn().mockResolvedValue(true), allowReturn = false, response: JourneySearchResponse = directJourneyFixture, locale: Locale = 'en') {
   render(
-    <I18nProvider locale="en">
+    <I18nProvider locale={locale}>
       <JourneyDetailScreen
         item={item}
-        snapshot={snapshot}
+        response={response}
         onBack={onBack}
         draft={draft}
         canSave={canSave}
@@ -48,6 +54,32 @@ describe('JourneyDetailScreen', () => {
     const camera = screen.getByTestId('maplibre-camera');
     expect(camera.props.bounds).toEqual([13.3537, 52.4977, 13.3929, 52.5251]);
     expect(camera.props.padding).toEqual(expect.objectContaining({ top: expect.any(Number) }));
+  });
+
+  it('draws the walk of a transfer as dots, apart from the lines', () => {
+    renderDetail(transferItem);
+    const walk = screen.getByTestId('maplibre-layer-route-walk').props;
+    expect(walk.filter).toEqual(['==', ['get', 'role'], 'walk']);
+    expect(walk.layout['line-cap']).toBe('round');
+    expect(walk.paint['line-dasharray'][0]).toBe(0);
+    expect(screen.getByTestId('maplibre-layer-route-lines').props.filter).toContainEqual(['!=', ['get', 'role'], 'walk']);
+  });
+
+  it.each([
+    ['en', 'If you miss it: U2 at 08:12, arrives 08:28 (10 min later)'],
+    ['de', 'Falls du diese Verbindung verpasst: U2 um 08:12, Ankunft 08:28 (10 Min. später)'],
+    ['pt', 'Se você perder esta viagem: U2, saída 08:12, chegada 08:28 (10 min depois)'],
+  ] as const)('says in %s what comes next if the journey is missed', (locale, text) => {
+    const [journey] = directJourneyFixture.direct_journeys;
+    const later = { ...journey, departure_time: '08:12:00', arrival_time: '08:28:30' };
+    const response = { ...directJourneyFixture, direct_journeys: [journey, later] };
+    renderDetail({ kind: 'direct', journey }, jest.fn(), true, jest.fn(), false, response, locale);
+    expect(screen.getByText(text)).toBeTruthy();
+  });
+
+  it('says nothing about a next journey when the search found none', () => {
+    renderDetail(directItem);
+    expect(screen.queryByText(/If you miss it/)).toBeNull();
   });
 
   it('draws line and circle layers and never shows the user location', () => {

@@ -1,5 +1,5 @@
 // Pure rules for journey cards and the stop timeline (no React, no translated text).
-import { gtfsTimeToEpochMs } from './berlinTime'
+import { departureCountdown, gtfsTimeToEpochMs } from './berlinTime'
 import type { JourneySearchResponse, ScheduledJourney, ScheduledTransfer, TransferSuggestion, TransitMode } from './types'
 
 export type JourneyItem = (
@@ -69,6 +69,34 @@ export function firstJourney(response: JourneySearchResponse, searchedServiceDat
   if (journey) return { kind: 'direct', journey, searchedServiceDate }
   const [suggestion] = transferSuggestions(response)
   return suggestion ? { kind: 'transfer', suggestion, searchedServiceDate } : null
+}
+
+type JourneyTimes = { service_date: string; departure_time: string; arrival_time: string }
+
+/** The scheduled times of a journey, direct or not. */
+export function timesOf(item: JourneyItem): JourneyTimes {
+  return item.kind === 'direct' ? item.journey : item.suggestion
+}
+
+/**
+ * What to take if `item` is missed: of the journeys found that leave after it and have not
+ * departed by `now`, the one that arrives first. Null when the search found none.
+ */
+export function nextJourney(response: JourneySearchResponse, item: JourneyItem, now: Date): JourneyItem | null {
+  const { searchedServiceDate } = item
+  const found: JourneyItem[] = [
+    ...response.direct_journeys.map((journey) => ({ kind: 'direct' as const, journey, searchedServiceDate })),
+    ...transferSuggestions(response).map((suggestion) => (
+      { kind: 'transfer' as const, suggestion, searchedServiceDate }
+    )),
+  ]
+  const departure = (one: JourneyItem) => gtfsTimeToEpochMs(timesOf(one).service_date, timesOf(one).departure_time)
+  const arrival = (one: JourneyItem) => gtfsTimeToEpochMs(timesOf(one).service_date, timesOf(one).arrival_time)
+  const [next] = found
+    .filter((one) => departure(one) > departure(item))
+    .filter((one) => departureCountdown(now, timesOf(one).service_date, timesOf(one).departure_time).kind !== 'departed')
+    .sort((a, b) => arrival(a) - arrival(b) || departure(a) - departure(b))
+  return next ?? null
 }
 
 export type TimelineStop = { key: string; name: string; time: string; platform: string | null }

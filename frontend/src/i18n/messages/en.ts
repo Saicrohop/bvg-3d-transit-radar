@@ -77,6 +77,9 @@ export const en = {
   leavesFrom: 'from {stop}',
   pathwayWalk: 'walk about {minutes} min (timetable data)',
   transferAt: 'Transfer at {station}',
+  ifMissed: 'If you miss it: {lines} at {departure}, arrives {arrival}',
+  ifMissedLater:
+    'If you miss it: {lines} at {departure}, arrives {arrival} ({minutes} min later)',
   scheduledGap: 'scheduled gap {minutes} min',
   durationMinutes: '{minutes} min',
 

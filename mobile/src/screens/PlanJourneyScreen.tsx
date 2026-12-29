@@ -48,7 +48,7 @@ export type PlanJourneyScreenProps = {
   /** `route` holds the stations and the date of the search that found the journey. */
   onOpenJourney(
     item: JourneyItem,
-    snapshot: JourneySearchResponse['snapshot'],
+    response: JourneySearchResponse,
     route: { origin: Station; destination: Station; serviceDate: string },
   ): void;
   /** Null while they are not loaded. */
@@ -479,7 +479,7 @@ export function PlanJourneyScreen({
               searchedServiceDate={result.serviceDate}
               searchedDepartureAfter={result.departureAfter}
               onOpen={(item) =>
-                onOpenJourney(item, result.response.snapshot, {
+                onOpenJourney(item, result.response, {
                   origin: result.origin,
                   destination: result.destination,
                   serviceDate: result.serviceDate,

@@ -23,7 +23,7 @@ import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import { berlinNow } from './berlinTime'
 import { DepartureChooser, type DepartureChoice } from './DepartureChooser'
 import { JourneyDetail } from './JourneyDetail'
-import { firstJourney, type JourneyItem } from './journeyFormat'
+import { firstJourney, nextJourney, type JourneyItem } from './journeyFormat'
 import { JourneyList } from './JourneyList'
 import { PlannerApiError, type PlannerClient } from './plannerClient'
 import './planner.css'
@@ -495,7 +495,11 @@ export function PlanView({ client, stations, active, ref }: {
           aria-label={t('journeyDetailRegion')}
           tabIndex={-1}
         >
-          <JourneyDetail item={selected} active={active}>
+          <JourneyDetail
+            item={selected}
+            next={selected && result && nextJourney(result.response, selected, now)}
+            active={active}
+          >
             <SaveJourney
               source={chosenSource}
               draft={draft}

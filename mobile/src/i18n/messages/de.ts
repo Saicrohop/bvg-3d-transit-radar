@@ -45,6 +45,9 @@ export const de: Partial<Record<MessageKey, string>> = {
   mode_ferry: 'Fähre',
   mode_other: 'Sonstiges',
   transferAt: 'Umstieg in {station}',
+  ifMissed: 'Falls du diese Verbindung verpasst: {lines} um {departure}, Ankunft {arrival}',
+  ifMissedLater:
+    'Falls du diese Verbindung verpasst: {lines} um {departure}, Ankunft {arrival} ({minutes} Min. später)',
   scheduledGap: 'geplante Wartezeit {minutes} Min.',
   durationMinutes: '{minutes} Min.',
   back: 'Zurück',

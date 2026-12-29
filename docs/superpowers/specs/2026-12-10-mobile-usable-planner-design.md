@@ -207,7 +207,10 @@ de navegação fica com o builder, preferindo o mínimo de dependências nativas
 - **Mapa** (metade superior): fundo escuro, linha da viagem desenhada sobre as
   coordenadas das paradas atravessadas (segmentos retos parada-a-parada nesta etapa), cor
   do modo; marcadores de origem, destino e troca; enquadramento automático na rota.
+  O trecho a pé de uma troca é uma linha reta de pontinhos, não o caminho real (2026-12-29).
   Sem ponto "você está aqui", sem botão de localização, sem permissão.
+- **Se perder esta viagem** (pedido do usuário em 2026-12-29): acima das paradas, o próximo
+  transporte entre os resultados já achados, com a mesma regra do site.
 - **Linha do tempo** (metade inferior, rolável): cada parada da perna com horário
   programado; trocas mostram plataforma de chegada/saída e o tempo programado de troca
   (`scheduled_gap_seconds`), e o tempo de pathway só quando o GTFS fornece, sem afirmar

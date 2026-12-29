@@ -44,6 +44,9 @@ export const pt: Partial<Record<MessageKey, string>> = {
   mode_ferry: 'Balsa',
   mode_other: 'Outro',
   transferAt: 'Troca em {station}',
+  ifMissed: 'Se você perder esta viagem: {lines}, saída {departure}, chegada {arrival}',
+  ifMissedLater:
+    'Se você perder esta viagem: {lines}, saída {departure}, chegada {arrival} ({minutes} min depois)',
   scheduledGap: 'espera programada de {minutes} min',
   durationMinutes: '{minutes} min',
   back: 'Voltar',

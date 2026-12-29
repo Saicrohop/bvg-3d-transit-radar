@@ -82,6 +82,13 @@ function absoluteDeparture(j: ScheduledJourney): number {
   return gtfsTimeToEpochMs(j.service_date, j.departure_time);
 }
 
+/** The journeys with a transfer, by arrival. A "suggestion" of a single leg is not one. */
+export function transferSuggestions(response: JourneySearchResponse): TransferSuggestion[] {
+  return [response.transfer_suggestion, ...(response.later_transfer_suggestions ?? [])]
+    .filter((suggestion) => suggestion !== null)
+    .filter((suggestion) => suggestion.legs.length > 1);
+}
+
 function countdownText(c: Countdown, t: Translator): string | null {
   switch (c.kind) {
     case 'minutes':
@@ -167,10 +174,7 @@ export function JourneyList({ response, origin, now, searchedServiceDate, search
   });
   // Before 06:00 the list may mix the previous service date's night trips with today's.
   const direct = [...response.direct_journeys].sort((a, b) => absoluteDeparture(a) - absoluteDeparture(b));
-  // By arrival. A "suggestion" of a single leg is not a transfer, so it is not shown.
-  const suggestions = [response.transfer_suggestion, ...(response.later_transfer_suggestions ?? [])]
-    .filter((suggestion) => suggestion !== null)
-    .filter((suggestion) => suggestion.legs.length > 1);
+  const suggestions = transferSuggestions(response);
 
   const suggestionCard = (suggestion: TransferSuggestion) => (
     <Card

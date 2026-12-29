@@ -133,7 +133,7 @@ describe('PlanJourneyScreen', () => {
     fireEvent.press(screen.getByRole('button', { name: /^U2, S\+U Alexanderplatz/ }));
     expect(onOpenJourney).toHaveBeenCalledWith(
       { kind: 'direct', journey: directJourneyFixture.direct_journeys[0], searchedServiceDate: '2026-11-03' },
-      directJourneyFixture.snapshot,
+      directJourneyFixture,
       { origin: NOLLENDORF, destination: ALEXANDER, serviceDate: '2026-11-03' },
     );
   });

@@ -20,16 +20,25 @@ function frame(map: maplibregl.Map, legs: MapLeg[], duration: number) {
   else map.fitBounds(bounds, { padding: CAMERA_PADDING, duration })
 }
 
-/** Same layers as the app's RouteMap: straight segments between scheduled stops, no user location. */
+/** Same layers as the app's RouteMap: straight segments between scheduled stops, dots where one walks, no user location. */
 function drawRoute(map: maplibregl.Map, legs: MapLeg[]) {
   map.addSource(SOURCE, { type: 'geojson', data: buildRouteGeoJson(legs) })
   map.addLayer({
     id: 'journey-route-lines',
     type: 'line',
     source: SOURCE,
-    filter: ['==', ['geometry-type'], 'LineString'],
+    filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!=', ['get', 'role'], 'walk']],
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: { 'line-color': ['get', 'color'], 'line-width': 5 },
+  })
+  map.addLayer({
+    id: 'journey-route-walk',
+    type: 'line',
+    source: SOURCE,
+    filter: ['==', ['get', 'role'], 'walk'],
+    layout: { 'line-cap': 'round' },
+    // Round caps on dashes without a length: a row of dots.
+    paint: { 'line-color': '#FFFFFF', 'line-width': 4, 'line-dasharray': [0, 1.75] },
   })
   map.addLayer({
     id: 'journey-route-stops',

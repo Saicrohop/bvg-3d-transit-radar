@@ -4,6 +4,7 @@ import { useI18n } from '../i18n'
 import { MapErrorBoundary } from '../ui/LazyRadarMap'
 import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import type { JourneyItem } from './journeyFormat'
+import { missedText } from './journeyText'
 import './planner.css'
 import { journeyItemToMapLegs, routeBounds } from './routeGeoJson'
 import { StopTimeline } from './StopTimeline'
@@ -22,8 +23,10 @@ function MapLoadFailed({ onShown }: { onShown: () => void }) {
  * The chosen journey: its stops and, while the planner is shown, its map. Stays
  * mounted without a journey so that "Hide map" is remembered.
  */
-export function JourneyDetail({ item, active, children }: {
+export function JourneyDetail({ item, next = null, active, children }: {
   item: JourneyItem | null
+  /** What to take if `item` is missed, when the search found something. */
+  next?: JourneyItem | null
   active: boolean
   /** The other actions on the journey, beside "Hide map". */
   children?: ReactNode
@@ -73,7 +76,14 @@ export function JourneyDetail({ item, active, children }: {
           </Suspense>
         </MapErrorBoundary>
       )}
-      {item ? <StopTimeline item={item} /> : <p className="planner-message">{t('chooseJourney')}</p>}
+      {item ? (
+        <div className="planner-journey-stops">
+          {next && <p className="planner-missed">{missedText(item, next, t)}</p>}
+          <StopTimeline item={item} />
+        </div>
+      ) : (
+        <p className="planner-message">{t('chooseJourney')}</p>
+      )}
     </div>
   )
 }

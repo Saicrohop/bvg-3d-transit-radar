@@ -21,10 +21,10 @@ vi.mock('../map/JourneyMap', async (importOriginal) => {
   }
 })
 
-import { I18nProvider } from '../i18n'
+import { I18nProvider, type Locale } from '../i18n'
 import { JourneyDetail } from './JourneyDetail'
 import type { JourneyItem } from './journeyFormat'
-import { locatedJourneyFixture } from './testFixtures'
+import { locatedJourneyFixture, twoLegSuggestionFixture } from './testFixtures'
 
 const FAILED = 'The map could not be loaded. The stops are still listed.'
 const journey = locatedJourneyFixture.direct_journeys[0]
@@ -54,6 +54,38 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('JourneyDetail', () => {
+  it('says what comes next if the chosen journey is missed', () => {
+    const later: JourneyItem = {
+      kind: 'direct', journey: { ...journey, departure_time: '08:12:00', arrival_time: '08:28:30' },
+    }
+    const missed = (next: JourneyItem | null, locale: Locale = 'en') => (
+      <I18nProvider locale={locale}><JourneyDetail item={first} next={next} active={false} /></I18nProvider>
+    )
+    const { rerender } = render(missed(later))
+    expect(screen.getByText('If you miss it: U2 at 08:12, arrives 08:28 (10 min later)')).toBeTruthy()
+
+    rerender(missed({ kind: 'transfer', suggestion: twoLegSuggestionFixture }))
+    expect(screen.getByText('If you miss it: U2 + S1 at 08:02, arrives 08:20 (2 min later)')).toBeTruthy()
+
+    rerender(missed({ ...later, journey: { ...later.journey, arrival_time: '08:18:00' } } as JourneyItem))
+    expect(screen.getByText('If you miss it: U2 at 08:12, arrives 08:18')).toBeTruthy()
+
+    rerender(missed(null))
+    expect(screen.queryByText(/If you miss it/)).toBeNull()
+  })
+
+  it.each([
+    ['de', 'Falls du diese Verbindung verpasst: U2 um 08:12, Ankunft 08:28 (10 Min. später)'],
+    ['pt', 'Se você perder esta viagem: U2, saída 08:12, chegada 08:28 (10 min depois)'],
+  ] as const)('says it in %s', (locale, text) => {
+    const later: JourneyItem = {
+      kind: 'direct', journey: { ...journey, departure_time: '08:12:00', arrival_time: '08:28:30' },
+    }
+    render(<I18nProvider locale={locale}><JourneyDetail item={first} next={later} active={false} /></I18nProvider>)
+
+    expect(screen.getByText(text)).toBeTruthy()
+  })
+
   it('asks for a choice and mounts no map without one', async () => {
     render(view(null))
     await settle()
@@ -92,7 +124,7 @@ describe('JourneyDetail', () => {
 
     const room = container.querySelector('.planner-map')
     expect(room?.childNodes).toHaveLength(0)
-    expect(room?.nextElementSibling?.className).toBe('planner-timeline')
+    expect(room?.nextElementSibling?.className).toBe('planner-journey-stops')
     expect(map()).toBeNull()
 
     await settle()

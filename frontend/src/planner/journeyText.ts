@@ -1,7 +1,7 @@
 // Translated wording for journey cards and the stop timeline (no React).
 import { countText, type Locale, type MessageKey, type Translator } from '../i18n'
-import type { Countdown } from './berlinTime'
-import { displayedMinutes } from './journeyFormat'
+import { gtfsTimeToEpochMs, type Countdown } from './berlinTime'
+import { displayedMinutes, formatGtfsTime, timesOf, timelineOf, type JourneyItem } from './journeyFormat'
 import type { ScheduledTransfer, TransitMode } from './types'
 
 const MODE_LABEL_KEYS: Record<TransitMode, MessageKey> = {
@@ -45,6 +45,20 @@ export function countdownLabel(countdown: Countdown, t: Translator, locale: Loca
   if (countdown.kind === 'minutes') return countText(t, locale, 'departsInA11y', countdown.minutes)
   if (countdown.kind === 'now') return t('departsNowA11y')
   return countdownText(countdown, t)
+}
+
+/** "If you miss it: U2 + S2 at 20:02, arrives 20:15 (5 min later)", in scheduled times. */
+export function missedText(item: JourneyItem, next: JourneyItem, t: Translator): string {
+  const { service_date, departure_time, arrival_time } = timesOf(next)
+  const minuteOfArrival = (one: JourneyItem) =>
+    Math.floor(gtfsTimeToEpochMs(timesOf(one).service_date, timesOf(one).arrival_time) / 60_000)
+  const minutes = minuteOfArrival(next) - minuteOfArrival(item)
+  return t(minutes > 0 ? 'ifMissedLater' : 'ifMissed', {
+    lines: timelineOf(next).legs.map((leg) => lineLabel(leg.lineName, leg.mode, t)).join(' + '),
+    departure: formatGtfsTime(departure_time, service_date, next.searchedServiceDate),
+    arrival: formatGtfsTime(arrival_time, service_date, next.searchedServiceDate),
+    minutes,
+  })
 }
 
 /** "Transfer at X", the gap between the displayed `arrival` and next `departure` and, when the timetable has it, the walk; never an accessibility claim. */

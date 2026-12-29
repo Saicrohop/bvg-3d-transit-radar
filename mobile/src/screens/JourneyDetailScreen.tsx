@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { JourneyItem } from '../components/JourneyList';
+import { missedText, nextJourney } from '../components/nextJourney';
 import { RouteMap } from '../components/RouteMap';
 import { ScheduleNotice } from '../components/ScheduleNotice';
 import { StopTimeline } from '../components/StopTimeline';
@@ -9,11 +10,13 @@ import { JourneyForm } from '../favorites/JourneyForm';
 import { useI18n } from '../i18n';
 import { journeyItemToMapLegs } from '../map/routeGeoJson';
 import { APP_BACKGROUND } from '../theme/modes';
+import { useNow } from '../time/useNow';
 import type { JourneySearchResponse } from '../types/planner';
 
 export type JourneyDetailScreenProps = {
   item: JourneyItem;
-  snapshot: JourneySearchResponse['snapshot'];
+  /** The search that found the journey. */
+  response: JourneySearchResponse;
   onBack(): void;
   /** What the save form starts with. */
   draft: JourneyDraft;
@@ -29,8 +32,10 @@ export type JourneyDetailScreenProps = {
  * Route map on the upper half, a fixed schedule notice, then the scrollable
  * stop timeline. No location features.
  */
-export function JourneyDetailScreen({ item, snapshot, onBack, draft, canSave, allowReturn, onSave }: JourneyDetailScreenProps) {
+export function JourneyDetailScreen({ item, response, onBack, draft, canSave, allowReturn, onSave }: JourneyDetailScreenProps) {
   const { t } = useI18n();
+  const now = useNow();
+  const next = nextJourney(response, item, now);
   const legs = useMemo(() => journeyItemToMapLegs(item), [item]);
   const [saveState, setSaveState] = useState<'closed' | 'open' | 'saved'>('closed');
 
@@ -54,7 +59,7 @@ export function JourneyDetailScreen({ item, snapshot, onBack, draft, canSave, al
       </View>
       {/* Outside the ScrollView so the uncertainty notice never scrolls away. */}
       <View style={styles.notice}>
-        <ScheduleNotice snapshot={snapshot} compact={false} />
+        <ScheduleNotice snapshot={response.snapshot} compact={false} />
       </View>
       <ScrollView style={styles.details} contentContainerStyle={styles.detailsContent}>
         <Pressable
@@ -68,6 +73,7 @@ export function JourneyDetailScreen({ item, snapshot, onBack, draft, canSave, al
           <Text style={styles.backText}>{t('saveJourney')}</Text>
         </Pressable>
         {saveState === 'saved' ? <Text style={styles.saved}>{t('journeySaved')}</Text> : null}
+        {next ? <Text style={styles.missed}>{missedText(item, next, t)}</Text> : null}
         <StopTimeline item={item} />
       </ScrollView>
       {saveState === 'open' ? (
@@ -100,5 +106,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#24383D',
   },
   saveDisabled: { opacity: 0.45 },
+  missed: { color: '#F2F7F8', fontSize: 14, fontWeight: '600', lineHeight: 20 },
   saved: { color: '#C8D3D5', fontSize: 14, lineHeight: 20 },
 });

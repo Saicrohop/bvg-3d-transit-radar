@@ -25,7 +25,7 @@ type AppScreen =
   | {
       screen: 'detail';
       item: JourneyItem;
-      snapshot: JourneySearchResponse['snapshot'];
+      response: JourneySearchResponse;
       /** The stations and the date of the search that found the journey. */
       route: { origin: Station; destination: Station; serviceDate: string };
     };
@@ -58,7 +58,7 @@ export default function App() {
       return true;
     }
     const time = returnTimeOf(journey.time);
-    const lastDate = current.snapshot.calendar_max_date;
+    const lastDate = current.response.snapshot.calendar_max_date;
     // From the day that was searched: a night journey may belong to the previous service date.
     const date = returnDateOf(serviceDate, time, journey.days, lastDate, new Date());
     setReturnPlan({ origin: destination, destination: origin, serviceDate: date, time, name, days: journey.days });
@@ -86,7 +86,7 @@ export default function App() {
         >
           <PlanJourneyScreen
             client={plannerClient}
-            onOpenJourney={(item, snapshot, route) => setCurrent({ screen: 'detail', item, snapshot, route })}
+            onOpenJourney={(item, response, route) => setCurrent({ screen: 'detail', item, response, route })}
             favorites={favorites}
             favoritesFailed={failed}
             updateFavorites={update}
@@ -97,7 +97,7 @@ export default function App() {
         {current.screen === 'detail' && draft ? (
           <JourneyDetailScreen
             item={current.item}
-            snapshot={current.snapshot}
+            response={current.response}
             onBack={() => setCurrent({ screen: 'plan' })}
             draft={draft}
             canSave={favorites !== null}

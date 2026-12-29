@@ -10,8 +10,8 @@ const CAMERA_PADDING = { top: 48, right: 32, bottom: 48, left: 32 };
 const SINGLE_POINT_ZOOM = 15;
 
 /**
- * 2D route map: straight segments between scheduled stops over the Carto dark
- * basemap. Deliberately no user location, no location button, no tracking.
+ * 2D route map: straight segments between scheduled stops, dots where one walks,
+ * over the Carto dark basemap. Deliberately no user location, no location button, no tracking.
  */
 export function RouteMap({ legs }: { legs: MapLeg[] }) {
   const { t } = useI18n();
@@ -45,9 +45,17 @@ export function RouteMap({ legs }: { legs: MapLeg[] }) {
           <Layer
             id="route-lines"
             type="line"
-            filter={['==', ['geometry-type'], 'LineString']}
+            filter={['all', ['==', ['geometry-type'], 'LineString'], ['!=', ['get', 'role'], 'walk']]}
             layout={{ 'line-cap': 'round', 'line-join': 'round' }}
             paint={{ 'line-color': ['get', 'color'], 'line-width': 5 }}
+          />
+          {/* Round caps on dashes without a length: a row of dots. */}
+          <Layer
+            id="route-walk"
+            type="line"
+            filter={['==', ['get', 'role'], 'walk']}
+            layout={{ 'line-cap': 'round' }}
+            paint={{ 'line-color': '#FFFFFF', 'line-width': 4, 'line-dasharray': [0, 1.75] }}
           />
           <Layer
             id="route-stops"

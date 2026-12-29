@@ -31,13 +31,14 @@ function pointFeature(coordinates: Position, role: StopRole): Feature<Point> {
 
 /**
  * One straight-segment LineString per leg (located stops only; legs with fewer
- * than two located stops are omitted) plus one Point per located stop. The
- * junction between two legs is a single 'transfer' point: the arrival stop of
- * the earlier leg, or the boarding stop of the later leg if the former has no
- * coordinates.
+ * than two located stops are omitted) plus one Point per located stop. Where the
+ * next leg boards at another place, a straight 'walk' line joins the two
+ * 'transfer' points: the timetable has no path between them. Otherwise the
+ * junction is one 'transfer' point.
  */
 export function buildRouteGeoJson(legs: MapLeg[]): FeatureCollection {
   const lines: Feature<LineString>[] = []
+  const walks: Feature<LineString>[] = []
   const points: Feature<Point>[] = []
 
   legs.forEach((leg, legIndex) => {
@@ -58,9 +59,17 @@ export function buildRouteGeoJson(legs: MapLeg[]): FeatureCollection {
       const here = position(stop)
 
       if (isBoarding && !isFirstLeg) {
-        // Junction already emitted by the previous leg unless its arrival stop had no coordinates.
-        const previous = legs[legIndex - 1].path
-        if (here && !position(previous[previous.length - 1])) points.push(pointFeature(here, 'transfer'))
+        const arrival = position(legs[legIndex - 1].path.at(-1))
+        // The previous leg already drew its arrival stop.
+        if (!here || (arrival && arrival[0] === here[0] && arrival[1] === here[1])) return
+        points.push(pointFeature(here, 'transfer'))
+        if (arrival) {
+          walks.push({
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: [arrival, here] },
+            properties: { role: 'walk' },
+          })
+        }
         return
       }
       if (!here) return
@@ -73,7 +82,7 @@ export function buildRouteGeoJson(legs: MapLeg[]): FeatureCollection {
     })
   })
 
-  return { type: 'FeatureCollection', features: [...lines, ...points] }
+  return { type: 'FeatureCollection', features: [...lines, ...walks, ...points] }
 }
 
 /** [[west, south], [east, north]] over every located stop, or null when none is located. */

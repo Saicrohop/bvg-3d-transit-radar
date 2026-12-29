@@ -26,7 +26,8 @@ describe('journeyItemToMapLegs', () => {
 describe('buildRouteGeoJson', () => {
   const legs = journeyItemToMapLegs(transferItem)
   const fc = buildRouteGeoJson(legs)
-  const lines = fc.features.filter((f) => f.geometry.type === 'LineString')
+  const walks = fc.features.filter((f) => f.properties?.role === 'walk')
+  const lines = fc.features.filter((f) => f.geometry.type === 'LineString' && !walks.includes(f))
   const points = fc.features.filter((f) => f.geometry.type === 'Point')
 
   it('draws one LineString per leg with the final drawn colour', () => {
@@ -44,15 +45,30 @@ describe('buildRouteGeoJson', () => {
     ])
   })
 
-  it('marks origin, a single transfer point and destination', () => {
+  it('marks origin, both ends of the transfer and destination', () => {
     const roles = points.map((p) => [p.properties?.role, (p.geometry as Point).coordinates])
     expect(roles).toEqual([
       ['origin', [13.3537, 52.4995]],
       ['stop', [13.3627, 52.4977]],
       ['transfer', [13.3759, 52.5096]],
+      ['transfer', [13.3762, 52.5094]],
       ['stop', [13.3811, 52.5165]],
       ['destination', [13.3929, 52.5251]],
     ])
+  })
+
+  it('joins the two stops of a transfer by a walk', () => {
+    expect(walks.map((f) => (f.geometry as LineString).coordinates)).toEqual([
+      [[13.3759, 52.5096], [13.3762, 52.5094]],
+    ])
+  })
+
+  it('draws no walk and one transfer point when both legs use the same stop', () => {
+    const [first, second] = journeyItemToMapLegs(transferItem)
+    const samePlace = { ...second, path: [{ ...second.path[0], lat: 52.5096, lon: 13.3759 }, ...second.path.slice(1)] }
+    const roles = buildRouteGeoJson([first, samePlace]).features.map((f) => f.properties?.role)
+    expect(roles).not.toContain('walk')
+    expect(roles.filter((role) => role === 'transfer')).toHaveLength(1)
   })
 
   it('falls back to the mode colour when the route colour is too dark for the basemap', () => {
@@ -84,6 +100,7 @@ describe('buildRouteGeoJson', () => {
     const result = buildRouteGeoJson([located, second])
     const transfer = result.features.filter((f) => f.properties?.role === 'transfer')
     expect(transfer).toHaveLength(1)
+    expect(result.features.map((f) => f.properties?.role)).not.toContain('walk')
     expect((transfer[0].geometry as Point).coordinates).toEqual([13.3762, 52.5094])
   })
 })

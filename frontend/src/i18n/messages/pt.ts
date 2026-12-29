@@ -78,6 +78,9 @@ export const pt: Record<MessageKey, string> = {
   leavesFrom: 'saída de {stop}',
   pathwayWalk: 'caminhada de cerca de {minutes} min (segundo a tabela de horários)',
   transferAt: 'Baldeação em {station}',
+  ifMissed: 'Se você perder esta viagem: {lines}, saída {departure}, chegada {arrival}',
+  ifMissedLater:
+    'Se você perder esta viagem: {lines}, saída {departure}, chegada {arrival} ({minutes} min depois)',
   scheduledGap: 'espera programada de {minutes} min',
   durationMinutes: '{minutes} min',
 

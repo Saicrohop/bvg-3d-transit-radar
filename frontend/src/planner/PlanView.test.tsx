@@ -285,6 +285,24 @@ describe('PlanView', () => {
     }
   })
 
+  it('says what comes next if the open journey is missed, and nothing for the last one', async () => {
+    const { client } = setup()
+    const later = { ...twoLegSuggestionFixture, departure_time: '08:07:00', arrival_time: '08:25:00' }
+    client.planStationJourneys.mockResolvedValueOnce({
+      ...directJourneyFixture,
+      direct_journeys: [],
+      transfer_suggestion: twoLegSuggestionFixture,
+      later_transfer_suggestions: [{ ...later, legs: later.legs.map((leg) => ({ ...leg, trip_id: `${leg.trip_id}-b` })) }],
+    })
+    chooseRoute()
+    await search()
+    expect(screen.getByText('If you miss it: U2 + S1 at 08:07, arrives 08:25 (5 min later)')).toBeTruthy()
+
+    click(/08:07 → 08:25/)
+
+    expect(screen.queryByText(/If you miss it/)).toBeNull()
+  })
+
   it('announces a slow search after 5 seconds and cancels it, ignoring the late answer', async () => {
     const { client } = setup()
     const pending = deferred<JourneySearchResponse>()

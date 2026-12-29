@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Text,
   View,
+  type LayoutChangeEvent,
 } from 'react-native';
 import { PlannerApiError } from '../api/plannerClient';
 import type { PlannerClient } from '../api/plannerClient';
@@ -140,6 +141,12 @@ export function PlanJourneyScreen({
   const lastStationsLoad = useRef(0);
   const originField = useRef<React.ComponentRef<typeof View>>(null);
   const appliedPlan = useRef<ReturnPlan | null>(null);
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  /**
+   * Bringing the area under the form into view, once per return plan or opened journey:
+   * first its search has to settle, so that there is enough below to scroll to.
+   */
+  const resultsScroll = useRef<'searching' | 'due' | null>(null);
 
   // Any later save, wherever it was made, takes the star's failure message away.
   useEffect(() => setStarFailures(0), [favorites]);
@@ -200,6 +207,7 @@ export function PlanJourneyScreen({
   /** Any change to the form supersedes the in-flight search and clears what is shown. */
   const invalidate = () => {
     requestSeq.current += 1;
+    resultsScroll.current = null;
     setSearching(false);
     setResult(null);
     setError(null);
@@ -249,12 +257,14 @@ export function PlanJourneyScreen({
     try {
       const response = await client.planStationJourneys(request);
       if (requestSeq.current === seq) {
+        if (resultsScroll.current) resultsScroll.current = 'due';
         setResult({ response, serviceDate, departureAfter, origin: query.origin, destination: query.destination });
         // The journey came from another snapshot than the station list: refresh the list.
         if (response.snapshot.schedule_hash !== stationList?.snapshot.schedule_hash) loadStations();
       }
     } catch (caught) {
       if (requestSeq.current === seq) {
+        if (resultsScroll.current) resultsScroll.current = 'due';
         setError(searchError(caught));
         // A station the server no longer knows means the station list is stale.
         if (errorCode(caught) === 'stop_not_found') loadStations();
@@ -265,7 +275,7 @@ export function PlanJourneyScreen({
   };
   const searchForm = () => search({ origin, destination, departure });
 
-  /** Fills the form and searches at once. */
+  /** Fills the form, searches at once and then brings what it found into view. */
   const searchFor = (query: SearchQuery) => {
     // Also when no search can start, the old one and its results no longer match the form.
     invalidate();
@@ -273,6 +283,15 @@ export function PlanJourneyScreen({
     setDestination(query.destination);
     setDeparture(query.departure);
     void search(query);
+    // After `search`, which drops any earlier wish to scroll.
+    if (searchable(query)) resultsScroll.current = 'searching';
+  };
+
+  const showResults = ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+    // No width: the planner is still hidden under the detail screen.
+    if (resultsScroll.current !== 'due' || layout.width === 0) return;
+    resultsScroll.current = null;
+    scroll.current?.scrollTo({ y: layout.y, animated: true });
   };
 
   useEffect(() => {
@@ -313,7 +332,15 @@ export function PlanJourneyScreen({
   return (
     <View style={styles.screen}>
       <StatusBar barStyle="light-content" />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        ref={scroll}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        // A person who is scrolling is not pulled away.
+        onScrollBeginDrag={() => {
+          resultsScroll.current = null;
+        }}
+      >
         <View style={styles.brandRow}>
           <View style={styles.brandMark} />
           <Text accessibilityRole="header" style={styles.brand}>BERLIN PULSE</Text>
@@ -416,36 +443,39 @@ export function PlanJourneyScreen({
           </Pressable>
         </View>
 
-        <ReturnHint returning={returnPlan} />
+        {/* Always there, so that its position is known: the hint comes first in it. */}
+        <View testID="results-area" onLayout={showResults} style={styles.results}>
+          <ReturnHint returning={returnPlan} />
 
-        {error ? (
-          <View style={styles.errorBox}>
-            <Text accessibilityRole="alert" style={styles.alert}>
-              {error.withCoverageDate && coverage ? t(error.key, { date: formatDate(coverage.max) }) : t(error.key)}
-            </Text>
-            {error.retryable ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={t('retry')} onPress={searchForm} style={styles.retry}>
-                <Text style={styles.retryText}>{t('retry')}</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : null}
+          {error ? (
+            <View style={styles.errorBox}>
+              <Text accessibilityRole="alert" style={styles.alert}>
+                {error.withCoverageDate && coverage ? t(error.key, { date: formatDate(coverage.max) }) : t(error.key)}
+              </Text>
+              {error.retryable ? (
+                <Pressable accessibilityRole="button" accessibilityLabel={t('retry')} onPress={searchForm} style={styles.retry}>
+                  <Text style={styles.retryText}>{t('retry')}</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
 
-        {result ? (
-          <JourneyList
-            response={result.response}
-            now={now}
-            searchedServiceDate={result.serviceDate}
-            searchedDepartureAfter={result.departureAfter}
-            onOpen={(item) =>
-              onOpenJourney(item, result.response.snapshot, {
-                origin: result.origin,
-                destination: result.destination,
-                serviceDate: result.serviceDate,
-              })
-            }
-          />
-        ) : null}
+          {result ? (
+            <JourneyList
+              response={result.response}
+              now={now}
+              searchedServiceDate={result.serviceDate}
+              searchedDepartureAfter={result.departureAfter}
+              onOpen={(item) =>
+                onOpenJourney(item, result.response.snapshot, {
+                  origin: result.origin,
+                  destination: result.destination,
+                  serviceDate: result.serviceDate,
+                })
+              }
+            />
+          ) : null}
+        </View>
       </ScrollView>
       {/* Fixed footer: the uncertainty notice stays visible however long the results are. */}
       {snapshot ? (
@@ -466,6 +496,7 @@ const styles = StyleSheet.create({
   brand: { color: '#f3fff7', fontSize: 13, fontWeight: '900', letterSpacing: 1.6 },
   subtitle: { color: '#C8D3D5', fontSize: 13, marginTop: -8 },
   formCard: { gap: 14 },
+  results: { gap: 14 },
   stationRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stationFields: { flex: 1, gap: 8 },
   swap: {

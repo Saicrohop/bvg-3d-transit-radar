@@ -4,6 +4,7 @@ import { BackHandler, Modal, TextInput } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import App from '../App.tsx';
 import { FAVORITES_KEY } from '../src/favorites/favorites';
+import { weekdayName } from '../src/favorites/weekdays';
 import { createTranslator, resolveLocale } from '../src/i18n';
 import { directJourneyFixture } from '../src/screens/__tests__/fixtures/journeyFixtures';
 import type { StationListResponse } from '../src/types/planner';
@@ -188,11 +189,32 @@ describe('Expo application entry', () => {
     fireEvent.press(screen.getByRole('button', { name: /^U2, / }));
   });
 
-  it('saves a journey and then its return, and finds both again after a restart', async () => {
-    const HOME_WORK = 'U Nollendorfplatz → S+U Alexanderplatz Bhf';
-    const WORK_HOME = 'S+U Alexanderplatz Bhf → U Nollendorfplatz';
+  it('keeps the return when saving it fails', async () => {
     await openJourney();
     await press(t('saveJourney'));
+    await press(t('saveWithReturn'));
+    await openResult();
+    await press(t('saveJourney'));
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('full'));
+
+    await press(t('save'));
+
+    expect(screen.getByText(t('notSaved'))).toBeTruthy();
+    await press(t('cancel'));
+    pressBack();
+    expect(screen.getByText(t('chooseReturn'))).toBeTruthy();
+    expect(await savedJourneys()).toHaveLength(1);
+  });
+
+  it('saves a journey and then its return, and finds both again after a restart', async () => {
+    // Not the suggestions: what the return takes from the outbound journey must show.
+    const HOME_WORK = 'Home → Work';
+    const WORK_HOME = 'Work → Home';
+    const DAYS = [1, 2, 3, 4, 5, 6];
+    await openJourney();
+    await press(t('saveJourney'));
+    fireEvent.changeText(screen.UNSAFE_getByType(TextInput), HOME_WORK);
+    await press(weekdayName(6, 'long', locale));
     await press(t('saveWithReturn'));
 
     // Back on the planner, the other way round, searched at once.
@@ -214,19 +236,23 @@ describe('Expo application entry', () => {
     await openResult();
     await press(t('saveJourney'));
     expect(nameValue()).toBe(WORK_HOME);
+    const selected = [1, 2, 3, 4, 5, 6, 7].filter(
+      (day) => screen.getByRole('button', { name: weekdayName(day, 'long', locale) }).props.accessibilityState.selected,
+    );
+    expect(selected).toEqual(DAYS);
     expect(screen.queryByRole('button', { name: t('saveWithReturn') })).toBeNull();
     await press(t('save'));
     pressBack();
     expect(screen.queryByText(t('chooseReturn'))).toBeNull();
 
     expect(await savedJourneys()).toEqual([
-      expect.objectContaining({ id: 1, name: HOME_WORK, days: [1, 2, 3, 4, 5] }),
+      expect.objectContaining({ id: 1, name: HOME_WORK, days: DAYS }),
       expect.objectContaining({
         id: 2,
         name: WORK_HOME,
         origin: { stationId: 'de:11000:900100003', name: 'S+U Alexanderplatz Bhf (Berlin)' },
         destination: { stationId: 'de:11000:900056102', name: 'U Nollendorfplatz (Berlin)' },
-        days: [1, 2, 3, 4, 5],
+        days: DAYS,
       }),
     ]);
     const open = (name: string) => t('openFavorite', { name });

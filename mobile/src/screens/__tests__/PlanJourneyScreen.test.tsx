@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AccessibilityInfo, AppState } from 'react-native';
+import { AccessibilityInfo, AppState, ScrollView } from 'react-native';
 import { PlanJourneyScreen, type ReturnPlan } from '../PlanJourneyScreen';
 import { PlannerApiError } from '../../api/plannerClient';
 import { I18nProvider, type Locale } from '../../i18n';
@@ -892,5 +892,128 @@ describe('PlanJourneyScreen saved journeys', () => {
     await press(open);
     const star = locale === 'de' ? 'zuerst in der Liste zeigen' : 'primeiro na lista';
     expect(screen.getAllByRole('button', { name: new RegExp(star) })).toHaveLength(2);
+  });
+});
+
+describe('PlanJourneyScreen bringing results into view', () => {
+  let scrollTo: jest.SpyInstance;
+
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+    jest.clearAllMocks();
+    jest.useFakeTimers({ now: IN_COVERAGE_NOW });
+    scrollTo = jest.spyOn(ScrollView.prototype as unknown as { scrollTo(): void }, 'scrollTo');
+  });
+
+  afterEach(() => {
+    scrollTo.mockRestore();
+    jest.useRealTimers();
+  });
+
+  /** What React Native reports when the area under the form is laid out; all zero while hidden. */
+  const layout = (y: number, width = 360) =>
+    fireEvent(screen.getByTestId('results-area'), 'layout', {
+      nativeEvent: { layout: { x: 0, y, width, height: width && 200 } },
+    });
+
+  it('scrolls to the hint once per return plan, when its search has settled', async () => {
+    const { client, setPlan } = renderPlanner();
+    const pending = deferred<JourneySearchResponse>();
+    client.planStationJourneys.mockReturnValueOnce(pending.promise);
+    await loaded();
+    await setPlan(RETURN);
+
+    // Too early: without the results there may not be enough to scroll.
+    layout(500);
+    expect(scrollTo).not.toHaveBeenCalled();
+    await act(async () => pending.resolve(directJourneyFixture));
+    // Still hidden under the detail.
+    layout(0, 0);
+    expect(scrollTo).not.toHaveBeenCalled();
+    layout(640);
+    expect(scrollTo.mock.calls).toEqual([[{ y: 640, animated: true }]]);
+
+    layout(700);
+    fireEvent.press(screen.getByRole('button', { name: 'Tomorrow' }));
+    layout(720);
+    fireEvent.press(findButton());
+    await act(async () => {});
+    layout(740);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+
+    await setPlan({ ...RETURN });
+    layout(800);
+    expect(scrollTo).toHaveBeenCalledTimes(2);
+  });
+
+  it('scrolls to the hint also when the search for the return fails', async () => {
+    const { client, setPlan } = renderPlanner();
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError('network_unavailable', 'offline', 0));
+    await loaded();
+    await setPlan(RETURN);
+
+    layout(640);
+
+    expect(scrollTo.mock.calls).toEqual([[{ y: 640, animated: true }]]);
+  });
+
+  it('scrolls to the results once per opening of a saved journey', async () => {
+    await seed();
+    renderPlanner();
+    await loaded();
+
+    await press(OPEN);
+    layout(900);
+    layout(950);
+    expect(scrollTo.mock.calls).toEqual([[{ y: 900, animated: true }]]);
+
+    await press(OPEN);
+    layout(910);
+    expect(scrollTo).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not scroll once the person has started to', async () => {
+    await seed();
+    const { client } = renderPlanner();
+    const pending = deferred<JourneySearchResponse>();
+    client.planStationJourneys.mockReturnValueOnce(pending.promise);
+    await loaded();
+    await press(OPEN);
+
+    let node = screen.getByTestId('results-area').parent;
+    while (node && !node.props.onScrollBeginDrag) node = node.parent;
+    act(() => node!.props.onScrollBeginDrag());
+    await act(async () => pending.resolve(directJourneyFixture));
+    layout(900);
+
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('does not scroll for a search with the button, also one that replaced an opening', async () => {
+    await seed();
+    const { client } = renderPlanner();
+    client.planStationJourneys.mockReturnValueOnce(new Promise(() => {}));
+    await loaded();
+    await press(OPEN);
+    fireEvent.press(screen.getByRole('button', { name: 'Swap origin and destination' }));
+
+    fireEvent.press(findButton());
+    await act(async () => {});
+    layout(900);
+
+    expect(screen.getByText('Direct journeys')).toBeTruthy();
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('leaves the position when opening cannot search', async () => {
+    jest.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+    await seed();
+    renderPlanner();
+    await loaded();
+
+    await press(OPEN);
+    layout(900);
+
+    expect(scrollTo).not.toHaveBeenCalled();
   });
 });

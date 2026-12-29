@@ -2,6 +2,8 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from bvg_radar.alerts.line_delays import (
     LineKey,
     PlannedTrip,
@@ -9,6 +11,7 @@ from bvg_radar.alerts.line_delays import (
     load_planned_trips,
     trip_delay_seconds,
 )
+from bvg_radar.planning.local_gtfs import LocalGtfsDataError
 from bvg_radar.realtime.models import (
     StopScheduleRelationship,
     StopTimeUpdate,
@@ -88,6 +91,12 @@ def test_uses_the_arrival_when_there_is_no_departure() -> None:
     assert trip_delay_seconds(update, _planned(), _at(8, 5)) == 720
 
 
+def test_departure_is_preferred_over_arrival() -> None:
+    update = _update(_stop(2, arrival=_at(8, 15), departure=_at(8, 22)))
+
+    assert trip_delay_seconds(update, _planned(), _at(8, 5)) == 720
+
+
 def test_event_time_wins_over_the_delay_field() -> None:
     update = _update(_stop(2, departure=_at(8, 22), delay=0))
 
@@ -102,7 +111,7 @@ def test_uses_the_delay_field_without_a_time() -> None:
 
 def test_ignores_skipped_and_no_data_stops() -> None:
     update = _update(
-        _stop(1, delay=60, relationship=StopScheduleRelationship.NO_DATA),
+        _stop(1, delay=360, relationship=StopScheduleRelationship.NO_DATA),
         _stop(2, delay=60, relationship=StopScheduleRelationship.SKIPPED),
         _stop(3, departure=_at(8, 32)),
     )
@@ -213,6 +222,33 @@ def test_loader_reads_only_wanted_trips(tmp_path: Path) -> None:
     assert planned == {
         "wanted": PlannedTrip(LineKey("796", "bus", "", None), {4: (88800, 88860)})
     }
+
+
+@pytest.mark.parametrize(
+    ("field", "route_type", "direction_id", "stop_sequence"),
+    [
+        ("route_type", "x", "0", "1"),
+        ("direction_id", "3", "x", "1"),
+        ("stop_sequence", "3", "0", "x"),
+        ("stop_sequence", "3", "0", ""),
+    ],
+)
+def test_loader_rejects_bad_numbers(
+    tmp_path: Path,
+    field: str,
+    route_type: str,
+    direction_id: str,
+    stop_sequence: str,
+) -> None:
+    _write_gtfs(
+        tmp_path,
+        routes=[f"r,1,S1,{route_type}"],
+        trips=[f"r,t,{direction_id}"],
+        stop_times=[f"t,08:00:00,08:00:00,{stop_sequence}"],
+    )
+
+    with pytest.raises(LocalGtfsDataError, match=field):
+        load_planned_trips(tmp_path, ["t"])
 
 
 def _write_gtfs(

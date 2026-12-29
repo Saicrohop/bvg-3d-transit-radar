@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 import logging
 from pathlib import Path
 import threading
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -33,6 +32,7 @@ from bvg_radar.planning.local_gtfs import (
     UnsupportedFrequencyService,
     UnsupportedStopLocation,
     parse_gtfs_time,
+    service_day_start,
 )
 from bvg_radar.planning.modes import route_mode
 from bvg_radar.planning.snapshot import (
@@ -62,7 +62,6 @@ _LOGGER = logging.getLogger(__name__)
 # night service (GTFS times past 24:00:00), e.g. 00:30:00 -> 24:30:00.
 _NIGHT_SERVICE_CUTOFF_SECONDS = 6 * 3600
 _SECONDS_PER_DAY = 24 * 3600
-_SERVICE_TIME_ZONE = ZoneInfo("Europe/Berlin")
 
 
 class _SanitizedServerErrorBoundary:
@@ -567,15 +566,7 @@ def _search_service_days(
 
 def _absolute_time(service_date: date, gtfs_time: str) -> datetime:
     """GTFS time measured from noon minus 12 h of the service date in Berlin."""
-    noon = datetime(
-        service_date.year,
-        service_date.month,
-        service_date.day,
-        12,
-        tzinfo=_SERVICE_TIME_ZONE,
-    ).astimezone(timezone.utc)
-    # UTC arithmetic: aware-datetime arithmetic in one zone is wall-clock time.
-    return noon - timedelta(hours=12) + timedelta(seconds=parse_gtfs_time(gtfs_time))
+    return service_day_start(service_date) + timedelta(seconds=parse_gtfs_time(gtfs_time))
 
 
 def _error_body(code: str, message: str) -> dict[str, dict[str, str]]:

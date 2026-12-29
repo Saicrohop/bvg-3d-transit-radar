@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
-from bvg_radar.planning.local_gtfs import _read_rows, parse_gtfs_time
+from bvg_radar.planning.local_gtfs import (
+    LocalGtfsDataError,
+    _optional_integer,
+    _read_rows,
+    parse_gtfs_time,
+    service_day_start,
+)
 from bvg_radar.planning.modes import route_mode
 from bvg_radar.realtime.models import (
     StopScheduleRelationship,
@@ -17,7 +21,6 @@ from bvg_radar.realtime.models import (
     TripUpdate,
 )
 
-_SERVICE_TIME_ZONE = ZoneInfo("Europe/Berlin")
 _MAX_PLAUSIBLE_DELAY_SECONDS = 4 * 3600
 
 
@@ -48,10 +51,11 @@ def load_planned_trips(
         gtfs_directory, "trips.txt", ("route_id", "trip_id", "direction_id")
     ):
         if row["trip_id"] in wanted:
-            direction = row["direction_id"]
             trips[row["trip_id"]] = (
                 row["route_id"],
-                int(direction) if direction else None,
+                _optional_integer(
+                    row["direction_id"], field="direction_id", filename="trips.txt"
+                ),
             )
 
     route_ids = {route_id for route_id, _ in trips.values()}
@@ -62,10 +66,12 @@ def load_planned_trips(
         ("route_id", "agency_id", "route_short_name", "route_type"),
     ):
         if row["route_id"] in route_ids:
-            route_type = row["route_type"]
+            route_type = _optional_integer(
+                row["route_type"], field="route_type", filename="routes.txt"
+            )
             routes[row["route_id"]] = (
                 row["agency_id"],
-                route_mode(int(route_type) if route_type else None),
+                route_mode(route_type),
                 row["route_short_name"],
             )
 
@@ -80,7 +86,12 @@ def load_planned_trips(
         arrival = row["arrival_time"] or row["departure_time"]
         departure = row["departure_time"] or row["arrival_time"]
         if arrival:
-            times.setdefault(row["trip_id"], {})[int(row["stop_sequence"])] = (
+            sequence = _optional_integer(
+                row["stop_sequence"], field="stop_sequence", filename="stop_times.txt"
+            )
+            if sequence is None:
+                raise LocalGtfsDataError("Invalid stop_sequence in stop_times.txt")
+            times.setdefault(row["trip_id"], {})[sequence] = (
                 parse_gtfs_time(arrival),
                 parse_gtfs_time(departure),
             )
@@ -101,7 +112,7 @@ def trip_delay_seconds(
         or update.service_date is None
     ):
         return None
-    day_start = _service_day_start(update.service_date)
+    day_start = int(service_day_start(update.service_date).timestamp())
     if now < day_start + planned.times[min(planned.times)][1]:
         return None
 
@@ -149,16 +160,3 @@ def _event(
         if delay is not None:
             return scheduled + delay, scheduled
     return None
-
-
-def _service_day_start(service_date: date) -> int:
-    """GTFS times count from noon minus 12 h of the service date in Berlin."""
-    noon = datetime(
-        service_date.year,
-        service_date.month,
-        service_date.day,
-        12,
-        tzinfo=_SERVICE_TIME_ZONE,
-    ).astimezone(timezone.utc)
-    # UTC arithmetic: aware-datetime arithmetic in one zone is wall-clock time.
-    return int((noon - timedelta(hours=12)).timestamp())

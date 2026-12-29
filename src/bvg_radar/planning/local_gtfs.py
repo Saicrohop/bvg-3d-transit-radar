@@ -13,11 +13,12 @@ from array import array
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from heapq import heappop, heappush
 from pathlib import Path
 import threading
 from typing import Iterable, Iterator, Mapping, Sequence
+from zoneinfo import ZoneInfo
 
 OPERATION_UNCONFIRMED_MESSAGE = (
     "Há previsão de passagem, mas não conseguimos confirmar se o serviço está operando."
@@ -28,6 +29,7 @@ MAX_DEPARTURE_RESULTS = 100
 # after departure_after; it first tries a shorter window to stay fast.
 EARLIEST_JOURNEY_MAX_HORIZON_SECONDS = 4 * 3600
 _EARLIEST_SEARCH_HORIZON_OFFSETS_SECONDS = (3600, EARLIEST_JOURNEY_MAX_HORIZON_SECONDS)
+_SERVICE_TIME_ZONE = ZoneInfo("Europe/Berlin")
 _WEEKDAY_FIELDS = (
     "monday",
     "tuesday",
@@ -329,6 +331,19 @@ def parse_gtfs_time(value: str) -> int:
     if len(parts[0]) > 3 or not 0 <= minutes < 60 or not 0 <= seconds < 60:
         raise LocalGtfsDataError("GTFS time is outside the supported range")
     return hours * 3600 + minutes * 60 + seconds
+
+
+def service_day_start(service_date: date) -> datetime:
+    """The UTC instant GTFS times count from: noon minus 12 h in Berlin."""
+    noon = datetime(
+        service_date.year,
+        service_date.month,
+        service_date.day,
+        12,
+        tzinfo=_SERVICE_TIME_ZONE,
+    ).astimezone(timezone.utc)
+    # UTC arithmetic: aware-datetime arithmetic in one zone is wall-clock time.
+    return noon - timedelta(hours=12)
 
 
 def _parse_gtfs_date(value: str, *, filename: str) -> date:

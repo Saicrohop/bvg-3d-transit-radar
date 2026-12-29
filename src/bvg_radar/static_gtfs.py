@@ -28,6 +28,7 @@ from .gtfs_compatibility import (
     fetch_gtfs_realtime_payload,
     load_static_trip_routes,
 )
+from .http_identity import USER_AGENT
 
 
 MAX_STATIC_ARCHIVE_BYTES = 512 * 1024 * 1024
@@ -359,7 +360,7 @@ async def download_archive(
     digest = hashlib.sha256()
     async with session.get(
         url,
-        headers={"User-Agent": "bvg-3d-radar/1.0"},
+        headers={"User-Agent": USER_AGENT},
     ) as response:
         if response.status != 200:
             raise StaticGtfsUpdateError(

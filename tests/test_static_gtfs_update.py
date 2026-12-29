@@ -1085,7 +1085,7 @@ def test_download_archive_streams_to_disk_and_hashes(tmp_path: Path) -> None:
     assert session.calls == [
         (
             "https://example.test/gtfs.zip",
-            {"User-Agent": "bvg-3d-radar/1.0"},
+            {"User-Agent": "bvg-3d-radar/1.0 (+https://github.com/Saicrohop/bvg-3d-transit-radar)"},
         )
     ]
 

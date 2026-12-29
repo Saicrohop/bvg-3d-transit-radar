@@ -9,7 +9,10 @@ from bvg_radar.realtime.models import (
     GtfsRealtimeFetchStatus,
     GtfsRealtimeSnapshot,
 )
-from bvg_radar.realtime.source import AiohttpGtfsRealtimeSource
+from bvg_radar.realtime.source import (
+    AiohttpGtfsRealtimeSource,
+    GtfsRealtimeFetchError,
+)
 
 
 class FakeResponse:
@@ -133,7 +136,7 @@ def test_source_does_not_reuse_etag_from_an_invalid_protobuf_payload() -> None:
     recovered = asyncio.run(source.fetch())
 
     assert recovered.status is GtfsRealtimeFetchStatus.UPDATED
-    assert session.calls[1][1] == {"User-Agent": "bvg-3d-radar/1.0"}
+    assert session.calls[1][1] == {"User-Agent": "bvg-3d-radar/1.0 (+https://github.com/Saicrohop/bvg-3d-transit-radar)"}
 
 
 def test_source_rejects_uninitialized_protobuf_without_advancing_etag() -> None:
@@ -153,7 +156,7 @@ def test_source_rejects_uninitialized_protobuf_without_advancing_etag() -> None:
     recovered = asyncio.run(source.fetch())
 
     assert recovered.status is GtfsRealtimeFetchStatus.UPDATED
-    assert session.calls[1][1] == {"User-Agent": "bvg-3d-radar/1.0"}
+    assert session.calls[1][1] == {"User-Agent": "bvg-3d-radar/1.0 (+https://github.com/Saicrohop/bvg-3d-transit-radar)"}
 
 
 def test_source_sends_user_agent_and_reuses_etag_without_forcing_accept() -> None:
@@ -178,12 +181,12 @@ def test_source_sends_user_agent_and_reuses_etag_without_forcing_accept() -> Non
     assert session.calls == [
         (
             "https://production.gtfsrt.vbb.de/data",
-            {"User-Agent": "bvg-3d-radar/1.0"},
+            {"User-Agent": "bvg-3d-radar/1.0 (+https://github.com/Saicrohop/bvg-3d-transit-radar)"},
         ),
         (
             "https://production.gtfsrt.vbb.de/data",
             {
-                "User-Agent": "bvg-3d-radar/1.0",
+                "User-Agent": "bvg-3d-radar/1.0 (+https://github.com/Saicrohop/bvg-3d-transit-radar)",
                 "If-None-Match": '"first"',
             },
         ),
@@ -208,7 +211,7 @@ def test_source_clears_a_stale_etag_after_valid_response_without_etag() -> None:
     asyncio.run(source.fetch())
 
     assert session.calls[1][1]["If-None-Match"] == '"first"'
-    assert session.calls[2][1] == {"User-Agent": "bvg-3d-radar/1.0"}
+    assert session.calls[2][1] == {"User-Agent": "bvg-3d-radar/1.0 (+https://github.com/Saicrohop/bvg-3d-transit-radar)"}
 
 
 def test_source_rejects_html_despite_a_successful_http_status() -> None:
@@ -237,3 +240,28 @@ def test_source_rejects_an_empty_protobuf_response() -> None:
 
     with pytest.raises(RuntimeError, match="empty"):
         asyncio.run(source.fetch())
+
+
+def test_refusal_keeps_the_upstream_explanation() -> None:
+    session = FakeSession([FakeResponse(403, b"lacks contact details\x00" + b"x" * 5000)])
+    source = AiohttpGtfsRealtimeSource(session, "https://feed.example/data")
+    with pytest.raises(GtfsRealtimeFetchError, match="^GTFS-RT request failed with HTTP 403$") as caught:
+        asyncio.run(source.fetch())
+    assert caught.value.status == 403
+    assert caught.value.detail.startswith("lacks contact details")
+    assert "\x00" not in caught.value.detail
+    assert len(caught.value.detail) <= 600
+
+
+def test_refusal_with_unreadable_explanation_still_reports_the_status() -> None:
+    class BrokenBodyResponse(FakeResponse):
+        async def iter_chunked(self, chunk_size: int):
+            raise ConnectionError("connection lost")
+            yield b""
+
+    session = FakeSession([BrokenBodyResponse(429)])
+    source = AiohttpGtfsRealtimeSource(session, "https://feed.example/data")
+    with pytest.raises(GtfsRealtimeFetchError, match="^GTFS-RT request failed with HTTP 429$") as caught:
+        asyncio.run(source.fetch())
+    assert caught.value.status == 429
+    assert caught.value.detail is None

@@ -89,8 +89,7 @@ Horários ilustrativos. Em telas estreitas, tudo vira uma coluna: formulário, r
 - **Busca lenta:** depois de 5 s, avisa que destinos remotos podem levar mais de um minuto e
   oferece "Cancelar". Cancelar libera a tela; o servidor ainda termina o cálculo.
 - **Serviço desligado:** explica que o planejador precisa ser iniciado neste computador e leva
-  cerca de um minuto para ficar pronto. A lista de estações tenta de novo sozinha por cerca de um
-  minuto e meio; depois disso há o botão "Try again".
+  cerca de um minuto para ficar pronto. A lista de estações tenta de novo sozinha.
 
 ### 5.2 Radar ao vivo
 
@@ -212,5 +211,7 @@ vivo foi usado.
 - Os controles e o rótulo dos mapas continuam em inglês em alemão e português.
 - Há risco de sobreposição de elementos do radar entre 901 e 970 px, em janelas muito baixas e em
   alemão até 360 px.
+- No mapa da viagem, a roda do mouse e o gesto de um dedo movem o mapa e podem prender a rolagem
+  da coluna.
 - "Cancel" e "Try again" somem ao serem usados e o foco do teclado se perde.
 - Um dia fora da cobertura recusado pelo servidor não recarrega a lista de estações.

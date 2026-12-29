@@ -30,12 +30,15 @@ npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
 - O planejador escuta só em `127.0.0.1:8012` e leva cerca de 75 s para aceitar
-  conexões (carga do índice). Inicie-o antes do site ou logo depois: a lista de
-  estações tenta de novo sozinha por cerca de um minuto e meio; passado esse
-  tempo, use **Try again**.
-- Ele aceita o navegador apenas nas portas locais 5173 e 5175
-  (`PLANNER_CORS_ORIGINS`). Para outro endereço do planejador, sempre neste
-  computador, use `VITE_PLANNER_API_BASE_URL` no frontend.
+  conexões (carga do índice). Pode ser iniciado antes ou depois do site: enquanto
+  não houver lista de estações, o site tenta de novo sozinho (a cada 30 s, depois
+  das primeiras tentativas) e também assim que a aba volta a ficar visível.
+  **Try again** tenta na hora.
+- Ele aceita o navegador apenas nas portas locais 5173 e 5175. Essa lista é fixa
+  no código (`PLANNER_CORS_ORIGINS` em `src/bvg_radar/planning/api.py`), não é
+  uma variável de ambiente. Para outro endereço do planejador, sempre neste
+  computador, use `VITE_PLANNER_API_BASE_URL` no frontend; um valor inválido
+  impede o site inteiro de abrir, inclusive o radar.
 - O radar só é montado e conectado quando aberto pela primeira vez; depois a
   conexão continua e o mapa dele fica desligado enquanto a área está oculta. Ele
   precisa dos serviços descritos nas seções abaixo.

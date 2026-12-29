@@ -1,9 +1,14 @@
 # Orbital frontend
 
-Frontend React/TypeScript/Vite do BVG 3D Transit Radar. A aplicação fala somente
-com serviços locais: o planejador de horários programados e, no radar, snapshots
-JSON normalizados do backend; não baixa nem interpreta o Protobuf GTFS-Realtime
-da VBB.
+Frontend React/TypeScript/Vite do BVG 3D Transit Radar. Os dados de
+transporte vêm somente de serviços locais: o planejador de horários programados
+e, no radar, snapshots JSON normalizados do backend; a aplicação não baixa nem
+interpreta o Protobuf GTFS-Realtime da VBB.
+
+Os mapas, porém, usam a internet: o mapa da viagem e o do radar baixam o
+mapa-base da Carto. Os blocos pedidos cobrem a área mostrada, e no mapa da viagem
+essa área é a região da viagem; a Carto recebe esses pedidos. Sem mapa aberto,
+nada é pedido à Carto.
 
 ## Duas áreas
 
@@ -110,16 +115,23 @@ npm run planner:serve
 ```
 
 O serviço escuta em `127.0.0.1:8012` e leva cerca de 75 s para aceitar conexões.
-A lista de estações tenta de novo sozinha por cerca de um minuto e meio desde a
-abertura da página; depois disso, use **Try again**. O endereço pode ser trocado,
-sempre neste computador (`127.0.0.1`, `localhost` ou `[::1]`):
+Enquanto não houver lista de estações, o site tenta de novo sozinho: após 2, 4, 8,
+16, 30 e 30 s, depois a cada 30 s sem limite, e assim que a aba volta a ficar
+visível. **Try again** tenta na hora. Com uma lista já carregada, uma atualização
+que falha para depois dessas seis tentativas. O endereço pode ser trocado, sempre
+neste computador (`127.0.0.1`, `localhost` ou `[::1]`):
 
 ```bash
 export VITE_PLANNER_API_BASE_URL='http://127.0.0.1:8012'
 ```
 
-O serviço aceita o navegador somente nas portas locais 5173 e 5175
-(`PLANNER_CORS_ORIGINS`); `vite preview` precisa de `--port 5175` ou `5173`.
+Um valor inválido em `VITE_PLANNER_API_BASE_URL` impede o site inteiro de abrir,
+inclusive o radar.
+
+O serviço aceita o navegador somente nas portas locais 5173 e 5175; `vite preview`
+precisa de `--port 5175` ou `5173`. Essa lista é fixa no código
+(`PLANNER_CORS_ORIGINS` em `src/bvg_radar/planning/api.py`), não é uma variável de
+ambiente.
 
 ### Radar ao vivo
 

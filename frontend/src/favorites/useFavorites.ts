@@ -1,0 +1,46 @@
+import { useCallback, useEffect, useState } from 'react'
+
+import { EMPTY_FAVORITES, FAVORITES_KEY, parseFavorites, type Favorites } from './favorites'
+
+/** Throws when the browser blocks storage. */
+const readStored = () => parseFavorites(localStorage.getItem(FAVORITES_KEY))
+
+function readOrEmpty(): Favorites {
+  try {
+    return readStored()
+  } catch {
+    return EMPTY_FAVORITES
+  }
+}
+
+/** The favourites kept on this device, in step with other tabs. */
+export function useFavorites(): {
+  favorites: Favorites
+  /** Applies the change to what is stored now; false when it could not be saved. */
+  update(change: (current: Favorites) => Favorites): boolean
+} {
+  const [favorites, setFavorites] = useState(readOrEmpty)
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      // A null key means that another tab cleared the whole storage.
+      if (event.key === FAVORITES_KEY || event.key === null) setFavorites(readOrEmpty())
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  const update = useCallback((change: (current: Favorites) => Favorites) => {
+    try {
+      // Read again: another tab may have saved since the last render.
+      const next = change(readStored())
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(next))
+      setFavorites(next)
+      return true
+    } catch {
+      return false
+    }
+  }, [])
+
+  return { favorites, update }
+}

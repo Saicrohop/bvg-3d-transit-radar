@@ -42,9 +42,12 @@ O resto deste documento é proposta minha, salvo indicação em contrário.
   HTTP 200 com 8.539 viagens, 24 delas canceladas. O código do projeto já pede compressão; falta
   nele o contato.
 - **Atrasos.** Em outubro, a fonte trouxe de 7.496 a 9.453 viagens por leitura, com
-  cancelamentos, e os códigos bateram com a tabela de horários da época. A tabela instalada
-  hoje não serve mais: só 844 das 8.539 viagens foram encontradas nela. A fonte informa o código
-  da tabela que usa (`schedule_sha256=48b5df99`), diferente da instalada (`16335f2d…`).
+  cancelamentos, e os códigos bateram com a tabela de horários da época. Em
+  2026-12-29, a tabela instalada em 2026-12-10 já não servia: só 844 das 8.539 viagens foram
+  encontradas nela. A tabela nova, válida de 2026-12-23 a 2027-12-11, foi instalada às 09:12, e
+  todas as 8.423 viagens programadas da leitura foram encontradas. A fonte informa um código da
+  tabela (`schedule_sha256=48b5df99`), mas ele não é o começo do hash do arquivo baixado
+  (`5bf08556…`), então os dois não podem ser comparados diretamente.
 - **Linhas.** Um nome não identifica uma linha: 200 pares de nome e tipo de transporte são
   usados por mais de uma empresa. A S1 de Berlim também tem quatro códigos de rota.
 - **Planejador.** Devolve linha, modo e sentido nas viagens diretas. Nas viagens com
@@ -165,8 +168,9 @@ trajeto é salvo sem alerta e a tela explica como mudar.
 3. **Serviço e alerta no site.** Só depois da aprovação do documento de privacidade.
 4. **Alerta no app Android.** Mesma condição, mais o projeto no Firebase.
 
-A tabela muda com frequência. O plano da etapa 3 precisa dizer como o serviço percebe a troca
-pelo código informado pela fonte e o que mostra até a tabela nova ser instalada.
+A tabela pode ficar velha em menos de três semanas. O plano da etapa 3 precisa dizer como o
+serviço percebe a troca, pela mudança do código informado pela fonte ou pela queda das viagens
+encontradas, e o que mostra até a tabela nova ser instalada.
 
 Cada etapa tem plano e revisão próprios. As etapas 1 e 2 não guardam dados pessoais no
 servidor.

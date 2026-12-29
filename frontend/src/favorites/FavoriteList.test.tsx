@@ -129,6 +129,7 @@ describe('FavoriteList', () => {
   it('edits a journey without offering the return, then gives the focus back', () => {
     const { onReplace } = setup()
     click('Edit Work')
+    expect(screen.getByRole('form', { name: 'Edit Work' })).toBeTruthy()
     expect(document.activeElement).toBe(nameField())
     expect(queryButton('Save and create the return')).toBeNull()
 

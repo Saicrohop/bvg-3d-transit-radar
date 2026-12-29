@@ -57,7 +57,7 @@ export function SaveJourney({ source, draft, allowReturn, onSave }: {
         </button>
       )}
       {draft && formShown && (
-        <JourneyForm draft={draft} allowReturn={allowReturn} onSave={save} onCancel={cancel} />
+        <JourneyForm label={t('saveJourney')} draft={draft} allowReturn={allowReturn} onSave={save} onCancel={cancel} />
       )}
       <NotSaved attempt={view === 'failed' ? state.failures : 0} />
       {/* Always rendered, so that the message is announced. */}

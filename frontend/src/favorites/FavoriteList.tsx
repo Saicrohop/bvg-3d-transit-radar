@@ -51,6 +51,7 @@ function FavoriteCard({ journey, stations, mode, failures, onOpen, onMode, onRep
       <h3 id={`${id}-name`}>{journey.name}</h3>
       {mode === 'edit' ? (
         <JourneyForm
+          label={t('editFavorite', name)}
           draft={journey}
           allowReturn={false}
           onSave={(draft) => {

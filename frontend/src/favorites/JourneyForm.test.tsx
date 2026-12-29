@@ -23,7 +23,7 @@ function setup({ draft = DRAFT, allowReturn = true, locale = 'en' as Locale } = 
   const onCancel = vi.fn()
   render(
     <I18nProvider locale={locale}>
-      <JourneyForm draft={draft} allowReturn={allowReturn} onSave={onSave} onCancel={onCancel} />
+      <JourneyForm label="Save journey" draft={draft} allowReturn={allowReturn} onSave={onSave} onCancel={onCancel} />
     </I18nProvider>,
   )
   return { onSave, onCancel }

@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 // CPU only: the parsed rules are inspected, nothing is painted.
-describe('journey map keyboard focus', () => {
+describe('planner.css', () => {
   const css = readFileSync(resolve(process.cwd(), 'src', 'planner', 'planner.css'), 'utf8')
   let style: HTMLStyleElement
 
@@ -33,5 +33,10 @@ describe('journey map keyboard focus', () => {
     const rule = declarations(selector)
     expect(rule.getPropertyValue('outline')).toBe(`2px solid ${color}`)
     expect(rule.getPropertyValue('outline-offset')).toBe('-2px')
+  })
+
+  // Otherwise the hidden text is placed against the page, far from its card.
+  it('keeps the hidden weekdays inside their saved journey', () => {
+    expect(declarations('.planner-favorite').getPropertyValue('position')).toBe('relative')
   })
 })

@@ -26,10 +26,12 @@ nada é pedido à Carto.
 ## Idiomas e o que é guardado
 
 Inglês (principal), alemão e português. O site segue o idioma do navegador
-(qualquer outro cai em inglês) e tem o seletor EN/DE/PT. A única coisa guardada
-no navegador é o idioma escolhido, na chave `berlin-pulse-locale`. Origem,
-destino e horário não vão para a URL, o armazenamento ou o console. As traduções
-ainda precisam da revisão do usuário.
+(qualquer outro cai em inglês) e tem o seletor EN/DE/PT. O navegador guarda o
+idioma escolhido, na chave `berlin-pulse-locale`, e os trajetos e paradas que a
+pessoa salvar, na chave `berlin-pulse-favorites` (veja o
+[README principal](../README.md#trajetos-e-paradas-salvos-site-e-app)). Origem,
+destino e horário de uma busca não salva não são guardados, e nada disso vai para
+a URL ou o console. As traduções ainda precisam da revisão do usuário.
 
 ## Estado do radar
 

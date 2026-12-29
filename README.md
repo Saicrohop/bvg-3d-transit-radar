@@ -42,15 +42,42 @@ npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
 - O radar só é montado e conectado quando aberto pela primeira vez; depois a
   conexão continua e o mapa dele fica desligado enquanto a área está oculta. Ele
   precisa dos serviços descritos nas seções abaixo.
-- Idiomas: inglês (principal), alemão e português. A única coisa guardada no
-  navegador é o idioma escolhido, na chave `berlin-pulse-locale`. Origem,
-  destino e horário não são guardados.
+- Idiomas: inglês (principal), alemão e português. O navegador guarda só o
+  idioma escolhido, na chave `berlin-pulse-locale`, e os
+  [trajetos e paradas que você salvar](#trajetos-e-paradas-salvos-site-e-app).
+  A busca que você só faz, sem salvar, não é guardada.
 - O mapa da viagem só carrega depois de escolher uma viagem e busca o mapa-base
   da Carto na internet.
 - **A inspeção visual das telas está pendente**: ninguém as viu ainda.
 
 Detalhes em [`frontend/README.md`](frontend/README.md) e no
 [desenho do planejador no site](docs/superpowers/specs/2026-12-28-web-planner-design.md).
+
+## Trajetos e paradas salvos (site e app)
+
+O site e o app Android guardam trajetos, como Casa → Trabalho e a volta, e
+paradas preferidas.
+
+- **Salvar um trajeto:** busque, escolha uma viagem e use **Save journey**. Dê
+  um nome e confira o horário em que você costuma sair e os dias.
+  **Save and create the return** também busca o caminho de volta: escolha uma
+  viagem e salve de novo.
+- **Usar:** os trajetos salvos ficam no topo do planejador. **Find journeys
+  for …** busca saindo agora; dá para editar e apagar. Se uma estação sumir de
+  uma tabela de horários nova, o cartão explica e pede para salvar de novo.
+- **Paradas:** a estrela ao lado da estação escolhida faz essa estação aparecer
+  primeiro na lista.
+- **Onde ficam:** só no aparelho, na chave `berlin-pulse-favorites` (no site, o
+  `localStorage`). Nada é enviado a um servidor além da busca de viagem, e o
+  app não os inclui no backup do Android.
+- **Como se perdem:** limpar os dados do navegador ou do app, ou desinstalar o
+  app, apaga os favoritos. Não há cópia.
+- **Sem sincronização:** site e app não trocam favoritos. No site, cada
+  navegador e cada endereço (`localhost` ou `127.0.0.1`, e cada porta) tem a
+  sua própria lista.
+- Ainda não há alerta de atraso. As telas ainda não foram vistas pelo usuário;
+  o que falta está no
+  [desenho dos favoritos](docs/superpowers/specs/2026-12-29-favorite-delay-alerts-design.md).
 
 ## Estado das fases
 

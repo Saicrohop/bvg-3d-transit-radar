@@ -2,7 +2,8 @@
 
 - **Data:** 2026-12-29
 - **Estado:** desenho aprovado pelo usuário em 2026-12-29, com o endereço do repositório como
-  contato. Nada foi implementado. O documento de privacidade continua pendente.
+  contato. A etapa 2 está construída, mas o usuário ainda não viu as telas; as etapas 3 e 4
+  não começaram. O documento de privacidade continua pendente.
 - **Vale para:** site (`frontend/`), app (`mobile/`) e um novo serviço local de alertas.
 - **Documento irmão:** `2026-12-29-favorite-delay-alerts-privacy.md`, com aprovação separada.
 
@@ -39,8 +40,8 @@ O resto deste documento é proposta minha, salvo indicação em contrário.
 
 - **Fonte ao vivo.** Em 2026-12-29, uma leitura com `bvg-3d-radar/1.0` respondeu HTTP 403 e
   pediu contato e compressão. Outra, às 08:50, com o contato do §10 e compressão, respondeu
-  HTTP 200 com 8.539 viagens, 24 delas canceladas. O código do projeto já pede compressão; falta
-  nele o contato.
+  HTTP 200 com 8.539 viagens, 24 delas canceladas. O código do projeto pede compressão e já
+  envia o contato do §10.
 - **Atrasos.** Em outubro, a fonte trouxe de 7.496 a 9.453 viagens por leitura, com
   cancelamentos, e os códigos bateram com a tabela de horários da época. Em
   2026-12-29, a tabela instalada em 2026-12-10 já não servia: só 844 das 8.539 viagens foram
@@ -48,11 +49,27 @@ O resto deste documento é proposta minha, salvo indicação em contrário.
   todas as 8.423 viagens programadas da leitura foram encontradas. A fonte informa um código da
   tabela (`schedule_sha256=48b5df99`), mas ele não é o começo do hash do arquivo baixado
   (`5bf08556…`), então os dois não podem ser comparados diretamente.
+- **Medição para o limite.** `npm run alerts:calibrate` lê a fonte e imprime só totais. As
+  leituras em horário de pico ainda faltam (a partir de 2027-01-04), e o limite do §5 continua
+  provisório.
 - **Linhas.** Um nome não identifica uma linha: 200 pares de nome e tipo de transporte são
   usados por mais de uma empresa. A S1 de Berlim também tem quatro códigos de rota.
-- **Planejador.** Devolve linha, modo e sentido nas viagens diretas. Nas viagens com
-  baldeação, os trechos não trazem o sentido. A empresa não é devolvida em nenhum caso.
-- **Site e app.** Não têm favoritos nem notificações. O site guarda só o idioma.
+- **Planejador.** Devolve empresa (`agency_id`), modo, nome e sentido (`direction_id`) de cada
+  linha, nas viagens diretas e nos trechos com baldeação.
+- **Site e app.** Salvam trajetos e paradas só no aparelho, abrem, editam e apagam trajetos e
+  criam a volta (etapa 2). Não têm alerta, pausa nem notificações. O site guarda o idioma e os
+  favoritos; no app, o backup automático do Android está desligado.
+
+### Etapa 2: construída, ainda não vista em uma tela
+
+Os testes rodam sem tela. Ficam com o usuário:
+
+- ver as telas do site e do app;
+- revisar os textos em inglês, alemão e português;
+- gerar o APK quando quiser retomar o app (há uma dependência nativa nova, então o APK
+  anterior não serve);
+- no aparelho, conferir o teclado, as letras grandes, o TalkBack e se a tela rola até o aviso
+  para escolher a volta.
 
 ## 3. Caminhos considerados
 
@@ -164,7 +181,8 @@ trajeto é salvo sem alerta e a tela explica como mudar.
 
 1. **Recuperar a fonte.** Incluir o contato na identificação, atualizar a tabela de horários,
    comparar as duas e calibrar o limite. Se a fonte voltar a recusar, as etapas 3 e 4 param.
-2. **Favoritos no site e no app.** Só no aparelho, sem alerta e sem serviço novo.
+2. **Favoritos no site e no app.** Só no aparelho, sem alerta e sem serviço novo. Construída;
+   ver o §2.
 3. **Serviço e alerta no site.** Só depois da aprovação do documento de privacidade.
 4. **Alerta no app Android.** Mesma condição, mais o projeto no Firebase.
 

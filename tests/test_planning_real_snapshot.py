@@ -26,6 +26,7 @@ MANIFEST_PATH = SNAPSHOT_DIRECTORY.parent / "manifest.json"
 STATIONS_GZIP_BUDGET_BYTES = 1_500_000
 NOLLENDORFPLATZ = "de:11000:900056102"
 ALEXANDERPLATZ = "de:11000:900100003"
+ALEXANDERPLATZ_TRAM = "de:11000:900100005"
 QUERY_COUNT = 20
 P95_BUDGET_SECONDS = 2.0
 
@@ -119,6 +120,36 @@ def test_station_query_p95_under_two_seconds(
 
     assert p95 <= P95_BUDGET_SECONDS
     assert "U2" in direct_route_names
+
+
+def test_tram_stop_of_alexanderplatz_leads_to_the_direct_u2(
+    planner: LocalGtfsSchedulePlanner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(api, "LocalGtfsSchedulePlanner", lambda directory: planner)
+    app = api.create_planner_app(SNAPSHOT_DIRECTORY, MANIFEST_PATH)
+
+    async def search() -> httpx2.Response:
+        transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx2.AsyncClient(
+            transport=transport, base_url="http://planner.test"
+        ) as client:
+            return await client.post(
+                "/api/planner/journeys",
+                json={
+                    "origin_station_id": ALEXANDERPLATZ_TRAM,
+                    "destination_station_id": NOLLENDORFPLATZ,
+                    "service_date": SERVICE_DATE.isoformat(),
+                    "departure_after": "12:03:00",
+                },
+            )
+
+    response = asyncio.run(search())
+
+    assert response.status_code == 200
+    assert "U2" in {
+        journey["route_short_name"] for journey in response.json()["direct_journeys"]
+    }
 
 
 def test_stations_payload_under_budget(

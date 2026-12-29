@@ -142,6 +142,9 @@ de navegação fica com o builder, preferindo o mínimo de dependências nativas
   `stop_id` não segue o padrão DHID ficam como grupo próprio. O usuário não escolhe
   plataforma; a consulta usa todas as plataformas do grupo, e o card mostra a plataforma
   de embarque.
+- **Mudança aprovada em 2026-12-29:** só o prefixo DHID ainda deixava Alexanderplatz em sete
+  estações, e a do bonde escondia a U2 direta. Áreas do mesmo lugar a até 300 m da principal agora
+  viram uma estação (regra no contrato da API, §6.1); o card diz de qual parada a viagem sai.
 - Botão ⇅ troca origem e destino.
 - **Dados (proposta do agente):** novo endpoint `GET /api/planner/stations` devolve a lista
   completa uma vez por snapshot (13.387 grupos no VBB inteiro ou 2.967 só em Berlim — ver

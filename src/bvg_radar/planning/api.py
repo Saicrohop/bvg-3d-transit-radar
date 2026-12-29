@@ -169,11 +169,19 @@ class _JourneyRequest(BaseModel):
 
 
 class _StationDirectory:
-    """Stations of one snapshot, in response order and indexed by station_id."""
+    """Stations of one snapshot, in response order and indexed by station_id.
+
+    A station answers to the id of every area joined in it, so an id saved
+    before the areas were joined still works.
+    """
 
     def __init__(self, stations: tuple[Station, ...]) -> None:
         self.stations = stations
-        self._by_id = {station.station_id: station for station in stations}
+        self._by_id = {
+            station_id: station
+            for station in stations
+            for station_id in station.member_ids
+        }
 
     def get(self, station_id: str) -> Station | None:
         return self._by_id.get(station_id)
@@ -587,6 +595,7 @@ def _serialize_snapshot(metadata: SnapshotMetadata) -> dict[str, str]:
 
 
 def _serialize_station(station: Station) -> dict[str, Any]:
+    other_station_ids = station.member_ids[1:]
     return {
         "station_id": station.station_id,
         "name": station.name,
@@ -595,6 +604,9 @@ def _serialize_station(station: Station) -> dict[str, Any]:
             {"short_name": line.short_name, "mode": line.mode, "color": line.color}
             for line in station.lines
         ],
+        # Only the few hundred joined stations carry these, to keep the list small.
+        **({"other_station_ids": list(other_station_ids)} if other_station_ids else {}),
+        **({"other_names": list(station.other_names)} if station.other_names else {}),
     }
 
 

@@ -83,6 +83,13 @@ def _write_rows(path: Path, fieldnames: list[str], rows: list[dict[str, str]]) -
         writer.writerows(rows)
 
 
+def _append_row(path: Path, **values: str) -> None:
+    with path.open(encoding="utf-8", newline="") as stream:
+        columns = next(csv.reader(stream))
+    with path.open("a", encoding="utf-8", newline="") as stream:
+        csv.DictWriter(stream, columns, restval="").writerow(values)
+
+
 def _write_station_snapshot(directory: Path, *, extra_bus_stops: int = 0) -> Path:
     """Write a DHID-style snapshot: U2 Nollendorfplatz -> Alexanderplatz.
 
@@ -1154,6 +1161,56 @@ def test_stations_endpoint_groups_by_area_and_reports_snapshot(tmp_path: Path) -
             },
         ],
     }
+
+
+def test_split_station_is_listed_once_and_answers_to_each_of_its_ids(
+    tmp_path: Path,
+) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    tram_area = "de:11000:900100005"
+    # The tram stop of Alexanderplatz, some 100 m away and without the U2.
+    _append_row(
+        gtfs / "stops.txt",
+        stop_id=f"{tram_area}::1",
+        stop_name="U Alexanderplatz (Berlin) [Tram]",
+        location_type="0",
+        stop_lat="52.5225",
+        stop_lon="13.4113",
+    )
+    _append_row(
+        gtfs / "trips.txt",
+        route_id="M48R", service_id="WEEKDAY", trip_id="m48-b", direction_id="0",
+    )
+    for sequence, (stop_id, at) in enumerate(
+        [(f"{tram_area}::1", "09:00:00"), (f"{MOHRENSTRASSE}::1", "09:10:00")], start=1
+    ):
+        _append_row(
+            gtfs / "stop_times.txt",
+            trip_id="m48-b", stop_id=stop_id, stop_sequence=str(sequence),
+            arrival_time=at, departure_time=at,
+        )
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    listed = {
+        station["station_id"]: station
+        for station in _get(app, "/api/planner/stations").json()["stations"]
+    }
+    answers = [
+        _post(
+            app,
+            "/api/planner/journeys",
+            json={**STATION_JOURNEY_REQUEST, "destination_station_id": station_id},
+        )
+        for station_id in (ALEXANDERPLATZ, tram_area)
+    ]
+
+    assert set(listed) == {ALEXANDERPLATZ, NOLLENDORFPLATZ, MOHRENSTRASSE}
+    assert f"{tram_area}::1" in listed[ALEXANDERPLATZ]["child_stop_ids"]
+    assert listed[ALEXANDERPLATZ]["other_station_ids"] == [tram_area]
+    assert listed[ALEXANDERPLATZ]["other_names"] == ["U Alexanderplatz (Berlin) [Tram]"]
+    assert [answer.status_code for answer in answers] == [200, 200]
+    assert answers[0].json()["direct_journeys"]
+    assert answers[0].json() == answers[1].json()
 
 
 def test_stations_response_is_gzipped_when_requested(tmp_path: Path) -> None:

@@ -162,6 +162,7 @@ Devolve a lista completa de estações do snapshot de uma vez; o app a guarda s�
 ```
 
 - `station_id` é o prefixo DHID da área (`país:distrito:lugar`), ou o próprio `stop_id` quando não há prefixo DHID. Texto opaco para o client.
+- Áreas do mesmo lugar são juntadas em uma estação (2026-12-29): mesmo nome, ou `lugar/detalhe` ao lado de uma estação com trem ou metrô, a até 300 m da área principal. A principal é a que tem trem ou metrô, depois a de nome sem detalhe, depois a de mais linhas. Só as estações juntadas trazem `other_station_ids` (ids das outras áreas) e `other_names` (nomes diferentes do principal); os dois campos são opcionais. `POST /api/planner/journeys` aceita qualquer um desses ids e busca no lugar inteiro.
 - `name` vem da estação-pai cujo `stop_id` é a área, se existir; senão, do nome mais frequente das plataformas.
 - `child_stop_ids` lista só plataformas embarcáveis (`location_type=0`) com pelo menos um embarque ou desembarque regular programado; estações sem plataforma servida não aparecem.
 - `lines[]`: `short_name`, `mode` e `color` (nullable, `#RRGGBB` quando `routes.txt` traz cor válida). `mode` vem de `route_type`, nunca do nome curto: `400→u_bahn`, `109→s_bahn`, `900→tram`, `3/700→bus`, `2/100/106→regional`, `4/1000→ferry`, demais/ausente→`other`. Ordem: modo (u_bahn, s_bahn, tram, bus, regional, ferry, other) e depois nome natural.

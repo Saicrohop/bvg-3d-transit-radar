@@ -124,3 +124,95 @@ def test_stations_sorted_by_casefolded_name():
     served = {s.stop_id: frozenset({"r"}) for s in stops}
     result = build_station_directory(stops, served, _lookup(_route("r", "1", 3)))
     assert [s.name for s in result] == ["Alex", "Berlin", "zoo"]
+
+
+HUB = "de:11000:900100003"
+TRAM_STOP = "de:11000:900100005"
+SIDE_STREET = "de:11000:900100030"
+# Metres north of the first stop, as degrees of latitude.
+METRE = 1 / 111_195
+
+
+def _placed(stop_id: str, name: str, metres: float) -> StopRecord:
+    return StopRecord(stop_id, name, 0, None, 52.5 + metres * METRE, 13.4)
+
+
+def _directory(*stops: tuple[StopRecord, str]):
+    """Each stop is served by one of the routes u (rail), t (tram) or b (bus)."""
+    lookup = _lookup(_route("u", "U2", 400), _route("t", "M5", 900), _route("b", "100", 700))
+    return build_station_directory(
+        [stop for stop, _ in stops],
+        {stop.stop_id: frozenset({route}) for stop, route in stops},
+        lookup,
+    )
+
+
+def test_split_station_becomes_one_named_after_its_rail_stop():
+    (station,) = _directory(
+        (_placed(f"{TRAM_STOP}::1", "U Alexanderplatz (Berlin) [Tram]", 220), "t"),
+        (_placed(f"{SIDE_STREET}::1", "S+U Alexanderplatz Bhf/Memhardstr. (Berlin)", 180), "b"),
+        (_placed(f"{HUB}::2", "S+U Alexanderplatz Bhf (Berlin)", 0), "u"),
+    )
+    assert station.station_id == HUB
+    assert station.name == "S+U Alexanderplatz Bhf (Berlin)"
+    assert station.child_stop_ids == (f"{HUB}::2", f"{TRAM_STOP}::1", f"{SIDE_STREET}::1")
+    assert [line.short_name for line in station.lines] == ["U2", "M5", "100"]
+    assert station.member_ids == (HUB, TRAM_STOP, SIDE_STREET)
+    assert station.other_names == (
+        "S+U Alexanderplatz Bhf/Memhardstr. (Berlin)",
+        "U Alexanderplatz (Berlin) [Tram]",
+    )
+
+
+def test_stops_with_the_same_name_are_joined_without_rail():
+    (station,) = _directory(
+        (_placed("de:11000:2::1", "Rathaus (Berlin)", 290), "b"),
+        (_placed("de:11000:1::1", "Rathaus (Berlin)", 0), "b"),
+    )
+    assert station.station_id == "de:11000:1"
+    assert station.other_names == ()
+
+
+def test_far_apart_namesakes_stay_apart():
+    result = _directory(
+        (_placed("de:11000:1::1", "S Rathaus (Berlin)", 0), "u"),
+        (_placed("de:11000:2::1", "Rathaus (Berlin)", 310), "b"),
+    )
+    assert [station.member_ids for station in result] == [("de:11000:2",), ("de:11000:1",)]
+
+
+def test_joining_is_measured_from_the_main_stop_not_along_a_chain():
+    result = _directory(
+        (_placed("de:11000:1::1", "S Rathaus (Berlin)", 0), "u"),
+        (_placed("de:11000:2::1", "Rathaus (Berlin)", 200), "b"),
+        (_placed("de:11000:3::1", "Rathaus (Berlin)", 400), "b"),
+    )
+    assert sorted(station.member_ids for station in result) == [
+        ("de:11000:1", "de:11000:2"),
+        ("de:11000:3",),
+    ]
+
+
+def test_crossings_of_one_street_stay_apart():
+    result = _directory(
+        (_placed("de:11000:1::1", "Hauptstr. (Berlin)", 0), "b"),
+        (_placed("de:11000:2::1", "Hauptstr./Dorfstr. (Berlin)", 100), "b"),
+        (_placed("de:11000:3::1", "Hauptstr./Schule (Berlin)", 200), "b"),
+    )
+    assert len(result) == 3
+
+
+def test_the_same_name_in_another_town_stays_apart():
+    result = _directory(
+        (_placed("de:11000:1::1", "Bahnhof (Berlin)", 0), "u"),
+        (_placed("de:12000:2::1", "Bahnhof (Potsdam)", 100), "b"),
+    )
+    assert len(result) == 2
+
+
+def test_stops_without_a_position_are_not_joined():
+    unplaced = StopRecord("de:11000:2::1", "Rathaus (Berlin)", 0, None, None, None)
+    result = _directory(
+        (_placed("de:11000:1::1", "Rathaus (Berlin)", 0), "b"), (unplaced, "b")
+    )
+    assert len(result) == 2

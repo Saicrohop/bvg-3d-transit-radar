@@ -30,6 +30,11 @@ function normalizedOf(station: Station): string {
   return value;
 }
 
+/** The names of the stops joined in a station also lead to it. */
+function hasOtherName(station: Station, query: string): boolean {
+  return station.other_names?.some((name) => normalizeStationName(name).includes(query)) ?? false;
+}
+
 function compare(a: Station, b: Station): number {
   const na = normalizedOf(a);
   const nb = normalizedOf(b);
@@ -70,15 +75,41 @@ export function searchStations(
   } else {
     const prefix: Station[] = [];
     const substring: Station[] = [];
+    const otherName: Station[] = [];
     for (const station of stations) {
       const name = normalizedOf(station);
-      if (!name.includes(q)) continue;
+      if (!name.includes(q)) {
+        if (hasOtherName(station, q)) otherName.push(station);
+        continue;
+      }
       (isPrefixQuality(name, q) ? prefix : substring).push(station);
     }
-    ordered = [...starredFirst(prefix.sort(compare), starred), ...starredFirst(substring.sort(compare), starred)];
+    ordered = [prefix, substring, otherName].flatMap((group) => starredFirst(group.sort(compare), starred));
   }
   if (ordered.length <= limit) return ordered;
   // The limit never cuts a saved station: the others share the room that is left.
   let room = limit - ordered.filter((station) => starred.has(station.station_id)).length;
   return ordered.filter((station) => starred.has(station.station_id) || room-- > 0);
+}
+
+/** The station with this id, or the one that a station with this id was joined to. */
+export function findStation(stations: Station[] | null, stationId: string): Station | undefined {
+  return (
+    stations?.find((station) => station.station_id === stationId) ??
+    stations?.find((station) => station.other_station_ids?.includes(stationId))
+  );
+}
+
+/** Saved ids as they are listed now: those of joined stations become one. Unknown ids stay. */
+export function currentStationIds(stationIds: string[], stations: Station[] | null): string[] {
+  return [...new Set(stationIds.map((id) => findStation(stations, id)?.station_id ?? id))];
+}
+
+/**
+ * The name to show when a journey leaves from another stop of a joined station than its main
+ * one, such as the tram stop of Alexanderplatz; null when the station's name says it all.
+ */
+export function otherStopName(station: Station, stopId: string, stopName: string): string | null {
+  const joined = station.other_station_ids?.some((id) => stopId === id || stopId.startsWith(`${id}:`));
+  return joined && stopName !== station.name ? stopName.replace(' (Berlin)', '') : null;
 }

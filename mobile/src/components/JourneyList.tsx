@@ -2,9 +2,11 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useI18n, type MessageKey, type Translator } from '../i18n';
 import { departureCountdown, gtfsTimeToEpochMs, type Countdown } from '../time/berlinTime';
+import { otherStopName } from '../stations/searchStations';
 import type {
   JourneySearchResponse,
   ScheduledJourney,
+  Station,
   TransferSuggestion,
   TransitMode,
 } from '../types/planner';
@@ -20,6 +22,8 @@ export type JourneyItem = (
 
 export type JourneyListProps = {
   response: JourneySearchResponse;
+  /** The station that was searched from. */
+  origin: Station;
   now: Date;
   /** The service date the screen searched for (YYYY-MM-DD). */
   searchedServiceDate: string;
@@ -101,6 +105,8 @@ type CardProps = {
   platform: string | null | undefined;
   /** Mode of the boarding leg, for the platform word. */
   platformMode: TransitMode;
+  /** Where to board, when it is not at the main stop of the chosen station. */
+  stop: string | null;
   serviceDate: string;
   searchedServiceDate: string;
   departure: string;
@@ -116,12 +122,14 @@ function Card(p: CardProps) {
   const arr = formatGtfsTime(p.arrival, p.serviceDate, p.searchedServiceDate);
   const duration = t('durationMinutes', { minutes: Math.round(p.durationSeconds / 60) });
   const platform = platformLabel(p.platform, p.platformMode, t);
+  const stop = p.stop && t('leavesFrom', { stop: p.stop });
   const text = countdownText(p.countdown, t);
   const label = [
     p.chips.map((c) => c.name).join(', '),
     p.headsign,
     `${dep} → ${arr}`,
     duration,
+    stop,
     platform,
     countdownLabel(p.countdown, t),
   ]
@@ -144,13 +152,13 @@ function Card(p: CardProps) {
         {text ? <Text style={styles.countdown}>{text}</Text> : null}
       </View>
       <Text style={styles.meta}>
-        {[`${dep} → ${arr}`, duration, platform].filter(Boolean).join(' · ')}
+        {[`${dep} → ${arr}`, duration, stop, platform].filter(Boolean).join(' · ')}
       </Text>
     </Pressable>
   );
 }
 
-export function JourneyList({ response, now, searchedServiceDate, searchedDepartureAfter, onOpen }: JourneyListProps) {
+export function JourneyList({ response, origin, now, searchedServiceDate, searchedDepartureAfter, onOpen }: JourneyListProps) {
   const { t } = useI18n();
   const chip = (name: string | null, mode: TransitMode, color: string | null) => ({
     name: lineLabel(name, mode, t),
@@ -170,6 +178,7 @@ export function JourneyList({ response, now, searchedServiceDate, searchedDepart
       headsign={null}
       platform={suggestion.legs[0].from_platform_code}
       platformMode={suggestion.legs[0].route_mode}
+      stop={otherStopName(origin, suggestion.legs[0].from_stop_id, suggestion.legs[0].from_stop_name)}
       serviceDate={suggestion.service_date}
       searchedServiceDate={searchedServiceDate}
       departure={suggestion.departure_time}
@@ -205,6 +214,7 @@ export function JourneyList({ response, now, searchedServiceDate, searchedDepart
           headsign={j.trip_headsign}
           platform={j.origin_platform_code}
           platformMode={j.route_mode}
+          stop={otherStopName(origin, j.origin_stop_id, j.origin_stop_name)}
           serviceDate={j.service_date}
           searchedServiceDate={searchedServiceDate}
           departure={j.departure_time}

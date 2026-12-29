@@ -80,6 +80,13 @@ describe('FavoriteList', () => {
     expect(props.onOpen).toHaveBeenCalledWith(renamed, WORK);
   });
 
+  it('opens with the station that the saved one was joined to', async () => {
+    const joined = { ...station('de:main', 'S+U Main (Berlin)'), other_station_ids: [HOME.station_id] };
+    const { props } = setup({ journeys: [COMMUTE], stations: [WORK, joined] });
+    await press('Find journeys for Home → Work');
+    expect(props.onOpen).toHaveBeenCalledWith(joined, WORK);
+  });
+
   it('says when a station is gone, never taking one with the same name', async () => {
     const { props } = setup({ journeys: [COMMUTE], stations: [WORK, station('de:other', HOME.name)] });
     expect(

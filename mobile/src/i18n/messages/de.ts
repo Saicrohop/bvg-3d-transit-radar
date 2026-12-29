@@ -35,6 +35,7 @@ export const de: Partial<Record<MessageKey, string>> = {
   scheduleUnavailable: 'Es ist kein Fahrplanstand verfügbar. Aktualisiere den Stand und versuche es erneut.',
   platform: 'Gleis {platform}',
   platformStop: 'Steig {platform}',
+  leavesFrom: 'ab {stop}',
   pathwayWalk: 'Fußweg etwa {minutes} Min. (Fahrplandaten)',
   mode_u_bahn: 'U-Bahn',
   mode_s_bahn: 'S-Bahn',

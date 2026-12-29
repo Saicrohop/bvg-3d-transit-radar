@@ -515,9 +515,9 @@ describe('PlanJourneyScreen saved stations', () => {
   });
 
   /** The screen with the real favourites, kept in the mocked storage. */
-  function renderStored() {
+  function renderStored(stations = stationsResponse.stations) {
     const client = {
-      getStations: jest.fn().mockResolvedValue(stationsResponse),
+      getStations: jest.fn().mockResolvedValue({ ...stationsResponse, stations }),
       planStationJourneys: jest.fn().mockResolvedValue(directJourneyFixture),
     };
     function Stored() {
@@ -563,6 +563,22 @@ describe('PlanJourneyScreen saved stations', () => {
     await pressStar();
     expect(await savedStations()).toEqual([]);
     expect(star().props.accessibilityState).toMatchObject({ selected: false });
+  });
+
+  it('keeps the star of a stop that was joined to another station, and removes it from there', async () => {
+    await AsyncStorage.setItem(
+      FAVORITES_KEY,
+      JSON.stringify({ version: 1, nextId: 1, journeys: [], stations: ['de:old', ZOO.station_id] }),
+    );
+    const joined = { ...NOLLENDORF, other_station_ids: ['de:old'] };
+    renderStored([ALEXANDER, joined, ZOO]);
+    await pickStation('From', joined);
+    expect(star().props.accessibilityState).toMatchObject({ selected: true });
+
+    await pressStar();
+
+    expect(star().props.accessibilityState).toMatchObject({ selected: false });
+    expect(await savedStations()).toEqual([ZOO.station_id]);
   });
 
   it('keeps a running search when a station is starred', async () => {

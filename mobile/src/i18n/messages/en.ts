@@ -32,6 +32,7 @@ export const en = {
   scheduleUnavailable: 'No schedule snapshot is available. Update the snapshot and try again.',
   platform: 'Platform {platform}',
   platformStop: 'Platform {platform}',
+  leavesFrom: 'from {stop}',
   pathwayWalk: 'walk about {minutes} min (timetable data)',
   mode_u_bahn: 'U-Bahn',
   mode_s_bahn: 'S-Bahn',

@@ -22,6 +22,7 @@ import { NotRead } from '../favorites/NotRead';
 import { NotSaved } from '../favorites/NotSaved';
 import { ReturnHint } from '../favorites/ReturnHint';
 import { useI18n, type MessageKey } from '../i18n';
+import { currentStationIds } from '../stations/searchStations';
 import { APP_BACKGROUND } from '../theme/modes';
 import { berlinNow } from '../time/berlinTime';
 import { useNow } from '../time/useNow';
@@ -138,7 +139,11 @@ export function PlanJourneyScreen({
   const [error, setError] = useState<SearchError | null>(null);
   const [starFailures, setStarFailures] = useState(0);
   const savedIds = favorites?.stations;
-  const starred = useMemo(() => (savedIds ? new Set(savedIds) : null), [savedIds]);
+  const listed = stationList?.stations ?? null;
+  const starred = useMemo(
+    () => (savedIds ? new Set(currentStationIds(savedIds, listed)) : null),
+    [savedIds, listed],
+  );
   const requestSeq = useRef(0);
   const stationsSeq = useRef(0);
   const stationsRetryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -325,12 +330,13 @@ export function PlanJourneyScreen({
 
   /** The star changes only the saved list: what is shown and a running search stay. */
   const toggleStar = async (stationId: string) => {
-    const saved = await updateFavorites((current) => toggleStation(current, stationId));
+    const saved = await updateFavorites((current) =>
+      toggleStation({ ...current, stations: currentStationIds(current.stations, listed) }, stationId),
+    );
     if (!saved) setStarFailures((failures) => failures + 1);
   };
 
   const snapshot = result?.response.snapshot ?? stationList?.snapshot;
-  const stations = stationList?.stations ?? null;
   const buttonLabel = searching ? t('searching') : t('findJourneys');
 
   return (
@@ -365,7 +371,7 @@ export function PlanJourneyScreen({
         {favoritesFailed ? <NotRead /> : null}
         <FavoriteList
           journeys={favorites?.journeys ?? NO_JOURNEYS}
-          stations={stations}
+          stations={listed}
           onOpen={openFavorite}
           onReplace={(journey) => updateFavorites((current) => replaceJourney(current, journey))}
           onRemove={(id) => updateFavorites((current) => removeJourney(current, id))}
@@ -378,7 +384,7 @@ export function PlanJourneyScreen({
               <StationPicker
                 fieldRef={originField}
                 label={t('from')}
-                stations={stations}
+                stations={listed}
                 loadError={stationsError !== null}
                 onRetry={retryStations}
                 selected={origin}
@@ -392,7 +398,7 @@ export function PlanJourneyScreen({
               />
               <StationPicker
                 label={t('to')}
-                stations={stations}
+                stations={listed}
                 loadError={stationsError !== null}
                 onRetry={retryStations}
                 selected={destination}
@@ -468,6 +474,7 @@ export function PlanJourneyScreen({
           {result ? (
             <JourneyList
               response={result.response}
+              origin={result.origin}
               now={now}
               searchedServiceDate={result.serviceDate}
               searchedDepartureAfter={result.departureAfter}

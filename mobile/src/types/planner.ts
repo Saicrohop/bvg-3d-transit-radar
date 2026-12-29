@@ -18,6 +18,9 @@ export interface Station {
   station_id: string;
   name: string;
   child_stop_ids: string[];
+  /** Ids and names of nearby stops of the same place that were joined in this station. */
+  other_station_ids?: string[];
+  other_names?: string[];
   lines: StationLine[];
 }
 

@@ -34,6 +34,7 @@ export const pt: Partial<Record<MessageKey, string>> = {
   scheduleUnavailable: 'Nenhum snapshot de horários disponível. Atualize o snapshot e tente de novo.',
   platform: 'Plataforma {platform}',
   platformStop: 'Plataforma {platform}',
+  leavesFrom: 'saída de {stop}',
   pathwayWalk: 'caminhada de cerca de {minutes} min (dados do horário)',
   mode_u_bahn: 'U-Bahn',
   mode_s_bahn: 'S-Bahn',

@@ -1,5 +1,5 @@
 import type { Station } from '../../types/planner';
-import { normalizeStationName, searchStations } from '../searchStations';
+import { currentStationIds, findStation, normalizeStationName, otherStopName, searchStations } from '../searchStations';
 
 const st = (station_id: string, name: string): Station => ({
   station_id,
@@ -107,5 +107,38 @@ describe('searchStations with saved stations', () => {
     expect(ids(searchStations(list, 'alex', 2, new Set(['6'])))).toEqual(['1', '6']);
     expect(ids(searchStations(list, 'alex', 1, new Set(['2', '6'])))).toEqual(['2', '6']);
     expect(ids(searchStations(all, '', 1, new Set(['3'])))).toEqual(['3']);
+  });
+});
+
+describe('joined stations', () => {
+  const alex: Station = {
+    ...st('de:1:3', 'S+U Alexanderplatz Bhf (Berlin)'),
+    other_station_ids: ['de:1:5', 'de:1:6'],
+    other_names: ['S+U Alexanderplatz Bhf/Grunerstr. (Berlin)', 'U Alexanderplatz (Berlin) [Tram]'],
+  };
+  const gruner = st('de:1:9', 'Grunerstr. (Berlin)');
+
+  it('is also found by the names of its other stops, after the stations named so', () => {
+    expect(searchStations([alex, gruner], 'grunerstr')).toEqual([gruner, alex]);
+  });
+
+  it('is found by its own id and by the ids saved before it was joined', () => {
+    expect(findStation([gruner, alex], 'de:1:3')).toBe(alex);
+    expect(findStation([gruner, alex], 'de:1:5')).toBe(alex);
+    expect(findStation([gruner, alex], 'de:1:7')).toBeUndefined();
+    expect(findStation(null, 'de:1:3')).toBeUndefined();
+  });
+
+  it('counts once among the saved stations, while unknown ids stay', () => {
+    expect(currentStationIds(['de:1:5', 'de:1:7', 'de:1:3'], [alex])).toEqual(['de:1:3', 'de:1:7']);
+    expect(currentStationIds(['de:1:5'], null)).toEqual(['de:1:5']);
+  });
+
+  it('names the stop only when it is another one than the main stop', () => {
+    expect(otherStopName(alex, 'de:1:5::2', 'U Alexanderplatz (Berlin) [Tram]')).toBe('U Alexanderplatz [Tram]');
+    expect(otherStopName(alex, 'de:1:3::2', 'S+U Alexanderplatz (Berlin)')).toBeNull();
+    // Another area whose id only starts alike, and a joined stop of the same name.
+    expect(otherStopName(alex, 'de:1:55::2', 'Elsewhere')).toBeNull();
+    expect(otherStopName(alex, 'de:1:6::1', alex.name)).toBeNull();
   });
 });

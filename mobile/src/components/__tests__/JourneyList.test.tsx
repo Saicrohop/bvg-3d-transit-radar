@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 import { JourneyList, formatGtfsTime } from '../JourneyList';
 import { I18nProvider, type Locale } from '../../i18n';
-import type { JourneySearchResponse, ScheduledJourney, TransferSuggestion } from '../../types/planner';
+import type { JourneySearchResponse, ScheduledJourney, Station, TransferSuggestion } from '../../types/planner';
 
 // 2026-12-11 21:45 Berlin (UTC+1)
 const NOW = new Date('2026-12-11T20:45:00Z');
@@ -78,11 +78,13 @@ function renderList(
   now: Date = NOW,
   searchedDepartureAfter = '21:45:00',
   searchedServiceDate = '2026-12-11',
+  origin: Station = { station_id: 'a', name: 'A', child_stop_ids: [], lines: [] },
 ) {
   render(
     <I18nProvider locale={locale}>
       <JourneyList
         response={r}
+        origin={origin}
         now={now}
         searchedServiceDate={searchedServiceDate}
         searchedDepartureAfter={searchedDepartureAfter}
@@ -94,6 +96,18 @@ function renderList(
 }
 
 describe('JourneyList', () => {
+  it('says where to board when it is not at the main stop of the station', () => {
+    const origin = { station_id: 'de:3', name: 'S+U Alexanderplatz Bhf (Berlin)', child_stop_ids: [], lines: [], other_station_ids: ['de:5'] };
+    const tram = { origin_stop_id: 'de:5::1', origin_stop_name: 'U Alexanderplatz (Berlin) [Tram]' };
+    renderList(
+      response({ direct_journeys: [journey(tram), journey({ trip_id: 't2', origin_stop_id: 'de:3::2' })] }),
+      undefined, 'en', NOW, undefined, undefined, origin,
+    );
+    expect(screen.getByText('21:48 → 22:04 · 16 min · from U Alexanderplatz [Tram] · Platform 2')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /, from U Alexanderplatz \[Tram\], / })).toBeTruthy();
+    expect(screen.getByText('21:48 → 22:04 · 16 min · Platform 2')).toBeTruthy();
+  });
+
   it('shows the scheduled countdown, times, platform and duration', () => {
     renderList(response());
     expect(screen.getByText('in 3 min')).toBeTruthy();

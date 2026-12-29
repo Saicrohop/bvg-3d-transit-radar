@@ -91,7 +91,8 @@
 @media (min-width: 900px) {
   .planner-columns {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    /* The form needs no more room than this; the stops and the map take the rest. */
+    grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     gap: 24px;
     overflow: hidden;
@@ -166,6 +167,18 @@
 /* MapLibre follows the size of its container, which therefore needs an explicit height. */
 .planner-map { height: 280px; overflow: hidden; border-radius: 10px; background: var(--panel); }
 @media (min-width: 900px) { .planner-map { height: 360px; } }
+/* On a wide screen the map stays beside the stops while they scroll. */
+@media (min-width: 1300px) {
+  .planner-journey:has(.planner-map) {
+    display: grid;
+    grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
+    align-items: start;
+    gap: 12px 24px;
+  }
+  .planner-journey:has(.planner-map) > .planner-map-toggle { grid-column: 1 / -1; justify-self: start; }
+  .planner-journey:has(.planner-map) > .planner-timeline { grid-area: 2 / 1; }
+  .planner-journey > .planner-map { position: sticky; top: 0; grid-area: 2 / 2; height: min(60dvh, 560px); }
+}
 /* The attribution box is light; the planner's light text would disappear on it. */
 .planner-map .maplibregl-ctrl-attrib { background: #fffc; color: #1a1a1a; font-size: 12px; }
 /* Inset rings: the map clips outlines drawn outside it. Dark on the light attribution box. */

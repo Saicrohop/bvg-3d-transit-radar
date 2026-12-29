@@ -230,6 +230,9 @@ function validateStation(value: unknown): void {
   requireString(station, 'station_id')
   requireString(station, 'name')
   requireStringArray(station.child_stop_ids)
+  for (const field of ['other_station_ids', 'other_names']) {
+    if (station[field] !== undefined) requireStringArray(station[field])
+  }
   if (!Array.isArray(station.lines)) throw new TypeError('Expected lines')
   station.lines.forEach(validateStationLine)
 }

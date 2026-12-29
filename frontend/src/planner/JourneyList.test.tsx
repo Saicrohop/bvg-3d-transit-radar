@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider, type Locale } from '../i18n'
 import type { JourneyItem } from './journeyFormat'
 import { JourneyList } from './JourneyList'
-import type { JourneySearchResponse, ScheduledJourney, TransferSuggestion } from './types'
+import type { JourneySearchResponse, ScheduledJourney, Station, TransferSuggestion } from './types'
 
 // 2026-12-11 21:45 Berlin (UTC+1)
 const NOW = new Date('2026-12-11T20:45:00Z')
@@ -75,12 +75,14 @@ const response = (over: Partial<JourneySearchResponse> = {}): JourneySearchRespo
 
 function renderList(r: JourneySearchResponse, {
   locale = 'en' as Locale, now = NOW, departureAfter = '21:45:00', selected = null as JourneyItem | null,
+  origin = { station_id: 'a', name: 'A', child_stop_ids: [], lines: [] } as Station,
 } = {}) {
   const onSelect = vi.fn()
   const view = render(
     <I18nProvider locale={locale}>
       <JourneyList
         response={r}
+        origin={origin}
         now={now}
         searchedServiceDate="2026-12-11"
         searchedDepartureAfter={departureAfter}
@@ -98,6 +100,22 @@ const labels = () => cards().map((card) => card.getAttribute('aria-label'))
 afterEach(cleanup)
 
 describe('JourneyList', () => {
+  it('says where to board when it is not at the main stop of the station', () => {
+    const origin = { station_id: 'de:3', name: 'S+U Alexanderplatz Bhf (Berlin)', child_stop_ids: [], lines: [], other_station_ids: ['de:5'] }
+    const tram = { origin_stop_id: 'de:5::1', origin_stop_name: 'U Alexanderplatz (Berlin) [Tram]' }
+    renderList(response({
+      direct_journeys: [journey(tram), journey({ trip_id: 't2', origin_stop_id: 'de:3::2', departure_time: '21:49:00' })],
+      transfer_suggestion: {
+        ...suggestion(['M5', 'U6']),
+        legs: [{ ...leg('M5'), from_stop_id: tram.origin_stop_id, from_stop_name: tram.origin_stop_name }, leg('U6')],
+      },
+    }), { origin })
+    expect(screen.getAllByText(/from U Alexanderplatz \[Tram\]/)).toHaveLength(2)
+    expect(screen.getByText('21:48 → 22:04 · 16 min · from U Alexanderplatz [Tram] · Platform 2')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: /from U Alexanderplatz \[Tram\], / })).toHaveLength(2)
+    expect(screen.getByText('21:49 → 22:04 · 15 min · Platform 2')).toBeTruthy()
+  })
+
   it('shows the line, destination, countdown, times, duration and platform', () => {
     renderList(response())
 

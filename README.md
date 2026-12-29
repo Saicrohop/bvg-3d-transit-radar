@@ -46,9 +46,15 @@ npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
   idioma escolhido, na chave `berlin-pulse-locale`, e os
   [trajetos e paradas que você salvar](#trajetos-e-paradas-salvos-site-e-app).
   A busca que você só faz, sem salvar, não é guardada.
-- O mapa da viagem só carrega depois de escolher uma viagem e busca o mapa-base
-  da Carto na internet.
-- **A inspeção visual das telas está pendente**: ninguém as viu ainda.
+- **Estações do mesmo lugar são uma só.** A tabela da VBB divide alguns lugares
+  (Alexanderplatz são sete áreas); o planejador junta as que têm o mesmo nome a
+  até 300 m e busca em todas. O cartão diz quando a viagem sai de outra parada
+  do lugar, como a do bonde.
+- A primeira viagem encontrada já abre com as paradas e o mapa, que busca o
+  mapa-base da Carto na internet. **Hide map** desliga o mapa até recarregar a
+  página.
+- **A inspeção visual das telas está pendente**: só a busca em tela larga foi
+  vista, em 2026-12-29, antes destas mudanças.
 
 Detalhes em [`frontend/README.md`](frontend/README.md) e no
 [desenho do planejador no site](docs/superpowers/specs/2026-12-28-web-planner-design.md).
@@ -58,7 +64,8 @@ Detalhes em [`frontend/README.md`](frontend/README.md) e no
 O site e o app Android guardam trajetos, como Casa → Trabalho e a volta, e
 paradas preferidas.
 
-- **Salvar um trajeto:** busque, escolha uma viagem e use **Save journey**. Dê
+- **Salvar um trajeto:** busque, escolha uma viagem (no site, a primeira já vem
+  aberta) e use **Save journey**. Dê
   um nome e confira o horário em que você costuma sair e os dias.
   **Save and create the return** também busca o caminho de volta: escolha uma
   viagem e salve de novo.

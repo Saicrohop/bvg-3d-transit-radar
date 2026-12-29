@@ -75,6 +75,7 @@ export const de: Record<MessageKey, string> = {
   chooseJourney: 'Wähle eine Verbindung, um die Haltestellen und die Karte zu sehen.',
   platform: 'Gleis {platform}',
   platformStop: 'Steig {platform}',
+  leavesFrom: 'ab {stop}',
   pathwayWalk: 'Fußweg etwa {minutes} Min. (Fahrplandaten)',
   transferAt: 'Umstieg in {station}',
   scheduledGap: 'geplante Wartezeit {minutes} Min.',

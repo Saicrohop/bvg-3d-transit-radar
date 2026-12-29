@@ -23,17 +23,18 @@ import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import { berlinNow } from './berlinTime'
 import { DepartureChooser, type DepartureChoice } from './DepartureChooser'
 import { JourneyDetail } from './JourneyDetail'
-import type { JourneyItem } from './journeyFormat'
+import { firstJourney, type JourneyItem } from './journeyFormat'
 import { JourneyList } from './JourneyList'
 import { PlannerApiError, type PlannerClient } from './plannerClient'
 import './planner.css'
+import { currentStationIds } from './searchStations'
 import { StationField } from './StationField'
 import type { JourneySearchResponse, Station, StationJourneySearchRequest } from './types'
 import { useNow } from './useNow'
 import type { useStations } from './useStations'
 
 type SearchError = { key: MessageKey; withCoverageDate: boolean; retryable: boolean }
-type SearchResult = { response: JourneySearchResponse; serviceDate: string; departureAfter: string }
+type SearchResult = { response: JourneySearchResponse; origin: Station; serviceDate: string; departureAfter: string }
 type SearchQuery = { origin: Station | undefined; destination: Station | undefined; departure: DepartureChoice }
 /** While the way back of a saved journey is chosen: what its form starts with. */
 type ReturnTrip = { name: string | null; days: number[] }
@@ -93,7 +94,10 @@ export function PlanView({ client, stations, active, ref }: {
   const { t, locale } = useI18n()
   const now = useNow()
   const { favorites, update } = useFavorites()
-  const starred = useMemo(() => new Set(favorites.stations), [favorites.stations])
+  const listed = stations.list?.stations ?? null
+  const starred = useMemo(
+    () => new Set(currentStationIds(favorites.stations, listed)), [favorites.stations, listed],
+  )
   const [starFailures, setStarFailures] = useState(0)
   const [origin, setOrigin] = useState<Station | undefined>()
   const [destination, setDestination] = useState<Station | undefined>()
@@ -111,6 +115,8 @@ export function PlanView({ client, stations, active, ref }: {
   const formRef = useRef<HTMLFormElement>(null)
   const outcomeRef = useRef<HTMLDivElement>(null)
   const reveal = useRef<Reveal | null>(null)
+  /** True once a card was clicked: a journey that opened by itself does not move the page. */
+  const clicked = useRef(false)
   const reducedMotion = usePrefersReducedMotion()
 
   const { list, reload } = stations
@@ -162,7 +168,9 @@ export function PlanView({ client, stations, active, ref }: {
   // In one column the detail is below the list, so bring it to the reader.
   useEffect(() => {
     const detail = detailRef.current
-    if (!selected || !detail || !window.matchMedia?.(ONE_COLUMN_QUERY).matches) return
+    const byHand = clicked.current
+    clicked.current = false
+    if (!byHand || !selected || !detail || !window.matchMedia?.(ONE_COLUMN_QUERY).matches) return
     detail.focus({ preventScroll: true })
     detail.scrollIntoView?.({ block: 'start' })
   }, [selected])
@@ -230,7 +238,9 @@ export function PlanView({ client, stations, active, ref }: {
       const response = await client.planStationJourneys(body, controller.signal)
       if (requestSeq.current !== sequence) return
       if (reveal.current) reveal.current.settled = true
-      setResult({ response, serviceDate, departureAfter })
+      setResult({ response, origin, serviceDate, departureAfter })
+      // Its stops, its map and the way to save it are then in sight without another click.
+      setSelected(firstJourney(response, serviceDate))
       // The journey came from another schedule than the station list: refresh the list.
       if (response.snapshot.schedule_hash !== list?.snapshot.schedule_hash) reload()
     } catch (caught) {
@@ -348,12 +358,15 @@ export function PlanView({ client, stations, active, ref }: {
       : snapshot?.downloaded_at.slice(0, 10)
   const coverageEnd = coverage ? formatDay(new Date(`${coverage.max}T12:00:00Z`), locale, 'UTC') : ''
   const fieldProps = {
-    stations: list?.stations ?? null,
+    stations: listed,
     failed: stations.error !== null,
     starred,
     // Saving a station is not a change to the form: the search and its results stay.
     onToggleStar: (stationId: string) => {
-      if (!store((current) => toggleStation(current, stationId))) setStarFailures((failures) => failures + 1)
+      const saved = store((current) => toggleStation(
+        { ...current, stations: currentStationIds(current.stations, listed) }, stationId,
+      ))
+      if (!saved) setStarFailures((failures) => failures + 1)
     },
   }
 
@@ -370,7 +383,7 @@ export function PlanView({ client, stations, active, ref }: {
 
           <FavoriteList
             journeys={favorites.journeys}
-            stations={list?.stations ?? null}
+            stations={listed}
             onOpen={openFavorite}
             onReplace={(journey) => store((current) => replaceJourney(current, journey))}
             onRemove={removeFavorite}
@@ -461,11 +474,15 @@ export function PlanView({ client, stations, active, ref }: {
             {result && (
               <JourneyList
                 response={result.response}
+                origin={result.origin}
                 now={now}
                 searchedServiceDate={result.serviceDate}
                 searchedDepartureAfter={result.departureAfter}
                 selected={selected}
-                onSelect={setSelected}
+                onSelect={(item) => {
+                  clicked.current = true
+                  setSelected(item)
+                }}
               />
             )}
           </div>

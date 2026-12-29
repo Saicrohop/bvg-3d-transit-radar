@@ -1,6 +1,6 @@
 // Pure rules for journey cards and the stop timeline (no React, no translated text).
 import { gtfsTimeToEpochMs } from './berlinTime'
-import type { ScheduledJourney, ScheduledTransfer, TransferSuggestion, TransitMode } from './types'
+import type { JourneySearchResponse, ScheduledJourney, ScheduledTransfer, TransferSuggestion, TransitMode } from './types'
 
 export type JourneyItem = (
   | { kind: 'direct'; journey: ScheduledJourney }
@@ -54,6 +54,14 @@ function absoluteDeparture(j: ScheduledJourney): number {
 /** Before 06:00 a list may mix the previous service date's night trips with today's. */
 export function sortDirect(journeys: ScheduledJourney[]): ScheduledJourney[] {
   return [...journeys].sort((a, b) => absoluteDeparture(a) - absoluteDeparture(b))
+}
+
+/** The first card of the results; null without a journey. A "suggestion" of one leg is no card. */
+export function firstJourney(response: JourneySearchResponse, searchedServiceDate: string): JourneyItem | null {
+  const [journey] = sortDirect(response.direct_journeys)
+  if (journey) return { kind: 'direct', journey, searchedServiceDate }
+  const suggestion = response.transfer_suggestion
+  return suggestion && suggestion.legs.length > 1 ? { kind: 'transfer', suggestion, searchedServiceDate } : null
 }
 
 export type TimelineStop = { key: string; name: string; time: string; platform: string | null }

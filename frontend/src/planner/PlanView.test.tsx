@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider, type Locale } from '../i18n'
 import { PlannerApiError, type PlannerClient } from './plannerClient'
 import { PlanView } from './PlanView'
-import { directJourneyFixture, locatedJourneyFixture } from './testFixtures'
+import { directJourneyFixture, locatedJourneyFixture, twoLegSuggestionFixture } from './testFixtures'
 import type { JourneySearchResponse, Station, StationListResponse } from './types'
 import type { useStations } from './useStations'
 
@@ -204,25 +204,33 @@ describe('PlanView', () => {
     expect(screen.getByText('Transfer at S+U Potsdamer Platz')).toBeTruthy()
   })
 
-  it('asks for a choice, then shows the stops of the chosen journey', async () => {
+  it('opens the first journey found, with its stops and the button to save it', async () => {
     setup()
     const hint = 'Choose a journey to see its stops and map.'
     expect(screen.getByText(hint)).toBeTruthy()
     chooseRoute()
     await search()
-    expect(screen.queryByText('U Nollendorfplatz (Berlin)', { selector: '.planner-stop-name' })).toBeNull()
-
-    fireEvent.click(card())
 
     expect(screen.queryByText(hint)).toBeNull()
     expect(card().getAttribute('aria-pressed')).toBe('true')
     const detail = screen.getByRole('region', { name: 'Journey details' })
     expect(within(detail).getByText('U Nollendorfplatz (Berlin)', { selector: '.planner-stop-name' })).toBeTruthy()
 
-    // A new result starts without a selection.
+    expect(button('Save journey')).toBeTruthy()
+  })
+
+  it('opens the transfer suggestion without a direct journey, and nothing without either', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockResolvedValueOnce({
+      ...directJourneyFixture, direct_journeys: [], transfer_suggestion: twoLegSuggestionFixture,
+    })
+    chooseRoute()
     await search()
-    expect(screen.getByText(hint)).toBeTruthy()
-    expect(card().getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByText('Transfer at S+U Potsdamer Platz')).toBeTruthy()
+
+    client.planStationJourneys.mockResolvedValueOnce({ ...directJourneyFixture, direct_journeys: [] })
+    await search()
+    expect(screen.getByText('Choose a journey to see its stops and map.')).toBeTruthy()
   })
 
   it('mounts the journey map only while the planner is shown, and remembers "Hide map"', async () => {
@@ -258,8 +266,12 @@ describe('PlanView', () => {
     try {
       const { container } = setup()
       chooseRoute()
-      await search()
+      find().focus()
       scrolled.length = 0
+      await search()
+      // The journey that opened by itself neither scrolls nor takes the focus.
+      expect(scrolled).toEqual([])
+      expect(document.activeElement).toBe(find())
       card().focus()
 
       fireEvent.click(card())
@@ -489,6 +501,21 @@ describe('PlanView', () => {
     expect(client.planStationJourneys).toHaveBeenCalledOnce()
   })
 
+  it('keeps the star of a stop that was joined to another station, and removes it from there', () => {
+    items.set('berlin-pulse-favorites', JSON.stringify({
+      version: 1, nextId: 1, journeys: [], stations: ['de:alex-tram', ZOO.station_id],
+    }))
+    const joined = { ...ALEX, other_station_ids: ['de:alex-tram'] }
+    setup({ stations: { list: { ...stationList(), stations: [joined, NOLLENDORF, ZOO] } } })
+    pick('From', joined)
+    expect(star(joined).getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(star(joined))
+
+    expect(star(joined).getAttribute('aria-pressed')).toBe('false')
+    expect(stored()).toEqual([ZOO.station_id])
+  })
+
   it('does not stop a running search when a star is pressed', async () => {
     const { client } = setup()
     client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
@@ -580,13 +607,12 @@ describe('PlanView: saving a journey', () => {
     await settle()
   }
 
-  it('offers to save only a chosen journey', async () => {
+  it('offers to save only once a journey was found', async () => {
     setup()
     chooseRoute()
-    await search()
     expect(screen.queryByRole('button', { name: 'Save journey' })).toBeNull()
 
-    fireEvent.click(card())
+    await search()
 
     expect(button('Save journey')).toBeTruthy()
   })
@@ -865,6 +891,18 @@ describe('PlanView: saved journeys', () => {
       expect.any(AbortSignal),
     )
     expect(card()).toBeTruthy()
+  })
+
+  it('opens a journey saved with the id of a stop that was joined to another station', async () => {
+    store(saved(1, 'Work', station('de:alex-tram', 'U Alexanderplatz (Berlin) [Tram]')))
+    const joined = { ...ALEX, other_station_ids: ['de:alex-tram'] }
+    const { client } = setup({ stations: { list: { ...stationList(), stations: [joined, NOLLENDORF, ZOO] } } })
+
+    click('Find journeys for Work')
+    await settle()
+
+    expect(field('To').value).toBe(ALEX.name)
+    expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ destination_station_id: ALEX.station_id })
   })
 
   it('supersedes a running search, ignores its late answer and counts the wait anew', async () => {

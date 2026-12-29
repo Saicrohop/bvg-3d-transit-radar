@@ -4,15 +4,18 @@ import { displayedMinutes, formatGtfsTime, sortDirect, type JourneyItem } from '
 import { countdownLabel, countdownText, lineLabel, platformLabel } from './journeyText'
 import { LineChip } from './LineChip'
 import './planner.css'
-import type { JourneySearchResponse, TransitMode } from './types'
+import { otherStopName } from './searchStations'
+import type { JourneySearchResponse, Station, TransitMode } from './types'
 
 type CardLine = { name: string | null; mode: TransitMode; color: string | null }
 
-function JourneyCard({ lines, headsign, platform, serviceDate, searchedServiceDate, departure, arrival, durationSeconds, now, pressed, onClick }: {
+function JourneyCard({ lines, headsign, platform, stop, serviceDate, searchedServiceDate, departure, arrival, durationSeconds, now, pressed, onClick }: {
   /** The first line is the boarding one; its mode picks the platform word. */
   lines: CardLine[]
   headsign: string | null
   platform: string | null | undefined
+  /** Where to board, when it is not at the main stop of the chosen station. */
+  stop: string | null
   serviceDate: string
   searchedServiceDate: string
   departure: string
@@ -28,8 +31,9 @@ function JourneyCard({ lines, headsign, platform, serviceDate, searchedServiceDa
   const times = `${formatGtfsTime(departure, serviceDate, searchedServiceDate)} → ${formatGtfsTime(arrival, serviceDate, searchedServiceDate)}`
   const duration = t('durationMinutes', { minutes: displayedMinutes(departure, arrival, Math.round(durationSeconds / 60)) })
   const platformText = platformLabel(platform, lines[0].mode, t)
+  const stopText = stop && t('leavesFrom', { stop })
   const soon = countdownText(countdown, t)
-  const label = [names.join(', '), headsign, times, duration, platformText, countdownLabel(countdown, t, locale)]
+  const label = [names.join(', '), headsign, times, duration, stopText, platformText, countdownLabel(countdown, t, locale)]
     .filter(Boolean)
     .join(', ')
 
@@ -50,13 +54,15 @@ function JourneyCard({ lines, headsign, platform, serviceDate, searchedServiceDa
         {headsign && <span className="planner-card-headsign">{`→ ${headsign}`}</span>}
         {soon && <span className="planner-card-countdown">{soon}</span>}
       </span>
-      <span className="planner-card-meta">{[times, duration, platformText].filter(Boolean).join(' · ')}</span>
+      <span className="planner-card-meta">{[times, duration, stopText, platformText].filter(Boolean).join(' · ')}</span>
     </button>
   )
 }
 
-export function JourneyList({ response, now, searchedServiceDate, searchedDepartureAfter, selected, onSelect }: {
+export function JourneyList({ response, origin, now, searchedServiceDate, searchedDepartureAfter, selected, onSelect }: {
   response: JourneySearchResponse
+  /** The station that was searched from. */
+  origin: Station
   now: Date
   /** The service date that was searched for (YYYY-MM-DD). */
   searchedServiceDate: string
@@ -78,6 +84,7 @@ export function JourneyList({ response, now, searchedServiceDate, searchedDepart
       lines={suggestion.legs.map((leg) => ({ name: leg.route_short_name, mode: leg.route_mode, color: leg.route_color }))}
       headsign={null}
       platform={suggestion.legs[0].from_platform_code}
+      stop={otherStopName(origin, suggestion.legs[0].from_stop_id, suggestion.legs[0].from_stop_name)}
       serviceDate={suggestion.service_date}
       searchedServiceDate={searchedServiceDate}
       departure={suggestion.departure_time}
@@ -118,6 +125,7 @@ export function JourneyList({ response, now, searchedServiceDate, searchedDepart
               lines={[{ name: journey.route_short_name, mode: journey.route_mode, color: journey.route_color }]}
               headsign={journey.trip_headsign}
               platform={journey.origin_platform_code}
+              stop={otherStopName(origin, journey.origin_stop_id, journey.origin_stop_name)}
               serviceDate={journey.service_date}
               searchedServiceDate={searchedServiceDate}
               departure={journey.departure_time}

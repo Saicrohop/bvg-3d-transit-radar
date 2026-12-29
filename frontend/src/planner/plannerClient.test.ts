@@ -160,6 +160,17 @@ describe('PlannerClient', () => {
       )
     })
 
+    it('getStations accepts the other stops of a joined station, and only as texts', async () => {
+      const answer = (extra: object) => new PlannerClient({
+        transport: okTransport({ ...stationsPayload, stations: [{ ...stationsPayload.stations[0], ...extra }] }),
+      }).getStations()
+      const joined = { other_station_ids: ['de:11000:900056103'], other_names: ['U Nollendorfplatz (Berlin) [Bus]'] }
+
+      expect((await answer(joined)).stations[0]).toMatchObject(joined)
+      await expect(answer({ other_station_ids: [7] })).rejects.toMatchObject({ code: 'invalid_response' })
+      await expect(answer({ other_names: 'x' })).rejects.toMatchObject({ code: 'invalid_response' })
+    })
+
     it('getStations rejects a line with an unknown mode', async () => {
       const payload = {
         ...stationsPayload,

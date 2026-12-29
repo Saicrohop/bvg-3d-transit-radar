@@ -4,6 +4,7 @@ import { useI18n } from '../i18n'
 import { lineLabel } from '../planner/journeyText'
 import { LineChip } from '../planner/LineChip'
 import '../planner/planner.css'
+import { findStation } from '../planner/searchStations'
 import type { Station } from '../planner/types'
 import type { FavoriteJourney } from './favorites'
 import { JourneyForm } from './JourneyForm'
@@ -40,9 +41,8 @@ function FavoriteCard({ journey, stations, mode, failures, onOpen, onMode, onRep
 
   const name = { name: journey.name }
   // By id only: another station with the same name is not the saved one.
-  const find = (stationId: string) => stations?.find((station) => station.station_id === stationId)
-  const origin = find(journey.origin.stationId)
-  const destination = find(journey.destination.stationId)
+  const origin = findStation(stations, journey.origin.stationId)
+  const destination = findStation(stations, journey.destination.stationId)
   const gone = stations !== null && (!origin || !destination)
   const days = (width: 'short' | 'long') => journey.days.map((day) => weekdayName(day, width, locale)).join(', ')
 

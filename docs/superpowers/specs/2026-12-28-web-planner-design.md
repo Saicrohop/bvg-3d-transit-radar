@@ -81,8 +81,11 @@ Horários ilustrativos. Em telas estreitas, tudo vira uma coluna: formulário, r
   AM/PM.
 - **Resultados:** mesmos dados e regras do app: linha, destino, plataforma, horários, duração,
   contagem regressiva até 60 min e, no máximo, uma sugestão com troca.
-- **Detalhe:** clicar num resultado mostra a linha do tempo das paradas e o mapa. Antes disso,
-  nenhum mapa é carregado. "Hide map" desliga o mapa e mantém a linha do tempo.
+- **Detalhe:** o primeiro resultado já abre com a linha do tempo das paradas e o mapa; clicar em
+  outro troca. "Hide map" desliga o mapa e mantém a linha do tempo. (Mudado em 2026-12-29, depois
+  que o usuário viu a tela; antes, o mapa esperava um clique.)
+- **Tela larga:** o formulário ocupa uma coluna de no máximo 440 px e o resto é do detalhe. A
+  partir de 1300 px, o mapa fica ao lado das paradas.
 - **Mapa:** estilo Carto já usado no site, com segmentos retos entre paradas. Cores oficiais das
   linhas U e S que o site já tem, trocadas pela cor do modo quando ficariam escuras demais. A cor
   oficial só vale se o modo for U-Bahn ou S-Bahn, porque existe ônibus chamado "U2".
@@ -148,7 +151,7 @@ Horários ilustrativos. Em telas estreitas, tudo vira uma coluna: formulário, r
 ## 8. Decisões do agente para conferir
 
 1. "Planejar" passa a ser a primeira tela; o radar fica a um clique.
-2. O mapa só carrega depois de escolher uma viagem.
+2. O mapa só carrega depois de uma busca que achou viagem (até 2026-12-29, só depois de um clique).
 3. Seletor de idioma no topo, guardando apenas o idioma.
 4. A busca do radar deixa de ser só exata, regra que hoje tem teste próprio.
 5. Código copiado do app em vez de compartilhado, por enquanto.

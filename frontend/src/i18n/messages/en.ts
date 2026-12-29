@@ -74,6 +74,7 @@ export const en = {
   chooseJourney: 'Choose a journey to see its stops and map.',
   platform: 'Platform {platform}',
   platformStop: 'Platform {platform}',
+  leavesFrom: 'from {stop}',
   pathwayWalk: 'walk about {minutes} min (timetable data)',
   transferAt: 'Transfer at {station}',
   scheduledGap: 'scheduled gap {minutes} min',

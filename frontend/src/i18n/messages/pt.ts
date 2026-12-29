@@ -75,6 +75,7 @@ export const pt: Record<MessageKey, string> = {
   chooseJourney: 'Escolha uma viagem para ver as paradas e o mapa.',
   platform: 'Plataforma {platform}',
   platformStop: 'Plataforma {platform}',
+  leavesFrom: 'saída de {stop}',
   pathwayWalk: 'caminhada de cerca de {minutes} min (segundo a tabela de horários)',
   transferAt: 'Baldeação em {station}',
   scheduledGap: 'espera programada de {minutes} min',

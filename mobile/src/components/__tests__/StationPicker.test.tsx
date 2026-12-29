@@ -112,6 +112,13 @@ describe('StationPicker', () => {
     expect(search.mock.calls.filter(([, query]) => query === '')).toHaveLength(1);
   });
 
+  it('does not sort the full list while closed', () => {
+    const search = jest.mocked(searchStations);
+    search.mockClear();
+    setup({ starred: new Set(['de:11000:3']) });
+    expect(search).not.toHaveBeenCalled();
+  });
+
   it('shows a loading indicator while stations are null', () => {
     setup({ stations: null });
     fireEvent.press(screen.getByRole('button', { name: 'From' }));

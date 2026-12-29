@@ -60,4 +60,13 @@ export const de: Partial<Record<MessageKey, string>> = {
   notSaved: 'Das konnte auf diesem Gerät nicht gespeichert werden.',
   starStation: '{station} zuerst in der Liste zeigen',
   savedStation: 'gespeicherte Haltestelle',
+  favorites: 'Gespeicherte Strecken',
+  openFavorite: 'Verbindungen für {name} suchen',
+  editFavorite: '{name} bearbeiten',
+  deleteFavorite: '{name} löschen',
+  confirmDelete: '{name} löschen?',
+  delete: 'Löschen',
+  stationGone:
+    'Eine Haltestelle dieser Strecke ist nicht mehr im Fahrplan. Lösche sie und speichere sie neu.',
+  chooseReturn: 'Wähle jetzt den Rückweg. Du kannst die Uhrzeit ändern.',
 };

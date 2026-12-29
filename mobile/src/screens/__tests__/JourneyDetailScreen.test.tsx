@@ -16,7 +16,7 @@ const DESTINATION = { station_id: 'b', name: 'S+U Alexanderplatz Bhf (Berlin)', 
 
 const draft = draftOf(directItem, ORIGIN, DESTINATION);
 
-function renderDetail(item: JourneyItem, onBack = jest.fn(), canSave = true, onSave = jest.fn().mockResolvedValue(true)) {
+function renderDetail(item: JourneyItem, onBack = jest.fn(), canSave = true, onSave = jest.fn().mockResolvedValue(true), allowReturn = false) {
   render(
     <I18nProvider locale="en">
       <JourneyDetailScreen
@@ -25,6 +25,7 @@ function renderDetail(item: JourneyItem, onBack = jest.fn(), canSave = true, onS
         onBack={onBack}
         draft={draft}
         canSave={canSave}
+        allowReturn={allowReturn}
         onSave={onSave}
       />
     </I18nProvider>,
@@ -218,6 +219,19 @@ describe('JourneyDetailScreen saving', () => {
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
     expect(screen.getByText('Journey saved on this device.')).toBeTruthy();
     expect(announce.mock.calls).toEqual([['Journey saved on this device.']]);
+  });
+
+  it('offers the return when allowed, without its own saved message', async () => {
+    const onSave = jest.fn().mockResolvedValue(true);
+    renderDetail(directItem, jest.fn(), true, onSave, true);
+
+    await press('Save journey');
+    await press('Save and create the return');
+
+    expect(onSave).toHaveBeenCalledWith(draft, true);
+    // The planner's hint takes over.
+    expect(announce).not.toHaveBeenCalled();
+    expect(screen.queryByText('Journey saved on this device.')).toBeNull();
   });
 
   it('keeps the form open when saving fails', async () => {

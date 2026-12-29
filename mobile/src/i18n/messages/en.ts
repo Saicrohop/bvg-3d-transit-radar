@@ -57,4 +57,12 @@ export const en = {
   notSaved: 'This could not be saved on this device.',
   starStation: 'Show {station} first in the list',
   savedStation: 'saved station',
+  favorites: 'Saved journeys',
+  openFavorite: 'Find journeys for {name}',
+  editFavorite: 'Edit {name}',
+  deleteFavorite: 'Delete {name}',
+  confirmDelete: 'Delete {name}?',
+  delete: 'Delete',
+  stationGone: 'A station of this journey is no longer in the schedule. Delete it and save it again.',
+  chooseReturn: 'Now choose the return journey. You can change the time.',
 } as const;

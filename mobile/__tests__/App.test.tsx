@@ -1,6 +1,6 @@
 import React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { BackHandler, Modal } from 'react-native';
+import { BackHandler, Modal, TextInput } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import App from '../App.tsx';
 import { FAVORITES_KEY } from '../src/favorites/favorites';
@@ -179,5 +179,69 @@ describe('Expo application entry', () => {
 
     expect(pressBack()).toBe(true);
     expect(screen.queryByRole('button', { name: t('saveJourney') })).toBeNull();
+  });
+
+  const savedJourneys = async () => JSON.parse((await AsyncStorage.getItem(FAVORITES_KEY))!).journeys;
+  const lastSearch = () => JSON.parse(String(fetchSpy.mock.calls[fetchSpy.mock.calls.length - 1][1].body));
+  const nameValue = () => screen.UNSAFE_getByType(TextInput).props.value;
+  const openResult = () => act(async () => {
+    fireEvent.press(screen.getByRole('button', { name: /^U2, / }));
+  });
+
+  it('saves a journey and then its return, and finds both again after a restart', async () => {
+    const HOME_WORK = 'U Nollendorfplatz → S+U Alexanderplatz Bhf';
+    const WORK_HOME = 'S+U Alexanderplatz Bhf → U Nollendorfplatz';
+    await openJourney();
+    await press(t('saveJourney'));
+    await press(t('saveWithReturn'));
+
+    // Back on the planner, the other way round, searched at once.
+    expect(screen.queryByRole('button', { name: t('back') })).toBeNull();
+    expect(screen.getByText(t('chooseReturn'))).toBeTruthy();
+    expect(screen.queryByText(t('journeySaved'))).toBeNull();
+    expect(lastSearch()).toMatchObject({
+      origin_station_id: 'de:11000:900100003',
+      destination_station_id: 'de:11000:900056102',
+      service_date: '2026-11-03',
+      departure_after: '17:00:00',
+    });
+
+    // Looking at a journey without saving it keeps the return.
+    await openResult();
+    pressBack();
+    expect(screen.getByText(t('chooseReturn'))).toBeTruthy();
+
+    await openResult();
+    await press(t('saveJourney'));
+    expect(nameValue()).toBe(WORK_HOME);
+    expect(screen.queryByRole('button', { name: t('saveWithReturn') })).toBeNull();
+    await press(t('save'));
+    pressBack();
+    expect(screen.queryByText(t('chooseReturn'))).toBeNull();
+
+    expect(await savedJourneys()).toEqual([
+      expect.objectContaining({ id: 1, name: HOME_WORK, days: [1, 2, 3, 4, 5] }),
+      expect.objectContaining({
+        id: 2,
+        name: WORK_HOME,
+        origin: { stationId: 'de:11000:900100003', name: 'S+U Alexanderplatz Bhf (Berlin)' },
+        destination: { stationId: 'de:11000:900056102', name: 'U Nollendorfplatz (Berlin)' },
+        days: [1, 2, 3, 4, 5],
+      }),
+    ]);
+    const open = (name: string) => t('openFavorite', { name });
+    expect(screen.getByRole('button', { name: open(HOME_WORK) })).toBeTruthy();
+    expect(screen.getByRole('button', { name: open(WORK_HOME) })).toBeTruthy();
+
+    screen.unmount();
+    render(<App />);
+    expect(await screen.findByRole('button', { name: open(WORK_HOME) })).toBeTruthy();
+    await press(open(HOME_WORK));
+    expect(lastSearch()).toMatchObject({
+      origin_station_id: 'de:11000:900056102',
+      destination_station_id: 'de:11000:900100003',
+      departure_after: '08:00:00',
+    });
+    expect(screen.getByText(t('directJourneys'))).toBeTruthy();
   });
 });

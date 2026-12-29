@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState, type Ref } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -27,6 +27,8 @@ export type StationPickerProps = {
   /** Ids of the saved stations, listed first; null while they are not loaded. */
   starred: ReadonlySet<string> | null;
   onToggleStar(stationId: string): void;
+  /** The field itself, to move the accessibility focus to it. */
+  fieldRef?: Ref<React.ComponentRef<typeof View>>;
 };
 
 function orderedLines(lines: StationLine[]): StationLine[] {
@@ -66,23 +68,24 @@ export function StationPicker({
   onSelect,
   starred,
   onToggleStar,
+  fieldRef,
 }: StationPickerProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
-  // The full sorted list is computed once per station list and saved set, not again on every close.
-  const allStations = useMemo(
-    () => (stations === null ? [] : searchStations(stations, '', undefined, starred ?? undefined)),
-    [stations, starred],
-  );
-  const results = useMemo(
-    () =>
-      stations === null || normalizeStationName(query) === ''
-        ? allStations
-        : searchStations(stations, query, undefined, starred ?? undefined),
-    [stations, query, starred, allStations],
-  );
+  // The full sorted list is computed when the picker first needs it, then kept for the
+  // same station list and saved set: not while closed, and not again on every close.
+  const sortAll = useMemo(() => {
+    let sorted: Station[] | undefined;
+    return () => (sorted ??= searchStations(stations ?? [], '', undefined, starred ?? undefined));
+  }, [stations, starred]);
+  const results = useMemo(() => {
+    if (!open || stations === null) return [];
+    return normalizeStationName(query) === ''
+      ? sortAll()
+      : searchStations(stations, query, undefined, starred ?? undefined);
+  }, [open, stations, query, starred, sortAll]);
 
   const close = useCallback(() => {
     setOpen(false);
@@ -150,6 +153,7 @@ export function StationPicker({
     <>
       <View style={styles.fieldRow}>
         <Pressable
+          ref={fieldRef}
           accessibilityRole="button"
           accessibilityLabel={selected ? `${label}: ${selected.name}` : label}
           accessibilityHint={selected ? describe(selected) : undefined}

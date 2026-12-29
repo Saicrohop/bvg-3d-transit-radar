@@ -2,25 +2,62 @@ import React, { useEffect, useState } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { PlannerClient } from './src/api/plannerClient';
 import type { JourneyItem } from './src/components/JourneyList';
-import { addJourney, draftOf, type JourneyDraft } from './src/favorites/favorites';
+import {
+  addJourney,
+  draftOf,
+  returnNameAfter,
+  returnTimeOf,
+  type JourneyDraft,
+} from './src/favorites/favorites';
 import { useFavorites } from './src/favorites/useFavorites';
 import { I18nProvider } from './src/i18n';
 import { JourneyDetailScreen } from './src/screens/JourneyDetailScreen';
-import { PlanJourneyScreen } from './src/screens/PlanJourneyScreen';
+import { PlanJourneyScreen, type ReturnPlan } from './src/screens/PlanJourneyScreen';
 import { APP_BACKGROUND } from './src/theme/modes';
-import type { JourneySearchResponse } from './src/types/planner';
+import type { JourneySearchResponse, Station } from './src/types/planner';
 
 const plannerClient = new PlannerClient();
 
 type AppScreen =
   | { screen: 'plan' }
-  | { screen: 'detail'; item: JourneyItem; snapshot: JourneySearchResponse['snapshot']; draft: JourneyDraft };
+  | {
+      screen: 'detail';
+      item: JourneyItem;
+      snapshot: JourneySearchResponse['snapshot'];
+      /** The stations and the date of the search that found the journey. */
+      route: { origin: Station; destination: Station; serviceDate: string };
+    };
 
 export default function App() {
   const [current, setCurrent] = useState<AppScreen>({ screen: 'plan' });
   const onDetail = current.screen === 'detail';
   // The one copy of the saved list: both screens read and change it.
   const { favorites, update } = useFavorites();
+  const [returnPlan, setReturnPlan] = useState<ReturnPlan | null>(null);
+
+  let draft: JourneyDraft | null = null;
+  if (current.screen === 'detail') {
+    draft = draftOf(current.item, current.route.origin, current.route.destination);
+    if (returnPlan) draft = { ...draft, name: returnPlan.name ?? draft.name, days: returnPlan.days };
+  }
+
+  /** False when it could not be saved. */
+  const saveJourney = async (journey: JourneyDraft, withReturn: boolean) => {
+    if (current.screen !== 'detail') return false;
+    const { origin, destination, serviceDate } = current.route;
+    // Before storing: the draft still holds the suggestion that the form started with.
+    const name = returnNameAfter(journey.name, draft?.name ?? '');
+    if (!(await update((saved) => addJourney(saved, journey)))) return false;
+    if (!withReturn) {
+      setReturnPlan(null);
+      return true;
+    }
+    // The day that was searched: a night journey may belong to the previous service date.
+    const time = returnTimeOf(journey.time);
+    setReturnPlan({ origin: destination, destination: origin, serviceDate, time, name, days: journey.days });
+    setCurrent({ screen: 'plan' });
+    return true;
+  };
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -42,21 +79,22 @@ export default function App() {
         >
           <PlanJourneyScreen
             client={plannerClient}
-            onOpenJourney={(item, snapshot, { origin, destination }) =>
-              setCurrent({ screen: 'detail', item, snapshot, draft: draftOf(item, origin, destination) })
-            }
+            onOpenJourney={(item, snapshot, route) => setCurrent({ screen: 'detail', item, snapshot, route })}
             favorites={favorites}
             updateFavorites={update}
+            returnPlan={returnPlan}
+            onReturnEnd={() => setReturnPlan(null)}
           />
         </View>
-        {current.screen === 'detail' ? (
+        {current.screen === 'detail' && draft ? (
           <JourneyDetailScreen
             item={current.item}
             snapshot={current.snapshot}
             onBack={() => setCurrent({ screen: 'plan' })}
-            draft={current.draft}
+            draft={draft}
             canSave={favorites !== null}
-            onSave={(draft) => update((saved) => addJourney(saved, draft))}
+            allowReturn={returnPlan === null}
+            onSave={saveJourney}
           />
         ) : null}
       </View>

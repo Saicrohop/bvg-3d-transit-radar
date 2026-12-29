@@ -2,10 +2,10 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AccessibilityInfo, AppState } from 'react-native';
-import { PlanJourneyScreen } from '../PlanJourneyScreen';
+import { PlanJourneyScreen, type ReturnPlan } from '../PlanJourneyScreen';
 import { PlannerApiError } from '../../api/plannerClient';
-import { I18nProvider } from '../../i18n';
-import { FAVORITES_KEY } from '../../favorites/favorites';
+import { I18nProvider, type Locale } from '../../i18n';
+import { FAVORITES_KEY, toggleStation, type FavoriteJourney } from '../../favorites/favorites';
 import { useFavorites } from '../../favorites/useFavorites';
 import { directJourneyFixture } from './fixtures/journeyFixtures';
 import type { JourneySearchResponse, Station, StationListResponse } from '../../types/planner';
@@ -37,7 +37,7 @@ const stationsResponse: StationListResponse = {
   stations: [ALEXANDER, NOLLENDORF, ZOO],
 };
 
-const noFavorites = { favorites: null, updateFavorites: jest.fn() };
+const noFavorites = { favorites: null, updateFavorites: jest.fn(), returnPlan: null, onReturnEnd: jest.fn() };
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -128,7 +128,7 @@ describe('PlanJourneyScreen', () => {
     expect(onOpenJourney).toHaveBeenCalledWith(
       { kind: 'direct', journey: directJourneyFixture.direct_journeys[0], searchedServiceDate: '2026-11-03' },
       directJourneyFixture.snapshot,
-      { origin: NOLLENDORF, destination: ALEXANDER },
+      { origin: NOLLENDORF, destination: ALEXANDER, serviceDate: '2026-11-03' },
     );
   });
 
@@ -517,7 +517,14 @@ describe('PlanJourneyScreen saved stations', () => {
     function Stored() {
       const { favorites, update } = useFavorites();
       return (
-        <PlanJourneyScreen client={client} onOpenJourney={jest.fn()} favorites={favorites} updateFavorites={update} />
+        <PlanJourneyScreen
+          client={client}
+          onOpenJourney={jest.fn()}
+          favorites={favorites}
+          updateFavorites={update}
+          returnPlan={null}
+          onReturnEnd={jest.fn()}
+        />
       );
     }
     render(
@@ -566,6 +573,39 @@ describe('PlanJourneyScreen saved stations', () => {
     expect(screen.getByText('Direct journeys')).toBeTruthy();
   });
 
+  it('takes the star failure away after any later save, also one made elsewhere', async () => {
+    const client = { getStations: jest.fn().mockResolvedValue(stationsResponse), planStationJourneys: jest.fn() };
+    let store!: ReturnType<typeof useFavorites>['update'];
+    function Stored() {
+      const { favorites, update } = useFavorites();
+      store = update;
+      return (
+        <PlanJourneyScreen
+          {...noFavorites}
+          client={client}
+          onOpenJourney={jest.fn()}
+          favorites={favorites}
+          updateFavorites={update}
+        />
+      );
+    }
+    render(
+      <I18nProvider locale="en">
+        <Stored />
+      </I18nProvider>,
+    );
+    await chooseRoute();
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('full'));
+    await pressStar();
+    expect(screen.getByText(NOT_SAVED)).toBeTruthy();
+
+    await act(async () => {
+      await store((current) => toggleStation(current, ZOO.station_id));
+    });
+
+    expect(screen.queryByText(NOT_SAVED)).toBeNull();
+  });
+
   it('says and announces each failed save, until one works', async () => {
     renderStored();
     await chooseRoute();
@@ -581,3 +621,276 @@ describe('PlanJourneyScreen saved stations', () => {
   });
 });
 
+
+const COMMUTE: FavoriteJourney = {
+  id: 1,
+  name: 'Home → Work',
+  origin: { stationId: NOLLENDORF.station_id, name: NOLLENDORF.name },
+  destination: { stationId: ALEXANDER.station_id, name: ALEXANDER.name },
+  lines: [{ agencyId: null, mode: 'u_bahn', shortName: 'U2', directionId: 1, headsign: null }],
+  time: '08:02',
+  days: [1],
+};
+const seed = (journeys: FavoriteJourney[] = [COMMUTE]) =>
+  AsyncStorage.setItem(FAVORITES_KEY, JSON.stringify({ version: 1, nextId: 9, journeys, stations: [] }));
+const RETURN: ReturnPlan = {
+  origin: ALEXANDER,
+  destination: NOLLENDORF,
+  serviceDate: '2026-11-05',
+  time: '17:00',
+  name: 'Work → Home',
+  days: [1],
+};
+const HINT = 'Now choose the return journey. You can change the time.';
+
+type Client = { getStations: jest.Mock; planStationJourneys: jest.Mock };
+
+/** The screen with the real favourites and a return plan that the test controls. */
+function renderPlanner({ returnPlan = null as ReturnPlan | null, locale = 'en' as Locale, strict = false, client = {
+  getStations: jest.fn().mockResolvedValue(stationsResponse),
+  planStationJourneys: jest.fn().mockResolvedValue(directJourneyFixture),
+} as Client } = {}) {
+  const onReturnEnd = jest.fn();
+  function Stored({ plan }: { plan: ReturnPlan | null }) {
+    const { favorites, update } = useFavorites();
+    return (
+      <PlanJourneyScreen
+        client={client}
+        onOpenJourney={jest.fn()}
+        favorites={favorites}
+        updateFavorites={update}
+        returnPlan={plan}
+        onReturnEnd={onReturnEnd}
+      />
+    );
+  }
+  const element = (plan: ReturnPlan | null) => {
+    const tree = (
+      <I18nProvider locale={locale}>
+        <Stored plan={plan} />
+      </I18nProvider>
+    );
+    return strict ? <React.StrictMode>{tree}</React.StrictMode> : tree;
+  };
+  const view = render(element(returnPlan));
+  const setPlan = (plan: ReturnPlan | null) =>
+    act(async () => {
+      view.rerender(element(plan));
+    });
+  return { client, onReturnEnd, setPlan };
+}
+
+const press = (name: string) =>
+  act(async () => {
+    fireEvent.press(screen.getByRole('button', { name }));
+  });
+const OPEN = 'Find journeys for Home → Work';
+const loaded = async () => expect(await screen.findByRole('button', { name: 'Other time' })).toBeTruthy();
+const field = (name: string) => screen.queryByRole('button', { name });
+
+describe('PlanJourneyScreen saved journeys', () => {
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+  const focus = jest.mocked(AccessibilityInfo.sendAccessibilityEvent);
+
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+    jest.clearAllMocks();
+    jest.useFakeTimers({ now: IN_COVERAGE_NOW });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('opens a saved journey: fills both stations and searches from now', async () => {
+    await seed();
+    const { client, onReturnEnd } = renderPlanner();
+    await loaded();
+    fireEvent.press(screen.getByRole('button', { name: 'Other time' }));
+
+    await press(OPEN);
+
+    expect(field(`From: ${NOLLENDORF.name}`)).toBeTruthy();
+    expect(field(`To: ${ALEXANDER.name}`)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Now' }).props.accessibilityState).toMatchObject({ selected: true });
+    expect(client.planStationJourneys.mock.calls).toEqual([
+      [
+        {
+          origin_station_id: NOLLENDORF.station_id,
+          destination_station_id: ALEXANDER.station_id,
+          service_date: '2026-11-03',
+          departure_after: '08:00:00',
+          direct_limit: 5,
+        },
+      ],
+    ]);
+    expect(screen.getByText('Direct journeys')).toBeTruthy();
+    expect(onReturnEnd).toHaveBeenCalled();
+  });
+
+  it('ignores the late answer of the search that opening replaced', async () => {
+    await seed();
+    const { client } = renderPlanner();
+    const old = deferred<JourneySearchResponse>();
+    const fresh = deferred<JourneySearchResponse>();
+    client.planStationJourneys.mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
+    await loaded();
+    await chooseRoute(ZOO, ALEXANDER);
+    fireEvent.press(findButton());
+
+    await press(OPEN);
+    await act(async () => old.resolve(directJourneyFixture));
+
+    expect(screen.queryByText('Direct journeys')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Searching…' })).toBeTruthy();
+    await act(async () => fresh.resolve(directJourneyFixture));
+    expect(screen.getByText('Direct journeys')).toBeTruthy();
+  });
+
+  it('only fills the stations when today is outside the schedule', async () => {
+    jest.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+    await seed();
+    const { client } = renderPlanner();
+    await loaded();
+
+    await press(OPEN);
+
+    expect(field(`From: ${NOLLENDORF.name}`)).toBeTruthy();
+    expect(field(`To: ${ALEXANDER.name}`)).toBeTruthy();
+    expect(screen.getByText(/outside the available schedule/)).toBeTruthy();
+    expect(client.planStationJourneys).not.toHaveBeenCalled();
+  });
+
+  it('cannot open while the station list is loading', async () => {
+    await seed();
+    const client = { getStations: jest.fn().mockReturnValue(new Promise(() => {})), planStationJourneys: jest.fn() };
+    renderPlanner({ client });
+
+    const open = await screen.findByRole('button', { name: OPEN });
+    expect(open.props.accessibilityState).toMatchObject({ disabled: true });
+  });
+
+  it('moves the accessibility focus to the first station field when the last journey is deleted', async () => {
+    await seed();
+    renderPlanner();
+    await loaded();
+
+    await press('Delete Home → Work');
+    await press('Delete');
+
+    expect(screen.queryByText('Saved journeys')).toBeNull();
+    expect(focus).toHaveBeenCalledTimes(1);
+    const [target, kind] = focus.mock.calls[0] as unknown as [{ props: { accessibilityLabel: string } }, string];
+    expect([target.props.accessibilityLabel, kind]).toEqual(['From', 'focus']);
+  });
+
+  it.each([false, true])('applies a return plan once (strict mode: %s)', async (strict) => {
+    const { client, setPlan } = renderPlanner({ strict });
+    await loaded();
+
+    await setPlan(RETURN);
+
+    expect(field(`From: ${ALEXANDER.name}`)).toBeTruthy();
+    expect(field(`To: ${NOLLENDORF.name}`)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Other time' }).props.accessibilityState).toMatchObject({ selected: true });
+    expect(screen.getByRole('button', { name: 'Other time 17:00' })).toBeTruthy();
+    expect(screen.getByText(HINT)).toBeTruthy();
+    expect(screen.getByText('Direct journeys')).toBeTruthy();
+    expect(announce.mock.calls).toEqual([[HINT]]);
+
+    await setPlan(RETURN);
+
+    expect(client.planStationJourneys.mock.calls).toEqual([
+      [expect.objectContaining({
+        origin_station_id: ALEXANDER.station_id,
+        destination_station_id: NOLLENDORF.station_id,
+        service_date: '2026-11-05',
+        departure_after: '17:00:00',
+      })],
+    ]);
+    expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies a second return plan that has the same values', async () => {
+    const { client, setPlan } = renderPlanner();
+    await loaded();
+
+    await setPlan(RETURN);
+    await setPlan({ ...RETURN });
+
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2);
+    expect(announce).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the hint when the search for the return fails', async () => {
+    const { client, setPlan } = renderPlanner();
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError('network_unavailable', 'offline', 0));
+    await loaded();
+
+    await setPlan(RETURN);
+
+    expect(screen.getByText(PLANNER_UNAVAILABLE)).toBeTruthy();
+    expect(screen.getByText(HINT)).toBeTruthy();
+  });
+
+  it.each([
+    ['choosing a station', () => pickStation('To', ZOO)],
+    ['swapping', () => press('Swap origin and destination')],
+    ['opening a saved journey', () => press(OPEN)],
+  ])('ends the return on %s', async (_, leave) => {
+    await seed();
+    const { onReturnEnd, setPlan } = renderPlanner();
+    await loaded();
+    await setPlan(RETURN);
+    expect(onReturnEnd).not.toHaveBeenCalled();
+
+    await leave();
+
+    expect(onReturnEnd).toHaveBeenCalled();
+  });
+
+  it('keeps the return when only the time changes, and drops the hint without a plan', async () => {
+    const { onReturnEnd, setPlan } = renderPlanner();
+    await loaded();
+    await setPlan(RETURN);
+
+    fireEvent.press(screen.getByRole('button', { name: 'Tomorrow' }));
+    fireEvent.press(screen.getByRole('button', { name: 'Now' }));
+    expect(onReturnEnd).not.toHaveBeenCalled();
+    expect(screen.getByText(HINT)).toBeTruthy();
+
+    await setPlan(null);
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it.each([
+    [
+      'de',
+      'Gespeicherte Strecken',
+      'Verbindungen für Home → Work suchen',
+      'Home → Work löschen?',
+      'Wähle jetzt den Rückweg. Du kannst die Uhrzeit ändern.',
+    ],
+    [
+      'pt',
+      'Trajetos salvos',
+      'Buscar viagens de Home → Work',
+      'Apagar Home → Work?',
+      'Agora escolha a viagem de volta. Você pode mudar o horário.',
+    ],
+  ] as const)('shows the saved-journey texts in %s', async (locale, title, open, question, hint) => {
+    await seed();
+    renderPlanner({ locale, returnPlan: RETURN });
+
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.getByRole('button', { name: open })).toBeTruthy();
+    expect(screen.getByText(hint)).toBeTruthy();
+    await press(locale === 'de' ? 'Home → Work löschen' : 'Apagar Home → Work');
+    expect(screen.getByText(question)).toBeTruthy();
+    // And of the star, beside a chosen station.
+    await press(locale === 'de' ? 'Abbrechen' : 'Cancelar');
+    await press(open);
+    const star = locale === 'de' ? 'zuerst in der Liste zeigen' : 'primeiro na lista';
+    expect(screen.getAllByRole('button', { name: new RegExp(star) })).toHaveLength(2);
+  });
+});

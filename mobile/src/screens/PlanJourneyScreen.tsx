@@ -1,13 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  AppState,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { PlannerApiError } from '../api/plannerClient';
 import type { PlannerClient } from '../api/plannerClient';
 import { DepartureChooser, type DepartureChoice } from '../components/DepartureChooser';
 import { JourneyList, type JourneyItem } from '../components/JourneyList';
 import { ScheduleNotice } from '../components/ScheduleNotice';
 import { StationPicker } from '../components/StationPicker';
-import { toggleStation, type Favorites } from '../favorites/favorites';
+import { removeJourney, replaceJourney, toggleStation, type Favorites } from '../favorites/favorites';
+import { FavoriteList } from '../favorites/FavoriteList';
 import { NotSaved } from '../favorites/NotSaved';
+import { ReturnHint } from '../favorites/ReturnHint';
 import { useI18n, type MessageKey } from '../i18n';
 import { APP_BACKGROUND } from '../theme/modes';
 import { berlinNow } from '../time/berlinTime';
@@ -19,18 +30,31 @@ import type {
   StationListResponse,
 } from '../types/planner';
 
+/** The way back of a journey just saved: what to search for, and what its form starts with. */
+export type ReturnPlan = {
+  origin: Station;
+  destination: Station;
+  serviceDate: string;
+  time: string;
+  name: string | null;
+  days: number[];
+};
+
 export type PlanJourneyScreenProps = {
   client: Pick<PlannerClient, 'getStations' | 'planStationJourneys'>;
-  /** `route` holds the stations of the search that found the journey. */
+  /** `route` holds the stations and the date of the search that found the journey. */
   onOpenJourney(
     item: JourneyItem,
     snapshot: JourneySearchResponse['snapshot'],
-    route: { origin: Station; destination: Station },
+    route: { origin: Station; destination: Station; serviceDate: string },
   ): void;
   /** Null while they are not loaded. */
   favorites: Favorites | null;
   /** False when the change could not be saved. */
   updateFavorites(change: (current: Favorites) => Favorites): Promise<boolean>;
+  /** Set while the way back of a saved journey is chosen; each new object is searched once. */
+  returnPlan: ReturnPlan | null;
+  onReturnEnd(): void;
 };
 
 type SearchError = { key: MessageKey; withCoverageDate: boolean; retryable: boolean };
@@ -42,7 +66,10 @@ type SearchResult = {
   destination: Station;
 };
 
+type SearchQuery = { origin: Station | undefined; destination: Station | undefined; departure: DepartureChoice };
+
 const DIRECT_LIMIT = 5;
+const NO_JOURNEYS: Favorites['journeys'] = [];
 /** Automatic station-list retries after a failure: about 90 s, the planner's warm-up time. */
 const STATION_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 30_000, 30_000];
 /** Returning to the app reloads the station list at most this often. */
@@ -85,7 +112,14 @@ function resolveDeparture(choice: DepartureChoice): { serviceDate: string; depar
   return { serviceDate, departureAfter: `${time}:00` };
 }
 
-export function PlanJourneyScreen({ client, onOpenJourney, favorites, updateFavorites }: PlanJourneyScreenProps) {
+export function PlanJourneyScreen({
+  client,
+  onOpenJourney,
+  favorites,
+  updateFavorites,
+  returnPlan,
+  onReturnEnd,
+}: PlanJourneyScreenProps) {
   const { t, locale } = useI18n();
   const now = useNow();
 
@@ -104,6 +138,11 @@ export function PlanJourneyScreen({ client, onOpenJourney, favorites, updateFavo
   const stationsSeq = useRef(0);
   const stationsRetryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastStationsLoad = useRef(0);
+  const originField = useRef<React.ComponentRef<typeof View>>(null);
+  const appliedPlan = useRef<ReturnPlan | null>(null);
+
+  // Any later save, wherever it was made, takes the star's failure message away.
+  useEffect(() => setStarFailures(0), [favorites]);
 
   /** Loads the station list; after a failure, retries on its own with a growing delay. */
   const loadStations = useCallback(
@@ -182,35 +221,35 @@ export function PlanJourneyScreen({ client, onOpenJourney, favorites, updateFavo
   };
 
   const today = berlinNow(now).serviceDate;
-  const nowOutOfCoverage =
-    departure.kind === 'now' && coverage !== null && (today < coverage.min || today > coverage.max);
+  const todayOutOfCoverage = coverage !== null && (today < coverage.min || today > coverage.max);
+  const nowOutOfCoverage = departure.kind === 'now' && todayOutOfCoverage;
 
-  const canSearch =
-    !searching &&
-    !nowOutOfCoverage &&
+  const searchable = (query: SearchQuery): query is SearchQuery & { origin: Station; destination: Station } =>
     coverage !== null &&
-    origin !== undefined &&
-    destination !== undefined &&
-    origin.station_id !== destination.station_id;
+    query.origin !== undefined &&
+    query.destination !== undefined &&
+    query.origin.station_id !== query.destination.station_id &&
+    !(query.departure.kind === 'now' && todayOutOfCoverage);
+  const canSearch = !searching && searchable({ origin, destination, departure });
 
-  const search = async () => {
-    if (!canSearch) return;
-    const { serviceDate, departureAfter } = resolveDeparture(departure);
+  /** Takes what to search for, so that it does not depend on state that has not changed yet. */
+  const search = async (query: SearchQuery) => {
+    if (!searchable(query)) return;
+    const { serviceDate, departureAfter } = resolveDeparture(query.departure);
     const request: StationJourneySearchRequest = {
-      origin_station_id: origin.station_id,
-      destination_station_id: destination.station_id,
+      origin_station_id: query.origin.station_id,
+      destination_station_id: query.destination.station_id,
       service_date: serviceDate,
       departure_after: departureAfter,
       direct_limit: DIRECT_LIMIT,
     };
-    const seq = ++requestSeq.current;
-    setResult(null);
-    setError(null);
+    invalidate();
+    const seq = requestSeq.current;
     setSearching(true);
     try {
       const response = await client.planStationJourneys(request);
       if (requestSeq.current === seq) {
-        setResult({ response, serviceDate, departureAfter, origin, destination });
+        setResult({ response, serviceDate, departureAfter, origin: query.origin, destination: query.destination });
         // The journey came from another snapshot than the station list: refresh the list.
         if (response.snapshot.schedule_hash !== stationList?.snapshot.schedule_hash) loadStations();
       }
@@ -224,9 +263,39 @@ export function PlanJourneyScreen({ client, onOpenJourney, favorites, updateFavo
       if (requestSeq.current === seq) setSearching(false);
     }
   };
+  const searchForm = () => search({ origin, destination, departure });
+
+  /** Fills the form and searches at once. */
+  const searchFor = (query: SearchQuery) => {
+    // Also when no search can start, the old one and its results no longer match the form.
+    invalidate();
+    setOrigin(query.origin);
+    setDestination(query.destination);
+    setDeparture(query.departure);
+    void search(query);
+  };
+
+  useEffect(() => {
+    // Remembered by identity, so that a re-render or strict mode does not search again.
+    if (!returnPlan || appliedPlan.current === returnPlan) return;
+    appliedPlan.current = returnPlan;
+    const { origin, destination, serviceDate, time } = returnPlan;
+    searchFor({ origin, destination, departure: { kind: 'at', serviceDate, time } });
+  }, [returnPlan]);
+
+  /** Searches a saved journey again, leaving now. */
+  const openFavorite = (from: Station, to: Station) => {
+    onReturnEnd();
+    searchFor({ origin: from, destination: to, departure: { kind: 'now' } });
+  };
+
+  const focusOrigin = useCallback(() => {
+    if (originField.current) AccessibilityInfo.sendAccessibilityEvent(originField.current, 'focus');
+  }, []);
 
   const swap = () => {
     invalidate();
+    onReturnEnd();
     setOrigin(destination);
     setDestination(origin);
   };
@@ -234,8 +303,7 @@ export function PlanJourneyScreen({ client, onOpenJourney, favorites, updateFavo
   /** The star changes only the saved list: what is shown and a running search stay. */
   const toggleStar = async (stationId: string) => {
     const saved = await updateFavorites((current) => toggleStation(current, stationId));
-    // A later change that is saved takes the failure message away.
-    setStarFailures((failures) => (saved ? 0 : failures + 1));
+    if (!saved) setStarFailures((failures) => failures + 1);
   };
 
   const snapshot = result?.response.snapshot ?? stationList?.snapshot;
@@ -263,10 +331,20 @@ export function PlanJourneyScreen({ client, onOpenJourney, favorites, updateFavo
           </View>
         ) : null}
 
+        <FavoriteList
+          journeys={favorites?.journeys ?? NO_JOURNEYS}
+          stations={stations}
+          onOpen={openFavorite}
+          onReplace={(journey) => updateFavorites((current) => replaceJourney(current, journey))}
+          onRemove={(id) => updateFavorites((current) => removeJourney(current, id))}
+          onEmptied={focusOrigin}
+        />
+
         <View style={styles.formCard}>
           <View style={styles.stationRow}>
             <View style={styles.stationFields}>
               <StationPicker
+                fieldRef={originField}
                 label={t('from')}
                 stations={stations}
                 loadError={stationsError !== null}
@@ -274,6 +352,7 @@ export function PlanJourneyScreen({ client, onOpenJourney, favorites, updateFavo
                 selected={origin}
                 onSelect={(station) => {
                   invalidate();
+                  onReturnEnd();
                   setOrigin(station);
                 }}
                 starred={starred}
@@ -287,6 +366,7 @@ export function PlanJourneyScreen({ client, onOpenJourney, favorites, updateFavo
                 selected={destination}
                 onSelect={(station) => {
                   invalidate();
+                  onReturnEnd();
                   setDestination(station);
                 }}
                 starred={starred}
@@ -329,12 +409,14 @@ export function PlanJourneyScreen({ client, onOpenJourney, favorites, updateFavo
             accessibilityLabel={buttonLabel}
             accessibilityState={{ disabled: !canSearch }}
             disabled={!canSearch}
-            onPress={search}
+            onPress={searchForm}
             style={({ pressed }) => [styles.submit, !canSearch && styles.submitDisabled, pressed && styles.pressed]}
           >
             <Text style={styles.submitText}>{buttonLabel}</Text>
           </Pressable>
         </View>
+
+        <ReturnHint returning={returnPlan} />
 
         {error ? (
           <View style={styles.errorBox}>
@@ -342,7 +424,7 @@ export function PlanJourneyScreen({ client, onOpenJourney, favorites, updateFavo
               {error.withCoverageDate && coverage ? t(error.key, { date: formatDate(coverage.max) }) : t(error.key)}
             </Text>
             {error.retryable ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={t('retry')} onPress={search} style={styles.retry}>
+              <Pressable accessibilityRole="button" accessibilityLabel={t('retry')} onPress={searchForm} style={styles.retry}>
                 <Text style={styles.retryText}>{t('retry')}</Text>
               </Pressable>
             ) : null}
@@ -356,7 +438,11 @@ export function PlanJourneyScreen({ client, onOpenJourney, favorites, updateFavo
             searchedServiceDate={result.serviceDate}
             searchedDepartureAfter={result.departureAfter}
             onOpen={(item) =>
-              onOpenJourney(item, result.response.snapshot, { origin: result.origin, destination: result.destination })
+              onOpenJourney(item, result.response.snapshot, {
+                origin: result.origin,
+                destination: result.destination,
+                serviceDate: result.serviceDate,
+              })
             }
           />
         ) : null}

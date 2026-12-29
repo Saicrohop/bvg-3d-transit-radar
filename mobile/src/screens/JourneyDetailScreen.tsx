@@ -19,6 +19,8 @@ export type JourneyDetailScreenProps = {
   draft: JourneyDraft;
   /** False while the saved list is not loaded. */
   canSave: boolean;
+  /** False while a return is being chosen. */
+  allowReturn: boolean;
   /** False when the journey could not be saved. */
   onSave(draft: JourneyDraft, withReturn: boolean): Promise<boolean>;
 };
@@ -27,14 +29,15 @@ export type JourneyDetailScreenProps = {
  * Route map on the upper half, a fixed schedule notice, then the scrollable
  * stop timeline. No location features.
  */
-export function JourneyDetailScreen({ item, snapshot, onBack, draft, canSave, onSave }: JourneyDetailScreenProps) {
+export function JourneyDetailScreen({ item, snapshot, onBack, draft, canSave, allowReturn, onSave }: JourneyDetailScreenProps) {
   const { t } = useI18n();
   const legs = useMemo(() => journeyItemToMapLegs(item), [item]);
   const [saveState, setSaveState] = useState<'closed' | 'open' | 'saved'>('closed');
 
   const save = async (journey: JourneyDraft, withReturn: boolean) => {
     const saved = await onSave(journey, withReturn);
-    if (saved) {
+    // With the return, the planner takes over and its hint says what happened.
+    if (saved && !withReturn) {
       setSaveState('saved');
       AccessibilityInfo.announceForAccessibility(t('journeySaved'));
     }
@@ -71,7 +74,7 @@ export function JourneyDetailScreen({ item, snapshot, onBack, draft, canSave, on
         <JourneyForm
           label={t('saveJourney')}
           draft={draft}
-          allowReturn={false}
+          allowReturn={allowReturn}
           onSave={save}
           onCancel={() => setSaveState('closed')}
         />

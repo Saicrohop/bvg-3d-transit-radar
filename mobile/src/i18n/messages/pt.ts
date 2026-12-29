@@ -59,4 +59,12 @@ export const pt: Partial<Record<MessageKey, string>> = {
   notSaved: 'Não foi possível salvar neste aparelho.',
   starStation: 'Mostrar {station} primeiro na lista',
   savedStation: 'parada salva',
+  favorites: 'Trajetos salvos',
+  openFavorite: 'Buscar viagens de {name}',
+  editFavorite: 'Editar {name}',
+  deleteFavorite: 'Apagar {name}',
+  confirmDelete: 'Apagar {name}?',
+  delete: 'Apagar',
+  stationGone: 'Uma estação deste trajeto não está mais na tabela de horários. Apague e salve de novo.',
+  chooseReturn: 'Agora escolha a viagem de volta. Você pode mudar o horário.',
 };

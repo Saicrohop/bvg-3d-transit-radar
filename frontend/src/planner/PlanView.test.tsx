@@ -1,0 +1,1419 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { I18nProvider, type Locale } from '../i18n'
+import { PlannerApiError, type PlannerClient } from './plannerClient'
+import { PlanView } from './PlanView'
+import { directJourneyFixture, locatedJourneyFixture, twoLegSuggestionFixture } from './testFixtures'
+import type { JourneySearchResponse, Station, StationListResponse } from './types'
+import type { useStations } from './useStations'
+
+// The map itself is covered by JourneyMap.test.tsx; no renderer is loaded here.
+vi.mock('../map/JourneyMap', () => ({ JourneyMap: () => <div data-testid="journey-map" /> }))
+
+// 08:00 in Berlin (CET) on a day inside the fixture coverage 2026-10-15..2026-12-12.
+const IN_COVERAGE_NOW = new Date('2026-11-03T07:00:00Z')
+const NOTICE = 'A departure is scheduled, but we cannot confirm the service is running.'
+const SCHEDULE_DATE = 'Schedule from 18 October 2026'
+const UNAVAILABLE = 'The journey planner is not running. Start it on this computer; it takes about a minute to get ready.'
+const FAILED = 'The planner could not answer this search. Try again.'
+const SLOW = 'Still searching. Remote stops can take a little longer.'
+
+const station = (station_id: string, name: string): Station => ({
+  station_id, name, child_stop_ids: [], lines: [{ short_name: 'U2', mode: 'u_bahn', color: null }],
+})
+const NOLLENDORF = station('de:nollen', 'U Nollendorfplatz (Berlin)')
+const ALEX = station('de:alex', 'S+U Alexanderplatz Bhf (Berlin)')
+const ZOO = station('de:zoo', 'S+U Zoologischer Garten Bhf (Berlin)')
+
+const stationList = (snapshot: Partial<StationListResponse['snapshot']> = {}): StationListResponse => ({
+  snapshot: { ...directJourneyFixture.snapshot, ...snapshot },
+  stations: [ALEX, NOLLENDORF, ZOO],
+})
+
+type Stations = ReturnType<typeof useStations>
+type Plan = PlannerClient['planStationJourneys']
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function setup({ stations = {} as Partial<Stations>, locale = 'en' as Locale } = {}) {
+  const client = {
+    planStationJourneys: vi.fn<Plan>().mockResolvedValue(directJourneyFixture),
+    planAlternatives: vi.fn<Plan>().mockResolvedValue(directJourneyFixture),
+  }
+  const state: Stations = { list: stationList(), error: null, reload: vi.fn(), ...stations }
+  const view = (next: Stations, active: boolean) => (
+    <I18nProvider locale={locale}>
+      <PlanView client={client} stations={next} active={active} />
+    </I18nProvider>
+  )
+  const rendered = render(view(state, true))
+  return {
+    client,
+    reload: state.reload,
+    update: (next: Partial<Stations>, active = true) => rendered.rerender(view({ ...state, ...next }, active)),
+    ...rendered,
+  }
+}
+
+const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
+const find = () => button('Find journeys')
+const click = (name: string | RegExp) => fireEvent.click(button(name))
+const card = () => button(/^U2, S\+U Alexanderplatz/)
+const cardOrNull = () => screen.queryByRole('button', { name: /^U2, S\+U Alexanderplatz/ })
+
+function pick(field: 'From' | 'To', chosen: Station) {
+  const input = screen.getByRole('combobox', { name: field })
+  fireEvent.click(input)
+  fireEvent.change(input, { target: { value: chosen.name } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+}
+
+function chooseRoute(origin = NOLLENDORF, destination = ALEX) {
+  pick('From', origin)
+  pick('To', destination)
+}
+
+const settle = () => act(async () => {})
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+async function search() {
+  fireEvent.click(find())
+  await settle()
+}
+
+function expectNotice() {
+  expect(screen.getByText(NOTICE)).toBeTruthy()
+  expect(screen.getByText(SCHEDULE_DATE)).toBeTruthy()
+}
+
+// Node has its own `localStorage` global, which hides the one of jsdom.
+let items: Map<string, string>
+const setItem = vi.fn((key: string, value: string) => void items.set(key, value))
+
+beforeEach(() => {
+  items = new Map()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => items.get(key) ?? null, setItem })
+  vi.useFakeTimers()
+  vi.setSystemTime(IN_COVERAGE_NOW)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('PlanView', () => {
+  it('plans a station journey for "Now" in Berlin at the moment of searching', async () => {
+    const { client } = setup()
+    chooseRoute()
+    // The clock moved on since the last tick of the screen.
+    vi.setSystemTime(new Date('2026-11-03T07:07:12Z'))
+    await search()
+
+    expect(client.planStationJourneys).toHaveBeenCalledExactlyOnceWith(
+      {
+        origin_station_id: NOLLENDORF.station_id,
+        destination_station_id: ALEX.station_id,
+        service_date: '2026-11-03',
+        departure_after: '08:07:00',
+        direct_limit: 5,
+      },
+      expect.any(AbortSignal),
+    )
+    expect(card()).toBeTruthy()
+  })
+
+  it('sends the chosen day and time for "Other time"', async () => {
+    const { client } = setup()
+    chooseRoute()
+    click('Other time')
+    fireEvent.click(screen.getByRole('radio', { name: 'Tomorrow' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Hour' }), { target: { value: '17' } })
+    await search()
+
+    expect(client.planStationJourneys.mock.calls[0][0])
+      .toMatchObject({ service_date: '2026-11-04', departure_after: '17:00:00' })
+  })
+
+  it('keeps search disabled until two different stations are chosen', () => {
+    setup()
+    expect(find().disabled).toBe(true)
+    chooseRoute(NOLLENDORF, NOLLENDORF)
+    expect(find().disabled).toBe(true)
+    expect(screen.getByText('Choose two different stations.')).toBeTruthy()
+
+    pick('To', ALEX)
+
+    expect(find().disabled).toBe(false)
+    expect(screen.queryByText('Choose two different stations.')).toBeNull()
+  })
+
+  it('keeps the notice and the schedule date visible before, after and on failure', async () => {
+    const { client } = setup()
+    expectNotice()
+    chooseRoute()
+    await search()
+    expectNotice()
+
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError('internal_error', 'server text', 500))
+    await search()
+
+    expect(screen.getByRole('alert').textContent).toBe(FAILED)
+    expectNotice()
+  })
+
+  it('shows the notice alone while the schedule is not loaded', () => {
+    const { container } = setup({ stations: { list: null } })
+
+    expect(screen.getByText(NOTICE)).toBeTruthy()
+    expect(container.textContent).not.toContain('Schedule from')
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByRole('combobox', { name: 'From' }))
+    expect(screen.getAllByRole('status').map((status) => status.textContent)).toContain('Loading stations…')
+  })
+
+  it('shows a station-list failure with a retry', () => {
+    const { reload } = setup({ stations: { list: null, error: 'plannerUnavailable' } })
+
+    expect(screen.getByRole('alert').textContent).toBe(UNAVAILABLE)
+    click('Try again')
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it('shows a transfer suggestion, chooses it and lists its stops', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockResolvedValueOnce({
+      ...directJourneyFixture,
+      direct_journeys: [],
+      transfer_suggestion: (await import('./testFixtures')).twoLegSuggestionFixture,
+    })
+    chooseRoute()
+    await search()
+
+    click(/^U2, S1/)
+
+    expect(screen.getByText('Transfer at S+U Potsdamer Platz')).toBeTruthy()
+  })
+
+  it('opens the first journey found, with its stops and the button to save it', async () => {
+    setup()
+    const hint = 'Choose a journey to see its stops and map.'
+    expect(screen.getByText(hint)).toBeTruthy()
+    chooseRoute()
+    await search()
+
+    expect(screen.queryByText(hint)).toBeNull()
+    expect(card().getAttribute('aria-pressed')).toBe('true')
+    const detail = screen.getByRole('region', { name: 'Journey details' })
+    expect(within(detail).getByText('U Nollendorfplatz (Berlin)', { selector: '.planner-stop-name' })).toBeTruthy()
+
+    expect(button('Save journey')).toBeTruthy()
+  })
+
+  it('opens the transfer suggestion without a direct journey, and nothing without either', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockResolvedValueOnce({
+      ...directJourneyFixture, direct_journeys: [], transfer_suggestion: twoLegSuggestionFixture,
+    })
+    chooseRoute()
+    await search()
+    expect(screen.getByText('Transfer at S+U Potsdamer Platz')).toBeTruthy()
+
+    client.planStationJourneys.mockResolvedValueOnce({ ...directJourneyFixture, direct_journeys: [] })
+    await search()
+    expect(screen.getByText('Choose a journey to see its stops and map.')).toBeTruthy()
+  })
+
+  it('mounts the journey map only while the planner is shown, and remembers "Hide map"', async () => {
+    const { client, update } = setup()
+    client.planStationJourneys.mockResolvedValue(locatedJourneyFixture)
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+    await act(async () => { await vi.dynamicImportSettled() })
+    const map = () => screen.queryByTestId('journey-map')
+    expect(map()).toBeTruthy()
+
+    update({}, false)
+    expect(map()).toBeNull()
+    update({}, true)
+    expect(map()).toBeTruthy()
+
+    click('Hide map')
+    await search()
+    fireEvent.click(card())
+    expect(map()).toBeNull()
+    expect(button('Show map')).toBeTruthy()
+  })
+
+  it.each([
+    ['narrow', true],
+    ['wide', false],
+  ])('on a %s screen moves to the detail: %s', async (_, narrow) => {
+    const matchMedia = vi.fn(() => ({ matches: narrow, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    vi.stubGlobal('matchMedia', matchMedia)
+    const scrolled: Element[] = []
+    Element.prototype.scrollIntoView = function () { scrolled.push(this) }
+    try {
+      const { container } = setup()
+      chooseRoute()
+      find().focus()
+      scrolled.length = 0
+      await search()
+      // The journey that opened by itself neither scrolls nor takes the focus.
+      expect(scrolled).toEqual([])
+      expect(document.activeElement).toBe(find())
+      card().focus()
+
+      fireEvent.click(card())
+
+      const detail = container.querySelector('.planner-detail')
+      expect(matchMedia).toHaveBeenCalledWith('(max-width: 899px)')
+      expect(document.activeElement).toBe(narrow ? detail : card())
+      expect(scrolled).toEqual(narrow ? [detail] : [])
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
+  })
+
+  it('shows the journeys at once and adds the alternatives when they arrive', async () => {
+    const { client } = setup()
+    const found = {
+      ...directJourneyFixture, direct_journeys: [], transfer_suggestion: twoLegSuggestionFixture,
+    }
+    const slow = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockResolvedValue(found)
+    client.planAlternatives.mockReturnValue(slow.promise)
+    chooseRoute()
+    await search()
+
+    const [request, signal] = client.planStationJourneys.mock.calls[0]
+    expect(client.planAlternatives).toHaveBeenCalledExactlyOnceWith(request, signal)
+    expect(screen.queryByText(/^If you miss the/)).toBeNull()
+    expect(screen.queryByText('Other ways, by other lines')).toBeNull()
+
+    const [transfer] = twoLegSuggestionFixture.transfers
+    slow.resolve({
+      ...found,
+      transfer_suggestion: { ...twoLegSuggestionFixture, transfers: [{ ...transfer, if_missed: null }] },
+      other_ways: [{ ...twoLegSuggestionFixture, legs: twoLegSuggestionFixture.legs.map((leg) => ({ ...leg, trip_id: `other-${leg.trip_id}` })) }],
+    })
+    await settle()
+    expect(screen.getByText(/^If you miss the .*no good connection found after it$/)).toBeTruthy()
+    expect(screen.getByText('Other ways, by other lines')).toBeTruthy()
+  })
+
+  it('keeps the journeys when the alternatives fail, and does not ask for them without a journey', async () => {
+    const { client } = setup()
+    client.planAlternatives.mockRejectedValue(new PlannerApiError('request_failed', 'no', 422))
+    chooseRoute()
+    await search()
+    expect(card()).toBeTruthy()
+    expect(screen.queryByText(FAILED)).toBeNull()
+
+    client.planAlternatives.mockClear()
+    client.planStationJourneys.mockResolvedValue({ ...directJourneyFixture, direct_journeys: [], transfer_suggestion: null })
+    await search()
+    expect(client.planAlternatives).not.toHaveBeenCalled()
+  })
+
+  it('ignores alternatives of an earlier search', async () => {
+    const { client } = setup()
+    const slow = deferred<JourneySearchResponse>()
+    client.planAlternatives.mockReturnValueOnce(slow.promise)
+    chooseRoute()
+    await search()
+    await search()
+    slow.resolve({ ...directJourneyFixture, other_ways: [twoLegSuggestionFixture] })
+    await settle()
+    expect(card()).toBeTruthy()
+    expect(screen.queryByText('Other ways, by other lines')).toBeNull()
+  })
+
+  it('says what comes next if the open journey is missed, and nothing for the last one', async () => {
+    const { client } = setup()
+    const later = { ...twoLegSuggestionFixture, departure_time: '08:07:00', arrival_time: '08:25:00' }
+    const found = {
+      ...directJourneyFixture,
+      direct_journeys: [],
+      transfer_suggestion: twoLegSuggestionFixture,
+      later_transfer_suggestions: [{ ...later, legs: later.legs.map((leg) => ({ ...leg, trip_id: `${leg.trip_id}-b` })) }],
+    }
+    client.planStationJourneys.mockResolvedValueOnce(found)
+    client.planAlternatives.mockResolvedValueOnce(found)
+    chooseRoute()
+    await search()
+    expect(screen.getByText('If you miss it: U2 + S1 at 08:07, arrives 08:25 (5 min later)')).toBeTruthy()
+
+    click(/08:07 → 08:25/)
+
+    expect(screen.queryByText(/If you miss it/)).toBeNull()
+  })
+
+  it('announces a slow search after 5 seconds and cancels it, ignoring the late answer', async () => {
+    const { client } = setup()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    chooseRoute()
+    await search()
+    expect(button('Searching…').disabled).toBe(true)
+    await wait(4_999)
+    expect(screen.queryByText(SLOW)).toBeNull()
+    await wait(1)
+    expect(screen.getByText(SLOW)).toBeTruthy()
+
+    click('Cancel')
+
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(true)
+    expect(find().disabled).toBe(false)
+    expect(screen.queryByText(SLOW)).toBeNull()
+    await act(async () => pending.resolve(directJourneyFixture))
+    expect(cardOrNull()).toBeNull()
+  })
+
+  it.each([
+    ['origin', () => pick('From', ZOO)],
+    ['destination', () => pick('To', ZOO)],
+    ['departure', () => click('Other time')],
+    ['order', () => click('Swap origin and destination')],
+  ])('aborts a running search without an error when the %s changes', async (_, change) => {
+    const { client } = setup()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    chooseRoute()
+    await search()
+
+    change()
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(true)
+    await act(async () => pending.reject(new PlannerApiError('network_unavailable', 'aborted', 0)))
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(find().disabled).toBe(false)
+  })
+
+  it('clears the results and the selection when a field changes, and swaps the stations', async () => {
+    const { client } = setup()
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+
+    click('Swap origin and destination')
+
+    expect(cardOrNull()).toBeNull()
+    expect(screen.getByText('Choose a journey to see its stops and map.')).toBeTruthy()
+    await search()
+    expect(client.planStationJourneys.mock.calls[1][0]).toMatchObject({
+      origin_station_id: ALEX.station_id,
+      destination_station_id: NOLLENDORF.station_id,
+    })
+  })
+
+  it('aborts a running search when it is unmounted', async () => {
+    const { client, unmount } = setup()
+    client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
+    chooseRoute()
+    await search()
+
+    unmount()
+
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(true)
+  })
+
+  it('is hidden while inactive but keeps the running search and its result', async () => {
+    const { client, update, container } = setup()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    chooseRoute()
+    await search()
+
+    update({}, false)
+    expect(container.querySelector<HTMLElement>('.planner-view')?.hidden).toBe(true)
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(false)
+    await act(async () => pending.resolve(directJourneyFixture))
+    update({}, true)
+
+    expect(card()).toBeTruthy()
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['service_date_out_of_coverage', 'The schedule available runs until 12 December 2026. It needs an update before you can search this date.', false],
+    ['unsupported_frequency_service', 'This service has no fixed timetable and cannot be planned here.', false],
+    ['snapshot_unavailable', 'No schedule is available. It needs an update before you can search.', false],
+    ['network_unavailable', UNAVAILABLE, true],
+    ['internal_error', FAILED, true],
+    ['invalid_response', FAILED, true],
+    ['request_failed', FAILED, true],
+    ['invalid_request', FAILED, true],
+    ['something_new', FAILED, true],
+  ])('maps the %s error to its message', async (code, message, retryable) => {
+    const { client, reload } = setup()
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError(code, 'server text', 500))
+    chooseRoute()
+    await search()
+
+    expect(screen.getByRole('alert').textContent).toBe(message)
+    expect(screen.queryByText('server text')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' }) !== null).toBe(retryable)
+    expect(reload).not.toHaveBeenCalled()
+    if (!retryable) return
+
+    click('Try again')
+    await settle()
+
+    expect(card()).toBeTruthy()
+    expect(client.planStationJourneys.mock.calls[1][0]).toEqual(client.planStationJourneys.mock.calls[0][0])
+  })
+
+  it('reloads the station list when a station is not found', async () => {
+    const { client, reload } = setup()
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError('stop_not_found', 'x', 404))
+    chooseRoute()
+    await search()
+
+    expect(screen.getByRole('alert').textContent).toBe(FAILED)
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['another', 'ffffffff', 1],
+    ['the same', directJourneyFixture.snapshot.schedule_hash, 0],
+  ])('reloads the list for %s schedule hash', async (_, schedule_hash, calls) => {
+    const { client, reload } = setup()
+    client.planStationJourneys.mockResolvedValueOnce({
+      ...directJourneyFixture,
+      snapshot: { ...directJourneyFixture.snapshot, schedule_hash },
+    })
+    chooseRoute()
+    await search()
+
+    expect(reload).toHaveBeenCalledTimes(calls)
+  })
+
+  it('blocks searching when "Now" is outside the schedule, and offers a reload', () => {
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+    const { reload } = setup()
+    chooseRoute()
+
+    expect(screen.getByRole('alert').textContent)
+      .toBe('The current time is outside the available schedule, which runs until 12 December 2026.')
+    expect(find().disabled).toBe(true)
+    click('Try again')
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it('returns to "Now" when a reloaded schedule no longer covers the chosen day', async () => {
+    const { update } = setup()
+    chooseRoute()
+    click('Other time')
+    await search()
+
+    update({ list: stationList({ calendar_max_date: '2026-11-30' }) })
+    expect(button('Other time').getAttribute('aria-pressed')).toBe('true')
+    expect(card()).toBeTruthy()
+
+    update({ list: stationList({ calendar_min_date: '2026-11-10' }) })
+    expect(button('Now').getAttribute('aria-pressed')).toBe('true')
+    expect(cardOrNull()).toBeNull()
+  })
+
+  it('also aborts a running search for a day the reloaded schedule no longer covers', async () => {
+    const { client, update } = setup()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    chooseRoute()
+    click('Other time')
+    fireEvent.click(screen.getByRole('radio', { name: 'Tomorrow' }))
+    await search()
+
+    update({ list: stationList({ calendar_max_date: '2026-11-03' }) })
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(true)
+    await act(async () => pending.resolve(directJourneyFixture))
+
+    expect(cardOrNull()).toBeNull()
+    expect(find().disabled).toBe(false)
+  })
+
+  const star = (chosen: Station) => button(`Show ${chosen.name} first in the list`)
+  const listed = (field: 'From' | 'To') => {
+    fireEvent.click(screen.getByRole('combobox', { name: field }))
+    return within(screen.getByRole('listbox', { name: field }))
+      .getAllByRole('option')
+      .map((option) => option.getAttribute('aria-label'))
+  }
+  const stored = () => JSON.parse(localStorage.getItem('berlin-pulse-favorites') ?? 'null')?.stations
+
+  it('saves a starred station and lists it first in both fields, keeping the results', async () => {
+    const { client } = setup()
+    chooseRoute(ZOO, ALEX)
+    await search()
+    fireEvent.click(card())
+
+    fireEvent.click(star(ZOO))
+
+    expect(stored()).toEqual([ZOO.station_id])
+    expect(star(ZOO).getAttribute('aria-pressed')).toBe('true')
+    expect(star(ALEX).getAttribute('aria-pressed')).toBe('false')
+    expect(card().getAttribute('aria-pressed')).toBe('true')
+    for (const field of ['From', 'To'] as const) {
+      expect(listed(field)[0]).toBe(`${ZOO.name}, U2, saved station`)
+      fireEvent.keyDown(screen.getByRole('combobox', { name: field }), { key: 'Escape' })
+    }
+
+    fireEvent.click(star(ZOO))
+    expect(stored()).toEqual([])
+    expect(listed('From')[0]).toBe(`${ALEX.name}, U2`)
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the star of a stop that was joined to another station, and removes it from there', () => {
+    items.set('berlin-pulse-favorites', JSON.stringify({
+      version: 1, nextId: 1, journeys: [], stations: ['de:alex-tram', ZOO.station_id],
+    }))
+    const joined = { ...ALEX, other_station_ids: ['de:alex-tram'] }
+    setup({ stations: { list: { ...stationList(), stations: [joined, NOLLENDORF, ZOO] } } })
+    pick('From', joined)
+    expect(star(joined).getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(star(joined))
+
+    expect(star(joined).getAttribute('aria-pressed')).toBe('false')
+    expect(stored()).toEqual([ZOO.station_id])
+  })
+
+  it('does not stop a running search when a star is pressed', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
+    chooseRoute()
+    await search()
+
+    fireEvent.click(star(ALEX))
+
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(false)
+    expect(button('Searching…').disabled).toBe(true)
+  })
+
+  it('says when a star could not be saved, until a later change is saved', () => {
+    const message = 'This could not be saved on this device.'
+    setup()
+    chooseRoute()
+    setItem.mockImplementationOnce(() => {
+      throw new Error('blocked')
+    })
+
+    fireEvent.click(star(ALEX))
+
+    expect(screen.getByRole('alert').textContent).toBe(message)
+    expect(star(ALEX).getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(star(ALEX))
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(star(ALEX).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('writes no station or time to the address, storage or console', async () => {
+    const storage = () => ({ getItem: vi.fn(() => null), setItem: vi.fn(), removeItem: vi.fn(), clear: vi.fn() })
+    const local = storage()
+    const session = storage()
+    vi.stubGlobal('localStorage', local)
+    vi.stubGlobal('sessionStorage', session)
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => vi.spyOn(console, level))
+    const href = location.href
+    setup()
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+
+    expect(location.href).toBe(href)
+    expect(local.setItem).not.toHaveBeenCalled()
+    expect(session.setItem).not.toHaveBeenCalled()
+    logs.forEach((log) => expect(log).not.toHaveBeenCalled())
+  })
+})
+
+describe('PlanView: saving a journey', () => {
+  const HINT = 'Now choose the return journey. You can change the time.'
+  const SAVED = 'Journey saved on this device.'
+  const NOT_SAVED = 'This could not be saved on this device.'
+  const SUGGESTED = 'U Nollendorfplatz → S+U Alexanderplatz Bhf'
+  const WITH_RETURN = 'Save and create the return'
+
+  const journey = directJourneyFixture.direct_journeys[0]
+  /** Two cards, the first with its agency. */
+  const RESPONSE: JourneySearchResponse = {
+    ...directJourneyFixture,
+    direct_journeys: [
+      { ...journey, agency_id: '796' },
+      { ...journey, trip_id: 'later', departure_time: '08:12:00', arrival_time: '08:28:00' },
+    ],
+  }
+  const cards = () => screen.getAllByRole('button', { name: /^U2, S\+U Alexanderplatz/ })
+  const choose = (index = 0) => fireEvent.click(cards()[index])
+  const nameField = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' })
+  const form = () => screen.queryByRole('textbox', { name: 'Name' })
+  const rename = (value: string) => fireEvent.change(nameField(), { target: { value } })
+  const saved = () => JSON.parse(localStorage.getItem('berlin-pulse-favorites') ?? 'null')
+  const statuses = () => screen.getAllByRole('status').map((status) => status.textContent)
+
+  async function chosen(options: Parameters<typeof setup>[0] = {}) {
+    const rendered = setup(options)
+    rendered.client.planStationJourneys.mockResolvedValue(RESPONSE)
+    chooseRoute()
+    await search()
+    choose()
+    return rendered
+  }
+
+  async function saveWithReturn(name?: string) {
+    click('Save journey')
+    if (name !== undefined) rename(name)
+    click(WITH_RETURN)
+    await settle()
+  }
+
+  it('offers to save only once a journey was found', async () => {
+    setup()
+    chooseRoute()
+    expect(screen.queryByRole('button', { name: 'Save journey' })).toBeNull()
+
+    await search()
+
+    expect(button('Save journey')).toBeTruthy()
+  })
+
+  it('saves the chosen journey on the device and says so', async () => {
+    await chosen()
+    click('Save journey')
+    expect(document.activeElement).toBe(nameField())
+
+    click('Save')
+
+    expect(saved()).toEqual({
+      version: 1,
+      nextId: 2,
+      stations: [],
+      journeys: [{
+        id: 1,
+        name: SUGGESTED,
+        origin: { stationId: NOLLENDORF.station_id, name: NOLLENDORF.name },
+        destination: { stationId: ALEX.station_id, name: ALEX.name },
+        lines: [{
+          agencyId: '796', mode: 'u_bahn', shortName: 'U2', directionId: 1,
+          headsign: 'S+U Alexanderplatz Bhf (Berlin)',
+        }],
+        time: '08:02',
+        days: [1, 2, 3, 4, 5],
+      }],
+    })
+    expect(form()).toBeNull()
+    expect(statuses()).toContain(SAVED)
+    expect(document.activeElement).toBe(button('Save journey'))
+    expect(screen.queryByText(HINT)).toBeNull()
+  })
+
+  it.each([
+    ['form', () => click('Other time')],
+    ['selection', () => choose(1)],
+    ['search', () => fireEvent.click(find())],
+  ])('removes the saved message at the next change of %s', async (_, change) => {
+    await chosen()
+    click('Save journey')
+    click('Save')
+
+    change()
+    await settle()
+
+    expect(screen.queryByText(SAVED)).toBeNull()
+  })
+
+  it('gives the focus back to the button when the form is cancelled', async () => {
+    await chosen()
+    click('Save journey')
+    click('Cancel')
+
+    expect(form()).toBeNull()
+    expect(document.activeElement).toBe(button('Save journey'))
+    expect(saved()).toBeNull()
+  })
+
+  it.each([
+    ['another journey is chosen', () => choose(1)],
+    ['the choice is cleared', () => click('Swap origin and destination')],
+  ])('closes the form without saving when %s', async (_, change) => {
+    await chosen()
+    click('Save journey')
+
+    change()
+
+    expect(form()).toBeNull()
+    expect(saved()).toBeNull()
+  })
+
+  it('keeps the form open when the same journey is pressed again', async () => {
+    await chosen()
+    click('Save journey')
+    rename('Home')
+
+    choose()
+
+    expect(nameField().value).toBe('Home')
+  })
+
+  it('keeps the form open and says when it could not be saved', async () => {
+    const { client } = await chosen()
+    click('Save journey')
+    setItem.mockImplementationOnce(() => {
+      throw new Error('blocked')
+    })
+
+    click(WITH_RETURN)
+
+    expect(screen.getByRole('alert').textContent).toBe(NOT_SAVED)
+    expect(form()).toBeTruthy()
+    expect(screen.queryByText(HINT)).toBeNull()
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+
+    click('Save')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(statuses()).toContain(SAVED)
+  })
+
+  it('searches the return at once, then saves it with the reversed name and the same days', async () => {
+    const { client } = await chosen()
+    click('Save journey')
+    rename('Casa → Trabalho')
+    click('Saturday')
+    click(WITH_RETURN)
+    await settle()
+
+    expect(client.planStationJourneys.mock.calls[1][0]).toEqual({
+      origin_station_id: ALEX.station_id,
+      destination_station_id: NOLLENDORF.station_id,
+      service_date: '2026-11-03',
+      departure_after: '17:00:00',
+      direct_limit: 5,
+    })
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'From' }).value).toBe(ALEX.name)
+    expect(button('Other time').getAttribute('aria-pressed')).toBe('true')
+    expect(statuses()).toContain(HINT)
+    expect(screen.queryByText(SAVED)).toBeNull()
+    expect(document.activeElement).toBe(screen.getByText(HINT))
+
+    choose()
+    click('Save journey')
+    expect(nameField().value).toBe('Trabalho → Casa')
+    expect(screen.queryByRole('button', { name: WITH_RETURN })).toBeNull()
+    click('Save')
+
+    expect(saved().journeys[1]).toMatchObject({
+      id: 2,
+      name: 'Trabalho → Casa',
+      origin: { stationId: ALEX.station_id },
+      destination: { stationId: NOLLENDORF.station_id },
+      days: [1, 2, 3, 4, 5, 6],
+    })
+    expect(screen.queryByText(HINT)).toBeNull()
+    expect(statuses()).toContain(SAVED)
+  })
+
+  it('searches the return on the searched date, not on the service date of a night journey', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockResolvedValue({
+      ...directJourneyFixture,
+      direct_journeys: [{ ...journey, service_date: '2026-11-02', departure_time: '32:02:00', arrival_time: '32:18:00' }],
+    })
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+    await saveWithReturn()
+
+    expect(client.planStationJourneys.mock.calls[1][0])
+      .toMatchObject({ service_date: '2026-11-03', departure_after: '17:00:00' })
+  })
+
+  it('suggests the usual name for the return of a renamed journey', async () => {
+    await chosen()
+    await saveWithReturn('Work')
+    choose()
+    click('Save journey')
+
+    expect(nameField().value).toBe('S+U Alexanderplatz Bhf → U Nollendorfplatz')
+  })
+
+  it('stays in the return when the time changes or the form is cancelled', async () => {
+    await chosen()
+    await saveWithReturn('Casa → Trabalho')
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Hour' }), { target: { value: '18' } })
+    expect(statuses()).toContain(HINT)
+    await search()
+    choose()
+    click('Save journey')
+    click('Cancel')
+    expect(statuses()).toContain(HINT)
+    click('Save journey')
+
+    expect(nameField().value).toBe('Trabalho → Casa')
+  })
+
+  it.each([
+    ['the origin', () => pick('From', ZOO)],
+    ['the destination', () => pick('To', ZOO)],
+    ['the direction', () => click('Swap origin and destination')],
+  ])('leaves the return when %s changes', async (_, change) => {
+    await chosen()
+    await saveWithReturn('Casa → Trabalho')
+
+    change()
+    expect(screen.queryByText(HINT)).toBeNull()
+    await search()
+    choose()
+    click('Save journey')
+
+    expect(nameField().value).not.toBe('Trabalho → Casa')
+    expect(button(WITH_RETURN)).toBeTruthy()
+  })
+
+  it.each([
+    ['fails', new PlannerApiError('internal_error', 'x', 500)],
+    ['finds nothing', null],
+  ])('keeps the return hint when the search %s', async (_, failure) => {
+    const { client } = await chosen()
+    if (failure) client.planStationJourneys.mockRejectedValueOnce(failure)
+    else client.planStationJourneys.mockResolvedValueOnce({ ...directJourneyFixture, direct_journeys: [] })
+
+    await saveWithReturn()
+
+    expect(statuses()).toContain(HINT)
+    expect(cardOrNull()).toBeNull()
+  })
+
+  it.each([
+    ['de', 'Verbindungen suchen', 'Strecke speichern', 'Speichern und Rückweg anlegen',
+      'Wähle jetzt den Rückweg. Du kannst die Uhrzeit ändern.'],
+    ['pt', 'Buscar viagens', 'Salvar trajeto', 'Salvar e criar a volta',
+      'Agora escolha a viagem de volta. Você pode mudar o horário.'],
+  ] as const)('speaks %s', async (locale, findLabel, save, withReturn, hint) => {
+    const { client } = setup({ locale })
+    client.planStationJourneys.mockResolvedValue(RESPONSE)
+    screen.getAllByRole('combobox').slice(0, 2).forEach((input, index) => {
+      fireEvent.click(input)
+      fireEvent.change(input, { target: { value: [NOLLENDORF, ALEX][index].name } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+    })
+    click(findLabel)
+    await settle()
+    choose()
+    click(save)
+    click(withReturn)
+    await settle()
+
+    expect(screen.getByText(hint)).toBeTruthy()
+  })
+})
+
+describe('PlanView: saved journeys', () => {
+  const NOT_SAVED = 'This could not be saved on this device.'
+  const saved = (id: number, name: string, destination = ALEX) => ({
+    id,
+    name,
+    origin: { stationId: NOLLENDORF.station_id, name: NOLLENDORF.name },
+    destination: { stationId: destination.station_id, name: destination.name },
+    lines: [{ agencyId: '796', mode: 'u_bahn', shortName: 'U2', directionId: 1, headsign: null }],
+    time: '08:02',
+    days: [1, 2, 3, 4, 5],
+  })
+  const store = (...journeys: ReturnType<typeof saved>[]) =>
+    items.set('berlin-pulse-favorites', JSON.stringify({ version: 1, nextId: 10, stations: [], journeys }))
+  const storedNames = () =>
+    JSON.parse(items.get('berlin-pulse-favorites') ?? 'null').journeys.map((other: { name: string }) => other.name)
+  const field = (name: 'From' | 'To') => screen.getByRole<HTMLInputElement>('combobox', { name })
+  const heading = () => screen.queryByRole('heading', { name: 'Saved journeys' })
+  const blocked = () => {
+    throw new Error('blocked')
+  }
+
+  it('fills the stations and "Now", and searches at once', async () => {
+    store(saved(1, 'Work'))
+    const { client } = setup()
+    chooseRoute(ZOO, ALEX)
+    click('Other time')
+
+    click('Find journeys for Work')
+    await settle()
+
+    expect(field('From').value).toBe(NOLLENDORF.name)
+    expect(field('To').value).toBe(ALEX.name)
+    expect(button('Now').getAttribute('aria-pressed')).toBe('true')
+    expect(client.planStationJourneys).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        origin_station_id: NOLLENDORF.station_id,
+        destination_station_id: ALEX.station_id,
+        service_date: '2026-11-03',
+        departure_after: '08:00:00',
+      }),
+      expect.any(AbortSignal),
+    )
+    expect(card()).toBeTruthy()
+  })
+
+  it('opens a journey saved with the id of a stop that was joined to another station', async () => {
+    store(saved(1, 'Work', station('de:alex-tram', 'U Alexanderplatz (Berlin) [Tram]')))
+    const joined = { ...ALEX, other_station_ids: ['de:alex-tram'] }
+    const { client } = setup({ stations: { list: { ...stationList(), stations: [joined, NOLLENDORF, ZOO] } } })
+
+    click('Find journeys for Work')
+    await settle()
+
+    expect(field('To').value).toBe(ALEX.name)
+    expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ destination_station_id: ALEX.station_id })
+  })
+
+  it('supersedes a running search, ignores its late answer and counts the wait anew', async () => {
+    store(saved(1, 'Work'), saved(2, 'Zoo', ZOO))
+    const { client } = setup()
+    const old = deferred<JourneySearchResponse>()
+    const next = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise)
+    click('Find journeys for Work')
+    await wait(6_000)
+    expect(screen.getByText(SLOW)).toBeTruthy()
+
+    click('Find journeys for Zoo')
+
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(true)
+    expect(client.planStationJourneys.mock.calls[1][0]).toMatchObject({ destination_station_id: ZOO.station_id })
+    expect(screen.queryByText(SLOW)).toBeNull()
+    await act(async () => old.resolve(directJourneyFixture))
+    expect(cardOrNull()).toBeNull()
+    expect(button('Searching…').disabled).toBe(true)
+    await wait(5_000)
+    expect(screen.getByText(SLOW)).toBeTruthy()
+
+    await act(async () => next.resolve(directJourneyFixture))
+    expect(card()).toBeTruthy()
+  })
+
+  it('ends the return mode and closes the save form', async () => {
+    store(saved(1, 'Work'))
+    setup()
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+    click('Save journey')
+    click('Save and create the return')
+    await settle()
+    fireEvent.click(card())
+    click('Save journey')
+
+    click('Find journeys for Work')
+    await settle()
+
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull()
+    expect(screen.queryByText('Now choose the return journey. You can change the time.')).toBeNull()
+  })
+
+  it('only fills the form when today is outside the schedule', async () => {
+    store(saved(1, 'Work'))
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+    const { client } = setup()
+
+    click('Find journeys for Work')
+    await settle()
+
+    expect(field('From').value).toBe(NOLLENDORF.name)
+    expect(field('To').value).toBe(ALEX.name)
+    expect(client.planStationJourneys).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toContain('outside the available schedule')
+  })
+
+  it('does not search a journey whose station is gone', () => {
+    store(saved(1, 'Work', station('de:gone', ALEX.name)))
+    const { client } = setup()
+
+    expect(screen.queryByRole('button', { name: 'Find journeys for Work' })).toBeNull()
+    expect(screen.getByText(/no longer in the schedule/)).toBeTruthy()
+    expect(client.planStationJourneys).not.toHaveBeenCalled()
+  })
+
+  it('keeps edits and deletions on the device, also after a remount', () => {
+    store(saved(1, 'Work'), saved(2, 'Gym'), saved(3, 'Zoo', ZOO))
+    const { unmount } = setup()
+    click('Edit Work')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Office' } })
+    click('Save')
+    click('Delete Gym')
+    click('Cancel')
+    click('Delete Zoo')
+    click('Delete')
+
+    expect(storedNames()).toEqual(['Office', 'Gym'])
+    unmount()
+    setup()
+
+    expect(screen.getAllByRole('heading', { level: 3 }).map((title) => title.textContent)).toEqual(['Office', 'Gym'])
+  })
+
+  it('moves the focus to the first station field when the list disappears', () => {
+    store(saved(1, 'Work'))
+    setup()
+    click('Delete Work')
+
+    click('Delete')
+
+    expect(heading()).toBeNull()
+    expect(document.activeElement).toBe(field('From'))
+  })
+
+  it.each([
+    ['edit', () => click('Edit Work'), () => click('Save')],
+    ['deletion', () => click('Delete Work'), () => click('Delete')],
+  ])('keeps the stored journey and says so when the %s cannot be saved', (_, open, confirm) => {
+    store(saved(1, 'Work'))
+    setup()
+    open()
+    setItem.mockImplementationOnce(blocked)
+
+    confirm()
+
+    expect(screen.getByRole('alert').textContent).toBe(NOT_SAVED)
+    expect(storedNames()).toEqual(['Work'])
+    expect(heading()).toBeTruthy()
+  })
+
+  it('removes the form of a journey deleted in another tab', () => {
+    store(saved(1, 'Work'))
+    setup()
+    click('Edit Work')
+
+    store()
+    act(() => void window.dispatchEvent(new StorageEvent('storage', { key: 'berlin-pulse-favorites' })))
+
+    expect(heading()).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull()
+  })
+
+  it('announces a star that could not be saved every time', () => {
+    setup()
+    chooseRoute()
+    const star = () => click(`Show ${ALEX.name} first in the list`)
+    setItem.mockImplementationOnce(blocked).mockImplementationOnce(blocked)
+
+    star()
+    const first = screen.getByRole('alert')
+    star()
+
+    expect(screen.getByRole('alert').textContent).toBe(NOT_SAVED)
+    expect(screen.getByRole('alert')).not.toBe(first)
+  })
+
+  it('announces a journey that could not be saved every time', async () => {
+    setup()
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+    click('Save journey')
+    setItem.mockImplementationOnce(blocked).mockImplementationOnce(blocked)
+
+    click('Save')
+    const first = screen.getByRole('alert')
+    click('Save')
+
+    expect(screen.getByRole('alert').textContent).toBe(NOT_SAVED)
+    expect(screen.getByRole('alert')).not.toBe(first)
+  })
+
+  const LONG_ORIGIN = station('de:long-a', 'S+U Aaaaaaaaaa Bbbbbbbbbb Strasse (Berlin)')
+  const LONG_DESTINATION = station('de:long-b', 'S+U Cccccccccc Dddddddddd Platz (Berlin)')
+
+  it.each([
+    ['kept', undefined, 'S+U Cccccccccc Dddddddddd Platz → S+U Aaaaaaaaaa Bbbbbbbbbb '],
+    ['replaced', 'Casa → Trabalho', 'Trabalho → Casa'],
+  ])('names the return of a journey whose cut suggestion was %s', async (_, typed, expected) => {
+    setup({ stations: { list: { ...stationList(), stations: [LONG_ORIGIN, LONG_DESTINATION] } } })
+    chooseRoute(LONG_ORIGIN, LONG_DESTINATION)
+    await search()
+    fireEvent.click(card())
+    click('Save journey')
+    const name = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' })
+    if (typed) fireEvent.change(name(), { target: { value: typed } })
+    click('Save and create the return')
+    await settle()
+    fireEvent.click(card())
+    click('Save journey')
+
+    expect(name().value).toBe(expected)
+  })
+})
+
+describe('PlanView: bringing results into view', () => {
+  const HINT = 'Now choose the return journey. You can change the time.'
+  const OPEN = 'Find journeys for Work'
+  let scrolled: { element: Element; options: unknown }[]
+
+  beforeEach(() => {
+    scrolled = []
+    // The station list scrolls its options to the nearest edge; only the jumps to a top count.
+    Element.prototype.scrollIntoView = function (options) {
+      if ((options as ScrollIntoViewOptions).block === 'start') scrolled.push({ element: this, options })
+    }
+    items.set('berlin-pulse-favorites', JSON.stringify({
+      version: 1,
+      nextId: 10,
+      stations: [],
+      journeys: [{
+        id: 1,
+        name: 'Work',
+        origin: { stationId: NOLLENDORF.station_id, name: NOLLENDORF.name },
+        destination: { stationId: ALEX.station_id, name: ALEX.name },
+        lines: [{ agencyId: '796', mode: 'u_bahn', shortName: 'U2', directionId: 1, headsign: null }],
+        time: '08:02',
+        days: [1, 2, 3, 4, 5],
+      }],
+    }))
+  })
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).scrollIntoView
+  })
+
+  /** The block that starts with the return hint. */
+  const block = (container: HTMLElement) => container.querySelector('.planner-return-hint')!.parentElement!
+
+  function pending(options: Parameters<typeof setup>[0] = {}) {
+    const rendered = setup(options)
+    const answer = deferred<JourneySearchResponse>()
+    rendered.client.planStationJourneys.mockReturnValueOnce(answer.promise)
+    const open = () => {
+      button(OPEN).focus()
+      click(OPEN)
+    }
+    return {
+      ...rendered,
+      open,
+      answer: () => act(async () => answer.resolve(directJourneyFixture)),
+      fail: () => act(async () => answer.reject(new PlannerApiError('internal_error', 'x', 500))),
+    }
+  }
+
+  async function returnSearch() {
+    const rendered = setup()
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+    click('Save journey')
+    const answer = deferred<JourneySearchResponse>()
+    rendered.client.planStationJourneys.mockReturnValueOnce(answer.promise)
+    scrolled.length = 0
+    click('Save and create the return')
+    return { ...rendered, answer }
+  }
+
+  it('scrolls to an opened journey once, when its search has settled, and focuses it', async () => {
+    const { container, open, answer } = pending()
+    open()
+    expect(scrolled).toEqual([])
+
+    await answer()
+
+    expect(scrolled).toEqual([{ element: block(container), options: { block: 'start', behavior: 'smooth' } }])
+    expect(document.activeElement).toBe(block(container))
+    expect(block(container).tabIndex).toBe(-1)
+    fireEvent.click(card())
+    expect(scrolled).toHaveLength(1)
+  })
+
+  it('scrolls to the outcome also when the search of an opened journey fails', async () => {
+    const { container, open, fail } = pending()
+    open()
+
+    await fail()
+
+    expect(scrolled.map((call) => call.element)).toEqual([block(container)])
+    expect(block(container).textContent).toContain(FAILED)
+    expect(document.activeElement).toBe(block(container))
+  })
+
+  it('scrolls to the return once its search has settled, leaving the focus on the hint', async () => {
+    const { container, answer } = await returnSearch()
+    expect(scrolled).toEqual([])
+    expect(document.activeElement).toBe(screen.getByText(HINT))
+
+    await act(async () => answer.resolve(directJourneyFixture))
+
+    expect(scrolled.map((call) => call.element)).toEqual([block(container)])
+    expect(block(container).textContent).toContain(HINT)
+    expect(document.activeElement).toBe(screen.getByText(HINT))
+  })
+
+  it('scrolls to the return also when its search fails', async () => {
+    const { container, answer } = await returnSearch()
+
+    await act(async () => answer.reject(new PlannerApiError('internal_error', 'x', 500)))
+
+    expect(scrolled.map((call) => call.element)).toEqual([block(container)])
+  })
+
+  it('waits for the search that replaced another one', async () => {
+    const { client, open, answer } = pending()
+    const next = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(next.promise)
+    open()
+    open()
+
+    await answer()
+    expect(scrolled).toEqual([])
+    await act(async () => next.resolve(directJourneyFixture))
+
+    expect(scrolled).toHaveLength(1)
+  })
+
+  it.each([
+    ['with the button', async () => {
+      chooseRoute()
+      await search()
+    }],
+    ['with the button, one that replaced an opening', async (client: ReturnType<typeof setup>['client']) => {
+      client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
+      click(OPEN)
+      click('Swap origin and destination')
+      await search()
+    }],
+  ])('does not scroll for a search started %s', async (_, start) => {
+    const { client } = setup()
+
+    await start(client)
+
+    expect(cardOrNull()).toBeTruthy()
+    expect(scrolled).toEqual([])
+  })
+
+  it('does not scroll after the search was cancelled and repeated', async () => {
+    const { open } = pending()
+    open()
+    await wait(6_000)
+    click('Cancel')
+
+    await search()
+
+    expect(scrolled).toEqual([])
+  })
+
+  it.each([
+    ['the wheel', () => fireEvent.wheel(document.body)],
+    ['a finger', () => fireEvent.touchMove(document.body)],
+    ['the page key', () => fireEvent.keyDown(document.body, { key: 'PageDown' })],
+    ['an arrow key', () => fireEvent.keyDown(document.body, { key: 'ArrowDown' })],
+  ])('leaves a person who scrolls with %s where they are', async (_, scroll) => {
+    const { open, answer } = pending()
+    open()
+
+    scroll()
+    await answer()
+
+    expect(scrolled).toEqual([])
+    expect(document.activeElement).toBe(button(OPEN))
+  })
+
+  it('still scrolls after a key that does not scroll', async () => {
+    const { open, answer } = pending()
+    open()
+
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    await answer()
+
+    expect(scrolled).toHaveLength(1)
+  })
+
+  it('does not take the focus from where the person moved it', async () => {
+    const { open, answer } = pending()
+    open()
+    const elsewhere = screen.getByRole('combobox', { name: 'From' })
+    elsewhere.focus()
+
+    await answer()
+
+    expect(document.activeElement).toBe(elsewhere)
+    expect(scrolled).toHaveLength(1)
+  })
+
+  it('waits until the planner is shown again', async () => {
+    const { open, answer, update } = pending()
+    open()
+    update({}, false)
+
+    await answer()
+    expect(scrolled).toEqual([])
+    update({}, true)
+
+    expect(scrolled).toHaveLength(1)
+  })
+
+  it('jumps without animation when less motion is preferred', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    const { open, answer } = pending()
+    open()
+
+    await answer()
+
+    expect(scrolled.map((call) => call.options)).toEqual([{ block: 'start', behavior: 'auto' }])
+  })
+})
+
+describe('PlanView: the date and days of the way back', () => {
+  const journey = directJourneyFixture.direct_journeys[0]
+
+  async function createReturn(client: ReturnType<typeof setup>['client']) {
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+    click('Save journey')
+    click('Save and create the return')
+    await settle()
+    return client.planStationJourneys.mock.calls[1][0]
+  }
+
+  it('searches the way back on the next chosen day when its time has passed', async () => {
+    // Friday 6 November, 19:00 in Berlin: 17:00 has gone, Monday is next.
+    vi.setSystemTime(new Date('2026-11-06T18:00:00Z'))
+    const { client } = setup()
+    client.planStationJourneys.mockResolvedValue({
+      ...directJourneyFixture,
+      direct_journeys: [{ ...journey, service_date: '2026-11-06', departure_time: '08:02:00' }],
+    })
+
+    // The morning departure gives 17:00 as the time of the way back.
+    expect(await createReturn(client)).toMatchObject({ service_date: '2026-11-09', departure_after: '17:00:00' })
+  })
+
+  it('moves the days one later for a way back that departs after midnight', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockResolvedValueOnce(directJourneyFixture).mockResolvedValue({
+      ...directJourneyFixture,
+      direct_journeys: [{ ...journey, departure_time: '24:10:00', arrival_time: '24:26:00' }],
+    })
+    await createReturn(client)
+
+    fireEvent.click(card())
+    click('Save journey')
+
+    expect(button('Saturday').getAttribute('aria-pressed')).toBe('true')
+    expect(button('Monday').getAttribute('aria-pressed')).toBe('false')
+  })
+})

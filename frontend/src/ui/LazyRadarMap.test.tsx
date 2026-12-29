@@ -33,14 +33,14 @@ describe('lazy map boundary', () => {
     const view = render(<LazyRadarMap mode="off" vehicles={[]} />)
     expect(imports.lite).not.toHaveBeenCalled()
     expect(imports.deck).not.toHaveBeenCalled()
-    expect(screen.getByRole('status').textContent).toContain('Mapa desligado')
+    expect(screen.getByRole('status').textContent).toContain('The map is off')
     view.rerender(<LazyRadarMap vehicles={[]} />)
     expect(await screen.findByTestId('lite-map-loaded')).toBeTruthy()
     expect(imports.deck).not.toHaveBeenCalled()
   })
   it('exposes a textual loading state before the map module is ready', () => {
     render(<MapLoadingFallback />)
-    expect(screen.getByRole('status').textContent).toContain('Carregando cartografia')
+    expect(screen.getByRole('status').textContent).toContain('Loading the map')
   })
 
   it('contains a map loading failure without crashing the shell', () => {
@@ -50,7 +50,7 @@ describe('lazy map boundary', () => {
         <ExplodingChild />
       </MapErrorBoundary>,
     )
-    expect(screen.getByRole('alert').textContent).toContain('Cartografia indisponível')
+    expect(screen.getByRole('alert').textContent).toContain('The map is not available right now')
   })
 
   it('loads the map module through a separate lazy boundary', async () => {

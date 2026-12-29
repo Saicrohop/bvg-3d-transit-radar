@@ -1,0 +1,189 @@
+import { useEffect, useId, useRef, useState } from 'react'
+
+import { useI18n } from '../i18n'
+import { lineLabel } from '../planner/journeyText'
+import { LineChip } from '../planner/LineChip'
+import '../planner/planner.css'
+import { findStation } from '../planner/searchStations'
+import type { Station } from '../planner/types'
+import type { FavoriteJourney } from './favorites'
+import { JourneyForm } from './JourneyForm'
+import { NotSaved } from './NotSaved'
+import { weekdayName } from './weekdays'
+
+type Mode = 'view' | 'edit' | 'confirm'
+
+function FavoriteCard({ journey, stations, mode, failures, onOpen, onMode, onReplace, onRemove }: {
+  journey: FavoriteJourney
+  stations: Station[] | null
+  mode: Mode
+  failures: number
+  onOpen(origin: Station, destination: Station): void
+  onMode(mode: Mode): void
+  /** False when it could not be saved; the form then stays. */
+  onReplace(journey: FavoriteJourney): boolean
+  onRemove(): void
+}) {
+  const { t, locale } = useI18n()
+  const id = useId()
+  const editRef = useRef<HTMLButtonElement>(null)
+  const deleteRef = useRef<HTMLButtonElement>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  /** The button that gets the focus back; not set when another card takes over. */
+  const refocus = useRef<typeof editRef | null>(null)
+
+  useEffect(() => {
+    if (mode === 'confirm') cancelRef.current?.focus()
+    if (mode !== 'view') return
+    refocus.current?.current?.focus()
+    refocus.current = null
+  }, [mode])
+
+  const name = { name: journey.name }
+  // By id only: another station with the same name is not the saved one.
+  const origin = findStation(stations, journey.origin.stationId)
+  const destination = findStation(stations, journey.destination.stationId)
+  const gone = stations !== null && (!origin || !destination)
+  const days = (width: 'short' | 'long') => journey.days.map((day) => weekdayName(day, width, locale)).join(', ')
+
+  return (
+    <article className="planner-favorite" aria-labelledby={`${id}-name`}>
+      <h3 id={`${id}-name`}>{journey.name}</h3>
+      {mode === 'edit' ? (
+        <JourneyForm
+          label={t('editFavorite', name)}
+          draft={journey}
+          allowReturn={false}
+          onSave={(draft) => {
+            if (onReplace({ ...draft, id: journey.id })) refocus.current = editRef
+          }}
+          onCancel={() => {
+            refocus.current = editRef
+            onMode('view')
+          }}
+        />
+      ) : (
+        <>
+          <p>{`${journey.origin.name} → ${journey.destination.name}`}</p>
+          <ul className="planner-chips">
+            {journey.lines.map((line, index) => (
+              <li key={index}>
+                <LineChip name={lineLabel(line.shortName, line.mode, t)} mode={line.mode} color={null} />
+              </li>
+            ))}
+          </ul>
+          <p>{`${t('leaveAt')} ${journey.time}`}</p>
+          <p>
+            <span aria-hidden="true">{days('short')}</span>
+            <span className="planner-sr-only">{`${t('travelDays')}: ${days('long')}`}</span>
+          </p>
+          {gone && <p className="planner-message">{t('stationGone')}</p>}
+          {mode === 'view' && (
+            <div className="planner-save-actions">
+              {!gone && (
+                <button
+                  type="button"
+                  className="planner-choice"
+                  disabled={stations === null}
+                  onClick={() => {
+                    if (origin && destination) onOpen(origin, destination)
+                  }}
+                >
+                  {t('openFavorite', name)}
+                </button>
+              )}
+              <button ref={editRef} type="button" className="planner-choice" onClick={() => onMode('edit')}>
+                {t('editFavorite', name)}
+              </button>
+              <button ref={deleteRef} type="button" className="planner-choice" onClick={() => onMode('confirm')}>
+                {t('deleteFavorite', name)}
+              </button>
+            </div>
+          )}
+          {mode === 'confirm' && (
+            <div className="planner-favorite-confirm" role="group" aria-labelledby={`${id}-question`}>
+              <p id={`${id}-question`}>{t('confirmDelete', name)}</p>
+              <div className="planner-save-actions">
+                <button type="button" className="planner-choice" onClick={onRemove}>{t('delete')}</button>
+                <button
+                  ref={cancelRef}
+                  type="button"
+                  className="planner-choice"
+                  onClick={() => {
+                    refocus.current = deleteRef
+                    onMode('view')
+                  }}
+                >
+                  {t('cancel')}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      <NotSaved attempt={failures} />
+    </article>
+  )
+}
+
+/** The saved journeys, in the order they were saved; storing changes is up to the caller. */
+export function FavoriteList({ journeys, stations, onOpen, onReplace, onRemove }: {
+  journeys: FavoriteJourney[]
+  /** Null until the first station list arrives. */
+  stations: Station[] | null
+  onOpen(origin: Station, destination: Station): void
+  /** False when it could not be saved. */
+  onReplace(journey: FavoriteJourney): boolean
+  /** False when it could not be saved. */
+  onRemove(id: number): boolean
+}) {
+  const { t } = useI18n()
+  const headingId = useId()
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const removed = useRef(false)
+  /** The one card that is being edited or asks to be deleted. */
+  const [active, setActive] = useState<{ id: number; mode: Mode; failures: number } | null>(null)
+  // Another tab may have removed it; its id can come back for another journey.
+  if (active && !journeys.some((journey) => journey.id === active.id)) setActive(null)
+
+  useEffect(() => {
+    if (!removed.current) return
+    removed.current = false
+    titleRef.current?.focus()
+  }, [journeys])
+
+  if (journeys.length === 0) return null
+
+  const failed = () => setActive((current) => current && { ...current, failures: current.failures + 1 })
+
+  return (
+    <section className="planner-favorites" aria-labelledby={headingId}>
+      <h2 ref={titleRef} id={headingId} className="planner-heading" tabIndex={-1}>{t('favorites')}</h2>
+      <ul className="planner-cards">
+        {journeys.map((journey) => (
+          <li key={journey.id}>
+            <FavoriteCard
+              journey={journey}
+              stations={stations}
+              mode={active?.id === journey.id ? active.mode : 'view'}
+              failures={active?.id === journey.id ? active.failures : 0}
+              onOpen={onOpen}
+              onMode={(mode) => setActive(mode === 'view' ? null : { id: journey.id, mode, failures: 0 })}
+              onReplace={(changed) => {
+                const saved = onReplace(changed)
+                if (saved) setActive(null)
+                else failed()
+                return saved
+              }}
+              onRemove={() => {
+                if (!onRemove(journey.id)) return failed()
+                removed.current = true
+                setActive(null)
+              }}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}

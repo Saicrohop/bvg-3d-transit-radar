@@ -25,6 +25,7 @@ export default defineConfig({
   }],
   build: { manifest: true },
   test: {
+    globalSetup: ['./test/globalSetup.ts'],
     exclude: [...configDefaults.exclude, '.hermes/**'],
   },
 })

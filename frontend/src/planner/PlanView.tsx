@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from 'react'
 
+import { toggleStation } from '../favorites/favorites'
+import { useFavorites } from '../favorites/useFavorites'
 import { dateLocale, useI18n, type Locale, type MessageKey } from '../i18n'
 import { berlinNow } from './berlinTime'
 import { DepartureChooser, type DepartureChoice } from './DepartureChooser'
@@ -63,6 +65,9 @@ export function PlanView({ client, stations, active, ref }: {
 }) {
   const { t, locale } = useI18n()
   const now = useNow()
+  const { favorites, update } = useFavorites()
+  const starred = useMemo(() => new Set(favorites.stations), [favorites.stations])
+  const [saveFailed, setSaveFailed] = useState(false)
   const [origin, setOrigin] = useState<Station | undefined>()
   const [destination, setDestination] = useState<Station | undefined>()
   const [departure, setDeparture] = useState<DepartureChoice>({ kind: 'now' })
@@ -186,7 +191,13 @@ export function PlanView({ client, stations, active, ref }: {
       ? formatDay(downloadedAt, locale, 'Europe/Berlin')
       : snapshot?.downloaded_at.slice(0, 10)
   const coverageEnd = coverage ? formatDay(new Date(`${coverage.max}T12:00:00Z`), locale, 'UTC') : ''
-  const fieldProps = { stations: list?.stations ?? null, failed: stations.error !== null }
+  const fieldProps = {
+    stations: list?.stations ?? null,
+    failed: stations.error !== null,
+    starred,
+    // Saving a station is not a change to the form: the search and its results stay.
+    onToggleStar: (stationId: string) => setSaveFailed(!update((current) => toggleStation(current, stationId))),
+  }
 
   return (
     <section ref={ref} className="planner planner-view" aria-label={t('navPlan')} tabIndex={-1} hidden={!active}>
@@ -220,6 +231,11 @@ export function PlanView({ client, stations, active, ref }: {
                     setDestination(station)
                   }}
                 />
+                {saveFailed && (
+                  <div className="planner-problem">
+                    <p role="alert">{t('notSaved')}</p>
+                  </div>
+                )}
               </div>
               <button type="button" className="planner-choice planner-swap" aria-label={t('swap')} title={t('swap')} onClick={swap}>
                 ⇅

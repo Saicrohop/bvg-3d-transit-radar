@@ -27,6 +27,9 @@ export const pt: Record<MessageKey, string> = {
   loadingStations: 'Carregando estações…',
   noStationMatch: 'Nenhuma estação corresponde à busca.',
   stationsUnavailable: 'A lista de estações não está disponível agora.',
+  starStation: 'Mostrar {station} primeiro na lista',
+  savedStation: 'parada salva',
+  notSaved: 'Não foi possível salvar neste aparelho.',
 
   // Search progress and errors
   searching: 'Buscando…',

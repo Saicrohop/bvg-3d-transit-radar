@@ -28,6 +28,9 @@ export const de: Record<MessageKey, string> = {
   loadingStations: 'Haltestellen werden geladen…',
   noStationMatch: 'Keine Haltestelle passt zu deiner Suche.',
   stationsUnavailable: 'Die Haltestellenliste ist gerade nicht verfügbar.',
+  starStation: '{station} zuerst in der Liste zeigen',
+  savedStation: 'gespeicherte Haltestelle',
+  notSaved: 'Das konnte auf diesem Gerät nicht gespeichert werden.',
 
   // Search progress and errors
   searching: 'Suche läuft…',

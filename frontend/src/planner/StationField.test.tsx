@@ -14,15 +14,20 @@ const ALEX = station('de:alex', 'S+U Alexanderplatz Bhf (Berlin)', [line('S5', '
 const NOLLENDORF = station('de:nollen', 'U Nollendorfplatz (Berlin)', [line('U1', 'u_bahn')])
 const ZOO = station('de:zoo', 'S+U Zoologischer Garten Bhf (Berlin)')
 const STATIONS = [ZOO, NOLLENDORF, ALEX]
+const NO_STARS = { starred: new Set<string>(), onToggleStar: () => {} }
 
-function Harness({ initial, stations = STATIONS, onSelect = () => {} }: {
+function Harness({ initial, stations = STATIONS, onSelect = () => {}, ...stars }: {
   initial?: Station
   stations?: Station[] | null
   onSelect?: (station: Station) => void
+  starred?: ReadonlySet<string>
+  onToggleStar?: (stationId: string) => void
 }) {
   const [selected, setSelected] = useState(initial)
   return (
     <StationField
+      {...NO_STARS}
+      {...stars}
       label="From"
       stations={stations}
       selected={selected}
@@ -183,7 +188,7 @@ describe('StationField', () => {
   })
 
   it('says the list is unavailable after a failure', () => {
-    render(<StationField label="From" stations={null} failed selected={undefined} onSelect={() => {}} />)
+    render(<StationField {...NO_STARS} label="From" stations={null} failed selected={undefined} onSelect={() => {}} />)
     fireEvent.click(input())
 
     expect(screen.getByRole('status').textContent).toBe('The station list is not available right now.')
@@ -191,9 +196,9 @@ describe('StationField', () => {
 
   it('highlights the first match of text typed before the list arrived', () => {
     const onSelect = vi.fn()
-    const { rerender } = render(<StationField label="From" stations={null} selected={undefined} onSelect={onSelect} />)
+    const { rerender } = render(<StationField {...NO_STARS} label="From" stations={null} selected={undefined} onSelect={onSelect} />)
     type('nollen')
-    rerender(<StationField label="From" stations={STATIONS} selected={undefined} onSelect={onSelect} />)
+    rerender(<StationField {...NO_STARS} label="From" stations={STATIONS} selected={undefined} onSelect={onSelect} />)
 
     expect(activeOption()).toContain('Nollendorfplatz')
     key('Enter')
@@ -220,10 +225,50 @@ describe('StationField', () => {
   })
 
   it('still shows the chosen station after the list is replaced', () => {
-    const { rerender } = render(<StationField label="From" stations={STATIONS} selected={ALEX} onSelect={() => {}} />)
-    rerender(<StationField label="From" stations={[ZOO]} selected={ALEX} onSelect={() => {}} />)
+    const { rerender } = render(<StationField {...NO_STARS} label="From" stations={STATIONS} selected={ALEX} onSelect={() => {}} />)
+    rerender(<StationField {...NO_STARS} label="From" stations={[ZOO]} selected={ALEX} onSelect={() => {}} />)
 
     expect(input().value).toBe(ALEX.name)
+  })
+
+  it('lists saved stations first and names them as saved, also for the keyboard', () => {
+    render(<Harness starred={new Set([ZOO.station_id])} />)
+    key('ArrowDown')
+
+    expect(names()).toEqual([
+      'S+U Zoologischer Garten Bhf (Berlin), saved station',
+      'S+U Alexanderplatz Bhf (Berlin), U2, S5',
+      'U Nollendorfplatz (Berlin), U1',
+    ])
+    expect(activeOption()).toContain('Zoologischer')
+    const star = screen.getByText('★', { selector: '.planner-option span' })
+    expect(star.getAttribute('aria-hidden')).toBe('true')
+    expect(options()[1].textContent).not.toContain('★')
+  })
+
+  it.each([
+    ['a saved station', new Set([ALEX.station_id]), 'true'],
+    ['another station', new Set<string>(), 'false'],
+  ])('offers a star button outside the list for %s', (_, starred, pressed) => {
+    const onToggleStar = vi.fn()
+    render(<Harness initial={ALEX} starred={starred} onToggleStar={onToggleStar} />)
+    const star = screen.getByRole('button', { name: `Show ${ALEX.name} first in the list` })
+
+    expect(star.getAttribute('aria-pressed')).toBe(pressed)
+    expect(star.getAttribute('type')).toBe('button')
+    expect(star.closest('[role="listbox"]')).toBeNull()
+    fireEvent.click(star)
+    expect(onToggleStar).toHaveBeenCalledExactlyOnceWith(ALEX.station_id)
+  })
+
+  it('has no star without a chosen station, or while text is typed', () => {
+    render(<Harness />)
+    expect(screen.queryByRole('button')).toBeNull()
+    cleanup()
+
+    render(<Harness initial={ALEX} />)
+    type('zoo')
+    expect(screen.queryByRole('button')).toBeNull()
   })
 
   it('lists at most 200 stations and counts the lines that do not fit', () => {

@@ -103,6 +103,16 @@ describe('useFavorites', () => {
     expect(result.current.favorites).toBe(before)
   })
 
+  it('lets an error of the change function through, without calling it a failed save', () => {
+    const { result } = renderHook(() => useFavorites())
+    const broken = () => {
+      throw new TypeError('bug in the change')
+    }
+
+    expect(() => result.current.update(broken)).toThrow('bug in the change')
+    expect(storage.setItem).not.toHaveBeenCalled()
+  })
+
   it('is empty, and saves nothing, when storage cannot be read', () => {
     storage.getItem.mockImplementation(() => {
       throw new Error('blocked')

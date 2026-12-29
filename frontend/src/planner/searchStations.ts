@@ -48,17 +48,37 @@ function isPrefixQuality(name: string, query: string): boolean {
   return false
 }
 
-export function searchStations(stations: Station[], query: string, limit = 200): Station[] {
+const NONE: ReadonlySet<string> = new Set()
+
+/** Saved stations first, keeping the order inside each of the two groups. */
+function starredFirst(stations: Station[], starred: ReadonlySet<string>): Station[] {
+  if (starred.size === 0) return stations
+  const saved = (station: Station) => Number(starred.has(station.station_id))
+  return stations.sort((a, b) => saved(b) - saved(a))
+}
+
+export function searchStations(
+  stations: Station[],
+  query: string,
+  limit = 200,
+  starred: ReadonlySet<string> = NONE,
+): Station[] {
   const q = normalizeStationName(query)
+  let ordered: Station[]
   if (q === '') {
-    return [...stations].sort(compare).slice(0, limit)
+    ordered = starredFirst([...stations].sort(compare), starred)
+  } else {
+    const prefix: Station[] = []
+    const substring: Station[] = []
+    for (const station of stations) {
+      const name = normalizedOf(station)
+      if (!name.includes(q)) continue;
+      (isPrefixQuality(name, q) ? prefix : substring).push(station)
+    }
+    ordered = [...starredFirst(prefix.sort(compare), starred), ...starredFirst(substring.sort(compare), starred)]
   }
-  const prefix: Station[] = []
-  const substring: Station[] = []
-  for (const station of stations) {
-    const name = normalizedOf(station)
-    if (!name.includes(q)) continue;
-    (isPrefixQuality(name, q) ? prefix : substring).push(station)
-  }
-  return [...prefix.sort(compare), ...substring.sort(compare)].slice(0, limit)
+  if (ordered.length <= limit) return ordered
+  // The limit never cuts a saved station: the others share the room that is left.
+  let room = limit - ordered.filter((station) => starred.has(station.station_id)).length
+  return ordered.filter((station) => starred.has(station.station_id) || room-- > 0)
 }

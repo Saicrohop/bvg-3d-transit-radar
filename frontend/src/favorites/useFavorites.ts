@@ -31,15 +31,22 @@ export function useFavorites(): {
   }, [])
 
   const update = useCallback((change: (current: Favorites) => Favorites) => {
+    let current: Favorites
     try {
       // Read again: another tab may have saved since the last render.
-      const next = change(readStored())
-      localStorage.setItem(FAVORITES_KEY, JSON.stringify(next))
-      setFavorites(next)
-      return true
+      current = readStored()
     } catch {
       return false
     }
+    // Outside the guards: a bug in a change is not a failure to save.
+    const next = change(current)
+    try {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(next))
+    } catch {
+      return false
+    }
+    setFavorites(next)
+    return true
   }, [])
 
   return { favorites, update }

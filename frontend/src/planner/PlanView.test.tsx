@@ -93,7 +93,13 @@ function expectNotice() {
   expect(screen.getByText(SCHEDULE_DATE)).toBeTruthy()
 }
 
+// Node has its own `localStorage` global, which hides the one of jsdom.
+let items: Map<string, string>
+const setItem = vi.fn((key: string, value: string) => void items.set(key, value))
+
 beforeEach(() => {
+  items = new Map()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => items.get(key) ?? null, setItem })
   vi.useFakeTimers()
   vi.setSystemTime(IN_COVERAGE_NOW)
 })
@@ -449,6 +455,69 @@ describe('PlanView', () => {
 
     expect(cardOrNull()).toBeNull()
     expect(find().disabled).toBe(false)
+  })
+
+  const star = (chosen: Station) => button(`Show ${chosen.name} first in the list`)
+  const listed = (field: 'From' | 'To') => {
+    fireEvent.click(screen.getByRole('combobox', { name: field }))
+    return within(screen.getByRole('listbox', { name: field }))
+      .getAllByRole('option')
+      .map((option) => option.getAttribute('aria-label'))
+  }
+  const stored = () => JSON.parse(localStorage.getItem('berlin-pulse-favorites') ?? 'null')?.stations
+
+  it('saves a starred station and lists it first in both fields, keeping the results', async () => {
+    const { client } = setup()
+    chooseRoute(ZOO, ALEX)
+    await search()
+    fireEvent.click(card())
+
+    fireEvent.click(star(ZOO))
+
+    expect(stored()).toEqual([ZOO.station_id])
+    expect(star(ZOO).getAttribute('aria-pressed')).toBe('true')
+    expect(star(ALEX).getAttribute('aria-pressed')).toBe('false')
+    expect(card().getAttribute('aria-pressed')).toBe('true')
+    for (const field of ['From', 'To'] as const) {
+      expect(listed(field)[0]).toBe(`${ZOO.name}, U2, saved station`)
+      fireEvent.keyDown(screen.getByRole('combobox', { name: field }), { key: 'Escape' })
+    }
+
+    fireEvent.click(star(ZOO))
+    expect(stored()).toEqual([])
+    expect(listed('From')[0]).toBe(`${ALEX.name}, U2`)
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+  })
+
+  it('does not stop a running search when a star is pressed', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
+    chooseRoute()
+    await search()
+
+    fireEvent.click(star(ALEX))
+
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(false)
+    expect(button('Searching…').disabled).toBe(true)
+  })
+
+  it('says when a star could not be saved, until a later change is saved', () => {
+    const message = 'This could not be saved on this device.'
+    setup()
+    chooseRoute()
+    setItem.mockImplementationOnce(() => {
+      throw new Error('blocked')
+    })
+
+    fireEvent.click(star(ALEX))
+
+    expect(screen.getByRole('alert').textContent).toBe(message)
+    expect(star(ALEX).getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(star(ALEX))
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(star(ALEX).getAttribute('aria-pressed')).toBe('true')
   })
 
   it('writes no station or time to the address, storage or console', async () => {

@@ -26,6 +26,9 @@ export const en = {
   loadingStations: 'Loading stations…',
   noStationMatch: 'No station matches your search.',
   stationsUnavailable: 'The station list is not available right now.',
+  starStation: 'Show {station} first in the list',
+  savedStation: 'saved station',
+  notSaved: 'This could not be saved on this device.',
 
   // Search progress and errors
   searching: 'Searching…',

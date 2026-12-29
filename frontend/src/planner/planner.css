@@ -75,6 +75,8 @@
 .planner-choice[aria-pressed='true'],
 .planner-choice[aria-checked='true'] { border-color: var(--cyan); background: var(--cyan); color: var(--bg); font-weight: 700; }
 .planner-select { min-width: 88px; padding: 0 12px; }
+.planner-station-chosen { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.planner-star { min-width: 44px; padding: 0; font-size: 20px; }
 
 .planner-input:focus-visible,
 .planner-select:focus-visible,

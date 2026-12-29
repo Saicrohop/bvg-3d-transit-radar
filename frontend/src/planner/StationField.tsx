@@ -43,7 +43,7 @@ function LineChips({ lines }: { lines: StationLine[] }) {
  * Station combobox. The typed text only filters the list: a station is chosen
  * through `onSelect` alone, and leaving the field restores the chosen name.
  */
-export function StationField({ label, stations, failed = false, selected, onSelect }: {
+export function StationField({ label, stations, failed = false, selected, onSelect, starred, onToggleStar }: {
   label: string
   /** Null until the first list arrives. */
   stations: Station[] | null
@@ -51,6 +51,9 @@ export function StationField({ label, stations, failed = false, selected, onSele
   failed?: boolean
   selected: Station | undefined
   onSelect(station: Station): void
+  /** Ids of the saved stations, listed first. */
+  starred: ReadonlySet<string>
+  onToggleStar(stationId: string): void
 }) {
   const { t } = useI18n()
   const id = useId()
@@ -63,8 +66,8 @@ export function StationField({ label, stations, failed = false, selected, onSele
   const [activeId, setActiveId] = useState<string | null>(null)
 
   const results = useMemo(
-    () => (open && stations !== null ? searchStations(stations, query ?? '') : []),
-    [open, stations, query],
+    () => (open && stations !== null ? searchStations(stations, query ?? '', undefined, starred) : []),
+    [open, stations, query, starred],
   )
   // Typed text highlights its best match, so Enter picks a real station; derived, so it
   // also applies to text typed before the list arrived.
@@ -99,7 +102,7 @@ export function StationField({ label, stations, failed = false, selected, onSele
   }
 
   const move = (step: 1 | -1) => {
-    const list = open ? results : searchStations(stations ?? [], '')
+    const list = open ? results : searchStations(stations ?? [], '', undefined, starred)
     setOpen(true)
     if (list.length === 0) return
     let index: number
@@ -171,11 +174,16 @@ export function StationField({ label, stations, failed = false, selected, onSele
                 id={`${listId}-${index}`}
                 className="planner-option"
                 role="option"
-                aria-label={optionName(station)}
+                aria-label={
+                  starred.has(station.station_id) ? `${optionName(station)}, ${t('savedStation')}` : optionName(station)
+                }
                 aria-selected={index === activeIndex}
                 onClick={() => choose(station)}
               >
-                <span className="planner-option-name">{station.name}</span>
+                <span className="planner-option-name">
+                  {starred.has(station.station_id) && <span aria-hidden="true">★ </span>}
+                  {station.name}
+                </span>
                 <LineChips lines={station.lines} />
               </li>
             ))}
@@ -185,9 +193,21 @@ export function StationField({ label, stations, failed = false, selected, onSele
       </div>
       {selected && query === null && (
         <>
-          <span aria-hidden="true">
-            <LineChips lines={selected.lines} />
-          </span>
+          <div className="planner-station-chosen">
+            <span aria-hidden="true">
+              <LineChips lines={selected.lines} />
+            </span>
+            {/* Beside the list, not in it: a button inside an option does not work with a screen reader. */}
+            <button
+              type="button"
+              className="planner-choice planner-star"
+              aria-label={t('starStation', { station: selected.name })}
+              aria-pressed={starred.has(selected.station_id)}
+              onClick={() => onToggleStar(selected.station_id)}
+            >
+              <span aria-hidden="true">{starred.has(selected.station_id) ? '★' : '☆'}</span>
+            </button>
+          </div>
           {/* The chips have no separators and stop at six, so the description is its own text. */}
           <span id={linesId} hidden>
             {orderedLines(selected.lines).map((line) => line.short_name).join(', ')}

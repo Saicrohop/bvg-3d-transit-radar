@@ -80,4 +80,27 @@ describe('searchStations', () => {
     searchStations(all, '')
     expect(all).toEqual(copy)
   })
+
+  const ids = (result: Station[]) => result.map((s) => s.station_id)
+
+  it('puts saved stations first, each group by name, without text', () => {
+    expect(ids(searchStations(all, '', 200, new Set(['3', '5'])))).toEqual(['5', '3', '1', '2', '4'])
+  })
+
+  it('puts a saved station first only among matches of the same quality', () => {
+    const inside = st('6', 'Neualexweg')
+    const list = [inside, alexStr, alex]
+
+    expect(ids(searchStations(list, 'alex', 200, new Set(['6'])))).toEqual(['1', '2', '6'])
+    expect(ids(searchStations(list, 'alex', 200, new Set(['2'])))).toEqual(['2', '1', '6'])
+  })
+
+  it('never lets the limit cut a saved station that matches', () => {
+    const inside = st('6', 'Neualexweg')
+    const list = [alex, alexStr, inside]
+
+    expect(ids(searchStations(list, 'alex', 2, new Set(['6'])))).toEqual(['1', '6'])
+    expect(ids(searchStations(list, 'alex', 1, new Set(['2', '6'])))).toEqual(['2', '6'])
+    expect(ids(searchStations(all, '', 1, new Set(['3'])))).toEqual(['3'])
+  })
 })

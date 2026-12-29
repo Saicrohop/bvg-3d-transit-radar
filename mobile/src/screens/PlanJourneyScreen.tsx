@@ -6,6 +6,8 @@ import { DepartureChooser, type DepartureChoice } from '../components/DepartureC
 import { JourneyList, type JourneyItem } from '../components/JourneyList';
 import { ScheduleNotice } from '../components/ScheduleNotice';
 import { StationPicker } from '../components/StationPicker';
+import { toggleStation, type Favorites } from '../favorites/favorites';
+import { NotSaved } from '../favorites/NotSaved';
 import { useI18n, type MessageKey } from '../i18n';
 import { APP_BACKGROUND } from '../theme/modes';
 import { berlinNow } from '../time/berlinTime';
@@ -19,11 +21,26 @@ import type {
 
 export type PlanJourneyScreenProps = {
   client: Pick<PlannerClient, 'getStations' | 'planStationJourneys'>;
-  onOpenJourney(item: JourneyItem, snapshot: JourneySearchResponse['snapshot']): void;
+  /** `route` holds the stations of the search that found the journey. */
+  onOpenJourney(
+    item: JourneyItem,
+    snapshot: JourneySearchResponse['snapshot'],
+    route: { origin: Station; destination: Station },
+  ): void;
+  /** Null while they are not loaded. */
+  favorites: Favorites | null;
+  /** False when the change could not be saved. */
+  updateFavorites(change: (current: Favorites) => Favorites): Promise<boolean>;
 };
 
 type SearchError = { key: MessageKey; withCoverageDate: boolean; retryable: boolean };
-type SearchResult = { response: JourneySearchResponse; serviceDate: string; departureAfter: string };
+type SearchResult = {
+  response: JourneySearchResponse;
+  serviceDate: string;
+  departureAfter: string;
+  origin: Station;
+  destination: Station;
+};
 
 const DIRECT_LIMIT = 5;
 /** Automatic station-list retries after a failure: about 90 s, the planner's warm-up time. */
@@ -68,7 +85,7 @@ function resolveDeparture(choice: DepartureChoice): { serviceDate: string; depar
   return { serviceDate, departureAfter: `${time}:00` };
 }
 
-export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenProps) {
+export function PlanJourneyScreen({ client, onOpenJourney, favorites, updateFavorites }: PlanJourneyScreenProps) {
   const { t, locale } = useI18n();
   const now = useNow();
 
@@ -80,6 +97,9 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
   const [searching, setSearching] = useState(false);
   const [result, setResult] = useState<SearchResult | null>(null);
   const [error, setError] = useState<SearchError | null>(null);
+  const [starFailures, setStarFailures] = useState(0);
+  const savedIds = favorites?.stations;
+  const starred = useMemo(() => (savedIds ? new Set(savedIds) : null), [savedIds]);
   const requestSeq = useRef(0);
   const stationsSeq = useRef(0);
   const stationsRetryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -190,7 +210,7 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
     try {
       const response = await client.planStationJourneys(request);
       if (requestSeq.current === seq) {
-        setResult({ response, serviceDate, departureAfter });
+        setResult({ response, serviceDate, departureAfter, origin, destination });
         // The journey came from another snapshot than the station list: refresh the list.
         if (response.snapshot.schedule_hash !== stationList?.snapshot.schedule_hash) loadStations();
       }
@@ -209,6 +229,13 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
     invalidate();
     setOrigin(destination);
     setDestination(origin);
+  };
+
+  /** The star changes only the saved list: what is shown and a running search stay. */
+  const toggleStar = async (stationId: string) => {
+    const saved = await updateFavorites((current) => toggleStation(current, stationId));
+    // A later change that is saved takes the failure message away.
+    setStarFailures((failures) => (saved ? 0 : failures + 1));
   };
 
   const snapshot = result?.response.snapshot ?? stationList?.snapshot;
@@ -249,6 +276,8 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
                   invalidate();
                   setOrigin(station);
                 }}
+                starred={starred}
+                onToggleStar={toggleStar}
               />
               <StationPicker
                 label={t('to')}
@@ -260,12 +289,16 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
                   invalidate();
                   setDestination(station);
                 }}
+                starred={starred}
+                onToggleStar={toggleStar}
               />
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel={t('swap')} onPress={swap} style={styles.swap}>
               <Text style={styles.swapText}>⇅</Text>
             </Pressable>
           </View>
+
+          <NotSaved attempt={starFailures} />
 
           {coverage ? (
             <DepartureChooser
@@ -322,7 +355,9 @@ export function PlanJourneyScreen({ client, onOpenJourney }: PlanJourneyScreenPr
             now={now}
             searchedServiceDate={result.serviceDate}
             searchedDepartureAfter={result.departureAfter}
-            onOpen={(item) => onOpenJourney(item, result.response.snapshot)}
+            onOpen={(item) =>
+              onOpenJourney(item, result.response.snapshot, { origin: result.origin, destination: result.destination })
+            }
           />
         ) : null}
       </ScrollView>

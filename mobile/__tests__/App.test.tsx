@@ -1,7 +1,9 @@
 import React from 'react';
-import { BackHandler } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { BackHandler, Modal } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import App from '../App.tsx';
+import { FAVORITES_KEY } from '../src/favorites/favorites';
 import { createTranslator, resolveLocale } from '../src/i18n';
 import { directJourneyFixture } from '../src/screens/__tests__/fixtures/journeyFixtures';
 import type { StationListResponse } from '../src/types/planner';
@@ -43,7 +45,8 @@ describe('Expo application entry', () => {
   let backHandlers: Parameters<typeof BackHandler.addEventListener>[1][];
   let removeSpies: jest.Mock[];
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await AsyncStorage.clear();
     jest.useFakeTimers({ now: new Date('2026-11-03T07:00:00Z') });
     fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
@@ -113,5 +116,68 @@ describe('Expo application entry', () => {
     unmount();
     expect(backHandlers).toHaveLength(0);
     expect(removeSpies.every((remove) => remove.mock.calls.length > 0)).toBe(true);
+  });
+
+  async function openJourney() {
+    render(<App />);
+    fireEvent.press(screen.getByRole('button', { name: t('from') }));
+    fireEvent.press(await screen.findByText('U Nollendorfplatz (Berlin)'));
+    fireEvent.press(screen.getByRole('button', { name: t('to') }));
+    fireEvent.press(await screen.findByText('S+U Alexanderplatz Bhf (Berlin)'));
+    fireEvent.press(screen.getByRole('button', { name: t('findJourneys') }));
+    fireEvent.press(await screen.findByRole('button', { name: /^U2, S\+U Alexanderplatz/ }));
+  }
+
+  const press = (name: string) =>
+    act(async () => {
+      fireEvent.press(screen.getByRole('button', { name }));
+    });
+
+  const openModals = () => screen.UNSAFE_getAllByType(Modal).filter((modal) => modal.props.visible !== false);
+
+  it('saves the opened journey on the device, with the stations of its search', async () => {
+    await openJourney();
+    await press(t('saveJourney'));
+    await press(t('save'));
+
+    expect(screen.getByText(t('journeySaved'))).toBeTruthy();
+    expect(JSON.parse((await AsyncStorage.getItem(FAVORITES_KEY))!)).toEqual({
+      version: 1,
+      nextId: 2,
+      stations: [],
+      journeys: [
+        {
+          id: 1,
+          name: 'U Nollendorfplatz → S+U Alexanderplatz Bhf',
+          origin: { stationId: 'de:11000:900056102', name: 'U Nollendorfplatz (Berlin)' },
+          destination: { stationId: 'de:11000:900100003', name: 'S+U Alexanderplatz Bhf (Berlin)' },
+          lines: [
+            {
+              agencyId: null,
+              mode: 'u_bahn',
+              shortName: 'U2',
+              directionId: 1,
+              headsign: 'S+U Alexanderplatz Bhf (Berlin)',
+            },
+          ],
+          time: '08:02',
+          days: [1, 2, 3, 4, 5],
+        },
+      ],
+    });
+  });
+
+  it('closes the save form first and only then the journey on the back button', async () => {
+    await openJourney();
+    await press(t('saveJourney'));
+
+    // While a Modal is open, Android hands the back button to it, not to BackHandler.
+    expect(openModals()).toHaveLength(1);
+    await act(async () => openModals()[0].props.onRequestClose());
+    expect(openModals()).toHaveLength(0);
+    expect(screen.getByRole('button', { name: t('saveJourney') })).toBeTruthy();
+
+    expect(pressBack()).toBe(true);
+    expect(screen.queryByRole('button', { name: t('saveJourney') })).toBeNull();
   });
 });

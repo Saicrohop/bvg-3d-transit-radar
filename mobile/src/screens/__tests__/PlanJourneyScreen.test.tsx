@@ -1,9 +1,12 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { AppState } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AccessibilityInfo, AppState } from 'react-native';
 import { PlanJourneyScreen } from '../PlanJourneyScreen';
 import { PlannerApiError } from '../../api/plannerClient';
 import { I18nProvider } from '../../i18n';
+import { FAVORITES_KEY } from '../../favorites/favorites';
+import { useFavorites } from '../../favorites/useFavorites';
 import { directJourneyFixture } from './fixtures/journeyFixtures';
 import type { JourneySearchResponse, Station, StationListResponse } from '../../types/planner';
 
@@ -34,6 +37,8 @@ const stationsResponse: StationListResponse = {
   stations: [ALEXANDER, NOLLENDORF, ZOO],
 };
 
+const noFavorites = { favorites: null, updateFavorites: jest.fn() };
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -52,7 +57,7 @@ function setup() {
   const onOpenJourney = jest.fn();
   render(
     <I18nProvider locale="en">
-      <PlanJourneyScreen client={client} onOpenJourney={onOpenJourney} />
+      <PlanJourneyScreen client={client} onOpenJourney={onOpenJourney} {...noFavorites} />
     </I18nProvider>,
   );
   return { client, onOpenJourney };
@@ -83,7 +88,7 @@ const SEARCH_FAILED = 'The planner could not answer this search. Try again.';
 function renderWithClient(client: { getStations: jest.Mock; planStationJourneys: jest.Mock }) {
   render(
     <I18nProvider locale="en">
-      <PlanJourneyScreen client={client} onOpenJourney={jest.fn()} />
+      <PlanJourneyScreen client={client} onOpenJourney={jest.fn()} {...noFavorites} />
     </I18nProvider>,
   );
 }
@@ -123,6 +128,7 @@ describe('PlanJourneyScreen', () => {
     expect(onOpenJourney).toHaveBeenCalledWith(
       { kind: 'direct', journey: directJourneyFixture.direct_journeys[0], searchedServiceDate: '2026-11-03' },
       directJourneyFixture.snapshot,
+      { origin: NOLLENDORF, destination: ALEXANDER },
     );
   });
 
@@ -247,7 +253,7 @@ describe('PlanJourneyScreen', () => {
     };
     render(
       <I18nProvider locale="en">
-        <PlanJourneyScreen client={failingClient} onOpenJourney={jest.fn()} />
+        <PlanJourneyScreen client={failingClient} onOpenJourney={jest.fn()} {...noFavorites} />
       </I18nProvider>,
     );
 
@@ -486,3 +492,92 @@ describe('PlanJourneyScreen', () => {
     expect(screen.getByText('Scheduled times')).toBeTruthy();
   });
 });
+
+describe('PlanJourneyScreen saved stations', () => {
+  const STAR = `Show ${NOLLENDORF.name} first in the list`;
+  const NOT_SAVED = 'This could not be saved on this device.';
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+    jest.clearAllMocks();
+    jest.useFakeTimers({ now: IN_COVERAGE_NOW });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  /** The screen with the real favourites, kept in the mocked storage. */
+  function renderStored() {
+    const client = {
+      getStations: jest.fn().mockResolvedValue(stationsResponse),
+      planStationJourneys: jest.fn().mockResolvedValue(directJourneyFixture),
+    };
+    function Stored() {
+      const { favorites, update } = useFavorites();
+      return (
+        <PlanJourneyScreen client={client} onOpenJourney={jest.fn()} favorites={favorites} updateFavorites={update} />
+      );
+    }
+    render(
+      <I18nProvider locale="en">
+        <Stored />
+      </I18nProvider>,
+    );
+    return { client };
+  }
+
+  const star = () => screen.getByRole('button', { name: STAR });
+  const pressStar = () =>
+    act(async () => {
+      fireEvent.press(star());
+    });
+  const savedStations = async () => JSON.parse((await AsyncStorage.getItem(FAVORITES_KEY))!).stations;
+
+  it('saves and removes the chosen station, keeping the shown results', async () => {
+    renderStored();
+    await chooseRoute();
+    fireEvent.press(findButton());
+    expect(await screen.findByText('Direct journeys')).toBeTruthy();
+
+    await pressStar();
+    expect(await savedStations()).toEqual([NOLLENDORF.station_id]);
+    expect(star().props.accessibilityState).toMatchObject({ selected: true });
+    expect(screen.getByText('Direct journeys')).toBeTruthy();
+
+    await pressStar();
+    expect(await savedStations()).toEqual([]);
+    expect(star().props.accessibilityState).toMatchObject({ selected: false });
+  });
+
+  it('keeps a running search when a station is starred', async () => {
+    const { client } = renderStored();
+    const pending = deferred<JourneySearchResponse>();
+    client.planStationJourneys.mockReturnValueOnce(pending.promise);
+    await chooseRoute();
+    fireEvent.press(findButton());
+
+    await pressStar();
+    await act(async () => {
+      pending.resolve(directJourneyFixture);
+    });
+
+    expect(screen.getByText('Direct journeys')).toBeTruthy();
+  });
+
+  it('says and announces each failed save, until one works', async () => {
+    renderStored();
+    await chooseRoute();
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('full')).mockRejectedValueOnce(new Error('full'));
+
+    await pressStar();
+    expect(screen.getByRole('alert', { name: NOT_SAVED })).toBeTruthy();
+    await pressStar();
+    expect(announce.mock.calls).toEqual([[NOT_SAVED], [NOT_SAVED]]);
+
+    await pressStar();
+    expect(screen.queryByText(NOT_SAVED)).toBeNull();
+  });
+});
+

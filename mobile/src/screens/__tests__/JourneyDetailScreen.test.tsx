@@ -1,5 +1,7 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { AccessibilityInfo, Modal } from 'react-native';
+import { draftOf } from '../../favorites/favorites';
 import { I18nProvider } from '../../i18n';
 import { CARTO_DARK_STYLE_URL } from '../../map/mapStyle';
 import { buildRouteGeoJson, journeyItemToMapLegs } from '../../map/routeGeoJson';
@@ -9,11 +11,22 @@ import { directItem, transferItem, transferWithPathFixture } from './fixtures/de
 import type { JourneyItem } from '../../components/JourneyList';
 
 const snapshot = directJourneyFixture.snapshot;
+const ORIGIN = { station_id: 'a', name: 'U Nollendorfplatz (Berlin)', child_stop_ids: [], lines: [] };
+const DESTINATION = { station_id: 'b', name: 'S+U Alexanderplatz Bhf (Berlin)', child_stop_ids: [], lines: [] };
 
-function renderDetail(item: JourneyItem, onBack = jest.fn()) {
+const draft = draftOf(directItem, ORIGIN, DESTINATION);
+
+function renderDetail(item: JourneyItem, onBack = jest.fn(), canSave = true, onSave = jest.fn().mockResolvedValue(true)) {
   render(
     <I18nProvider locale="en">
-      <JourneyDetailScreen item={item} snapshot={snapshot} onBack={onBack} />
+      <JourneyDetailScreen
+        item={item}
+        snapshot={snapshot}
+        onBack={onBack}
+        draft={draft}
+        canSave={canSave}
+        onSave={onSave}
+      />
     </I18nProvider>,
   );
   return onBack;
@@ -176,3 +189,55 @@ describe('JourneyDetailScreen', () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('JourneyDetailScreen saving', () => {
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+  beforeEach(() => announce.mockClear());
+
+  const press = (name: string) =>
+    act(async () => {
+      fireEvent.press(screen.getByRole('button', { name }));
+    });
+
+  it('cannot save while favourites are not loaded', async () => {
+    renderDetail(directItem, jest.fn(), false);
+    expect(screen.getByRole('button', { name: 'Save journey' }).props.accessibilityState).toEqual({ disabled: true });
+    await press('Save journey');
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  });
+
+  it('saves the draft through the form, then closes it and announces that', async () => {
+    const onSave = jest.fn().mockResolvedValue(true);
+    renderDetail(directItem, jest.fn(), true, onSave);
+
+    await press('Save journey');
+    expect(screen.queryByRole('button', { name: 'Save and create the return' })).toBeNull();
+    await press('Save');
+
+    expect(onSave).toHaveBeenCalledWith(draft, false);
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.getByText('Journey saved on this device.')).toBeTruthy();
+    expect(announce.mock.calls).toEqual([['Journey saved on this device.']]);
+  });
+
+  it('keeps the form open when saving fails', async () => {
+    renderDetail(directItem, jest.fn(), true, jest.fn().mockResolvedValue(false));
+    await press('Save journey');
+    await press('Save');
+
+    expect(screen.getByText('This could not be saved on this device.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(screen.queryByText('Journey saved on this device.')).toBeNull();
+  });
+
+  it('closes only the form on the Android back button', async () => {
+    const onBack = renderDetail(directItem);
+    await press('Save journey');
+    await act(async () => screen.UNSAFE_getByType(Modal).props.onRequestClose());
+
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save journey' })).toBeTruthy();
+    expect(onBack).not.toHaveBeenCalled();
+  });
+});
+

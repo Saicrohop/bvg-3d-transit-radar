@@ -29,12 +29,22 @@ const stations: Station[] = [
 function setup(props: Partial<React.ComponentProps<typeof StationPicker>> = {}) {
   const onSelect = jest.fn();
   const onRetry = jest.fn();
+  const onToggleStar = jest.fn();
   render(
     <I18nProvider locale="en">
-      <StationPicker label="From" stations={stations} loadError={false} onRetry={onRetry} onSelect={onSelect} {...props} />
+      <StationPicker
+        label="From"
+        stations={stations}
+        loadError={false}
+        onRetry={onRetry}
+        onSelect={onSelect}
+        starred={new Set()}
+        onToggleStar={onToggleStar}
+        {...props}
+      />
     </I18nProvider>,
   );
-  return { onSelect, onRetry };
+  return { onSelect, onRetry, onToggleStar };
 }
 
 describe('StationPicker', () => {
@@ -114,5 +124,61 @@ describe('StationPicker', () => {
     expect(screen.getByText('The station list is not available right now.')).toBeTruthy();
     fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('StationPicker saved stations', () => {
+  const open = () => fireEvent.press(screen.getByRole('button', { name: /^From/ }));
+  const rowNames = () =>
+    screen
+      .getAllByRole('button')
+      .map((node) => node.props.accessibilityLabel as string)
+      .filter((label) => /Alexanderplatz|Nollendorf|Zoologischer/.test(label));
+
+  it('lists saved stations first, marked with a star that the accessible name spells out', () => {
+    setup({ starred: new Set(['de:11000:3']) });
+    open();
+    expect(rowNames()).toEqual([
+      'Zoologischer Garten, saved station',
+      'S+U Alexanderplatz Bhf (Berlin), U2, S5',
+      'U Nollendorfplatz (Berlin), U1',
+    ]);
+    expect(screen.getByText('★ Zoologischer Garten')).toBeTruthy();
+    expect(screen.getByText('U Nollendorfplatz (Berlin)')).toBeTruthy();
+  });
+
+  it('stars the chosen station with a button beside the field', () => {
+    const { onToggleStar } = setup({ selected: stations[1] });
+    const star = screen.getByRole('button', { name: 'Show U Nollendorfplatz (Berlin) first in the list' });
+    expect(star.props.accessibilityState).toEqual({ selected: false, disabled: false });
+    expect(screen.getByText('☆')).toBeTruthy();
+    fireEvent.press(star);
+    expect(onToggleStar).toHaveBeenCalledWith('de:11000:2');
+  });
+
+  it('shows a saved chosen station as selected', () => {
+    setup({ selected: stations[1], starred: new Set(['de:11000:2']) });
+    const star = screen.getByRole('button', { name: /first in the list$/ });
+    expect(star.props.accessibilityState).toMatchObject({ selected: true });
+    expect(screen.getByText('★')).toBeTruthy();
+  });
+
+  it('has no star without a chosen station', () => {
+    setup();
+    expect(screen.queryByRole('button', { name: /first in the list$/ })).toBeNull();
+  });
+
+  it('keeps the normal order and disables the star until favourites are loaded', () => {
+    const { onToggleStar } = setup({ selected: stations[1], starred: null });
+    const star = screen.getByRole('button', { name: /first in the list$/ });
+    expect(star.props.accessibilityState).toMatchObject({ disabled: true });
+    fireEvent.press(star);
+    expect(onToggleStar).not.toHaveBeenCalled();
+    open();
+    expect(rowNames().filter((label) => !/^(From|Show)/.test(label))).toEqual([
+      'S+U Alexanderplatz Bhf (Berlin), U2, S5',
+      'U Nollendorfplatz (Berlin), U1',
+      'Zoologischer Garten',
+    ]);
   });
 });

@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
 import { useI18n } from '../i18n';
 import { addDays, berlinNow } from '../time/berlinTime';
+import { TimeButton } from './TimeButton';
 
 export type DepartureChoice = { kind: 'now' } | { kind: 'at'; serviceDate: string; time: string };
 
@@ -40,14 +40,8 @@ function roundedNow(now: Date): { serviceDate: string; time: string } {
   return { serviceDate, time: `${pad(Math.floor(total / 60))}:${pad(total % 60)}` };
 }
 
-function pickerDate(time: string): Date {
-  const [h, m] = time.split(':').map(Number);
-  return new Date(2000, 0, 1, h, m, 0, 0);
-}
-
 export function DepartureChooser({ coverage, value, onChange, now }: DepartureChooserProps) {
   const { t, locale } = useI18n();
-  const [pickerOpen, setPickerOpen] = useState(false);
   const today = berlinNow(now).serviceDate;
   const tomorrow = addDays(today, 1);
   const days = useMemo(() => buildDays(today, coverage), [today, coverage]);
@@ -122,32 +116,11 @@ export function DepartureChooser({ coverage, value, onChange, now }: DepartureCh
               );
             }}
           />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${t('otherTime')} ${value.time}`}
-            onPress={() => setPickerOpen(true)}
-            style={styles.timeButton}
-          >
-            <Text style={styles.timeText}>{value.time}</Text>
-          </Pressable>
-          {pickerOpen && (
-            <DateTimePicker
-              value={pickerDate(value.time)}
-              mode="time"
-              is24Hour
-              onChange={(event, date) => {
-                setPickerOpen(false);
-                if (event.type === 'set' && date) {
-                  const pad = (n: number) => String(n).padStart(2, '0');
-                  onChange({
-                    kind: 'at',
-                    serviceDate: value.serviceDate,
-                    time: `${pad(date.getHours())}:${pad(date.getMinutes())}`,
-                  });
-                }
-              }}
-            />
-          )}
+          <TimeButton
+            label={t('otherTime')}
+            value={value.time}
+            onChange={(time) => onChange({ kind: 'at', serviceDate: value.serviceDate, time })}
+          />
         </>
       )}
     </View>
@@ -181,13 +154,4 @@ const styles = StyleSheet.create({
   },
   dayDisabled: { opacity: 0.4 },
   textDisabled: { color: '#8FA3A8' },
-  timeButton: {
-    minHeight: 48,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 20,
-    borderRadius: 12,
-    justifyContent: 'center',
-    backgroundColor: '#0F2327',
-  },
-  timeText: { color: '#F2F7F8', fontSize: 22, fontWeight: '700' },
 });

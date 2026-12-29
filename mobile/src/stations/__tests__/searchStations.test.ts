@@ -80,3 +80,32 @@ describe('searchStations', () => {
     expect(all).toEqual(copy);
   });
 });
+
+describe('searchStations with saved stations', () => {
+  const at = (station_id: string, name: string) => ({ station_id, name, child_stop_ids: [], lines: [] });
+  const alex = at('1', 'S+U Alexanderplatz Bhf (Berlin)');
+  const alexStr = at('2', 'Alexanderstr. (Berlin)');
+  const hbf = at('3', 'Potsdam, Hauptbahnhof');
+  const strasse = at('4', 'Hauptstraße (Berlin)');
+  const nolle = at('5', 'U Nollendorfplatz (Berlin)');
+  const inside = at('6', 'Neualexweg');
+  const all = [alexStr, nolle, hbf, strasse, alex];
+  const ids = (result: { station_id: string }[]) => result.map((s) => s.station_id);
+
+  it('puts saved stations first, each group by name, without text', () => {
+    expect(ids(searchStations(all, '', 200, new Set(['3', '5'])))).toEqual(['5', '3', '1', '2', '4']);
+  });
+
+  it('puts a saved station first only among matches of the same quality', () => {
+    const list = [inside, alexStr, alex];
+    expect(ids(searchStations(list, 'alex', 200, new Set(['6'])))).toEqual(['1', '2', '6']);
+    expect(ids(searchStations(list, 'alex', 200, new Set(['2'])))).toEqual(['2', '1', '6']);
+  });
+
+  it('never lets the limit cut a saved station that matches', () => {
+    const list = [alex, alexStr, inside];
+    expect(ids(searchStations(list, 'alex', 2, new Set(['6'])))).toEqual(['1', '6']);
+    expect(ids(searchStations(list, 'alex', 1, new Set(['2', '6'])))).toEqual(['2', '6']);
+    expect(ids(searchStations(all, '', 1, new Set(['3'])))).toEqual(['3']);
+  });
+});

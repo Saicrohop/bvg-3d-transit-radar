@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { PlannerClient } from './src/api/plannerClient';
 import type { JourneyItem } from './src/components/JourneyList';
+import { addJourney, draftOf, type JourneyDraft } from './src/favorites/favorites';
+import { useFavorites } from './src/favorites/useFavorites';
 import { I18nProvider } from './src/i18n';
 import { JourneyDetailScreen } from './src/screens/JourneyDetailScreen';
 import { PlanJourneyScreen } from './src/screens/PlanJourneyScreen';
@@ -12,11 +14,13 @@ const plannerClient = new PlannerClient();
 
 type AppScreen =
   | { screen: 'plan' }
-  | { screen: 'detail'; item: JourneyItem; snapshot: JourneySearchResponse['snapshot'] };
+  | { screen: 'detail'; item: JourneyItem; snapshot: JourneySearchResponse['snapshot']; draft: JourneyDraft };
 
 export default function App() {
   const [current, setCurrent] = useState<AppScreen>({ screen: 'plan' });
   const onDetail = current.screen === 'detail';
+  // The one copy of the saved list: both screens read and change it.
+  const { favorites, update } = useFavorites();
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -38,7 +42,11 @@ export default function App() {
         >
           <PlanJourneyScreen
             client={plannerClient}
-            onOpenJourney={(item, snapshot) => setCurrent({ screen: 'detail', item, snapshot })}
+            onOpenJourney={(item, snapshot, { origin, destination }) =>
+              setCurrent({ screen: 'detail', item, snapshot, draft: draftOf(item, origin, destination) })
+            }
+            favorites={favorites}
+            updateFavorites={update}
           />
         </View>
         {current.screen === 'detail' ? (
@@ -46,6 +54,9 @@ export default function App() {
             item={current.item}
             snapshot={current.snapshot}
             onBack={() => setCurrent({ screen: 'plan' })}
+            draft={current.draft}
+            canSave={favorites !== null}
+            onSave={(draft) => update((saved) => addJourney(saved, draft))}
           />
         ) : null}
       </View>

@@ -24,6 +24,9 @@ export type StationPickerProps = {
   onRetry(): void;
   selected?: Station;
   onSelect(station: Station): void;
+  /** Ids of the saved stations, listed first; null while they are not loaded. */
+  starred: ReadonlySet<string> | null;
+  onToggleStar(stationId: string): void;
 };
 
 function orderedLines(lines: StationLine[]): StationLine[] {
@@ -54,16 +57,31 @@ function describe(station: Station): string {
   return names === '' ? station.name : `${station.name}, ${names}`;
 }
 
-export function StationPicker({ label, stations, loadError, onRetry, selected, onSelect }: StationPickerProps) {
+export function StationPicker({
+  label,
+  stations,
+  loadError,
+  onRetry,
+  selected,
+  onSelect,
+  starred,
+  onToggleStar,
+}: StationPickerProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
-  // The full sorted list is computed once per station list, not again on every close.
-  const allStations = useMemo(() => (stations === null ? [] : searchStations(stations, '')), [stations]);
+  // The full sorted list is computed once per station list and saved set, not again on every close.
+  const allStations = useMemo(
+    () => (stations === null ? [] : searchStations(stations, '', undefined, starred ?? undefined)),
+    [stations, starred],
+  );
   const results = useMemo(
-    () => (stations === null || normalizeStationName(query) === '' ? allStations : searchStations(stations, query)),
-    [stations, query, allStations],
+    () =>
+      stations === null || normalizeStationName(query) === ''
+        ? allStations
+        : searchStations(stations, query, undefined, starred ?? undefined),
+    [stations, query, starred, allStations],
   );
 
   const close = useCallback(() => {
@@ -80,18 +98,21 @@ export function StationPicker({ label, stations, loadError, onRetry, selected, o
   );
 
   const renderItem = useCallback(
-    ({ item }: { item: Station }) => (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={describe(item)}
-        onPress={() => choose(item)}
-        style={styles.row}
-      >
-        <Text style={styles.rowName}>{item.name}</Text>
-        <LineChips lines={item.lines} />
-      </Pressable>
-    ),
-    [choose],
+    ({ item }: { item: Station }) => {
+      const saved = starred?.has(item.station_id) ?? false;
+      return (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={saved ? `${describe(item)}, ${t('savedStation')}` : describe(item)}
+          onPress={() => choose(item)}
+          style={styles.row}
+        >
+          <Text style={styles.rowName}>{saved ? `★ ${item.name}` : item.name}</Text>
+          <LineChips lines={item.lines} />
+        </Pressable>
+      );
+    },
+    [choose, starred, t],
   );
 
   let body: React.ReactNode;
@@ -123,25 +144,41 @@ export function StationPicker({ label, stations, loadError, onRetry, selected, o
     );
   }
 
+  const selectedSaved = selected !== undefined && (starred?.has(selected.station_id) ?? false);
+
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={selected ? `${label}: ${selected.name}` : label}
-        accessibilityHint={selected ? describe(selected) : undefined}
-        onPress={() => setOpen(true)}
-        style={styles.field}
-      >
-        <Text style={styles.fieldLabel}>{label}</Text>
+      <View style={styles.fieldRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={selected ? `${label}: ${selected.name}` : label}
+          accessibilityHint={selected ? describe(selected) : undefined}
+          onPress={() => setOpen(true)}
+          style={styles.field}
+        >
+          <Text style={styles.fieldLabel}>{label}</Text>
+          {selected ? (
+            <>
+              <Text style={styles.fieldValue}>{selected.name}</Text>
+              <LineChips lines={selected.lines} />
+            </>
+          ) : (
+            <Text style={styles.placeholder}>{t('searchStation')}</Text>
+          )}
+        </Pressable>
         {selected ? (
-          <>
-            <Text style={styles.fieldValue}>{selected.name}</Text>
-            <LineChips lines={selected.lines} />
-          </>
-        ) : (
-          <Text style={styles.placeholder}>{t('searchStation')}</Text>
-        )}
-      </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('starStation', { station: selected.name })}
+            accessibilityState={{ selected: selectedSaved, disabled: starred === null }}
+            disabled={starred === null}
+            onPress={() => onToggleStar(selected.station_id)}
+            style={[styles.star, starred === null && styles.starDisabled]}
+          >
+            <Text style={styles.starText}>{selectedSaved ? '★' : '☆'}</Text>
+          </Pressable>
+        ) : null}
+      </View>
       <Modal visible={open} animationType="slide" onRequestClose={close}>
         <View style={styles.screen}>
           <View style={styles.header}>
@@ -168,7 +205,19 @@ export function StationPicker({ label, stations, loadError, onRetry, selected, o
 }
 
 const styles = StyleSheet.create({
+  fieldRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  star: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0F2327',
+  },
+  starDisabled: { opacity: 0.45 },
+  starText: { color: '#F2F7F8', fontSize: 22 },
   field: {
+    flex: 1,
     minHeight: 56,
     justifyContent: 'center',
     paddingHorizontal: 14,

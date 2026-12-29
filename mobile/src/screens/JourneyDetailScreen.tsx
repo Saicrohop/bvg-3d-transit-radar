@@ -1,9 +1,11 @@
-import React, { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { JourneyItem } from '../components/JourneyList';
 import { RouteMap } from '../components/RouteMap';
 import { ScheduleNotice } from '../components/ScheduleNotice';
 import { StopTimeline } from '../components/StopTimeline';
+import type { JourneyDraft } from '../favorites/favorites';
+import { JourneyForm } from '../favorites/JourneyForm';
 import { useI18n } from '../i18n';
 import { journeyItemToMapLegs } from '../map/routeGeoJson';
 import { APP_BACKGROUND } from '../theme/modes';
@@ -13,15 +15,31 @@ export type JourneyDetailScreenProps = {
   item: JourneyItem;
   snapshot: JourneySearchResponse['snapshot'];
   onBack(): void;
+  /** What the save form starts with. */
+  draft: JourneyDraft;
+  /** False while the saved list is not loaded. */
+  canSave: boolean;
+  /** False when the journey could not be saved. */
+  onSave(draft: JourneyDraft, withReturn: boolean): Promise<boolean>;
 };
 
 /**
  * Route map on the upper half, a fixed schedule notice, then the scrollable
  * stop timeline. No location features.
  */
-export function JourneyDetailScreen({ item, snapshot, onBack }: JourneyDetailScreenProps) {
+export function JourneyDetailScreen({ item, snapshot, onBack, draft, canSave, onSave }: JourneyDetailScreenProps) {
   const { t } = useI18n();
   const legs = useMemo(() => journeyItemToMapLegs(item), [item]);
+  const [saveState, setSaveState] = useState<'closed' | 'open' | 'saved'>('closed');
+
+  const save = async (journey: JourneyDraft, withReturn: boolean) => {
+    const saved = await onSave(journey, withReturn);
+    if (saved) {
+      setSaveState('saved');
+      AccessibilityInfo.announceForAccessibility(t('journeySaved'));
+    }
+    return saved;
+  };
 
   return (
     <View style={styles.screen}>
@@ -36,8 +54,28 @@ export function JourneyDetailScreen({ item, snapshot, onBack }: JourneyDetailScr
         <ScheduleNotice snapshot={snapshot} compact={false} />
       </View>
       <ScrollView style={styles.details} contentContainerStyle={styles.detailsContent}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('saveJourney')}
+          accessibilityState={{ disabled: !canSave }}
+          disabled={!canSave}
+          onPress={() => setSaveState('open')}
+          style={[styles.save, !canSave && styles.saveDisabled]}
+        >
+          <Text style={styles.backText}>{t('saveJourney')}</Text>
+        </Pressable>
+        {saveState === 'saved' ? <Text style={styles.saved}>{t('journeySaved')}</Text> : null}
         <StopTimeline item={item} />
       </ScrollView>
+      {saveState === 'open' ? (
+        <JourneyForm
+          label={t('saveJourney')}
+          draft={draft}
+          allowReturn={false}
+          onSave={save}
+          onCancel={() => setSaveState('closed')}
+        />
+      ) : null}
     </View>
   );
 }
@@ -50,4 +88,14 @@ const styles = StyleSheet.create({
   notice: { paddingHorizontal: 16, paddingTop: 12 },
   details: { flex: 1 },
   detailsContent: { padding: 16, gap: 16 },
+  save: {
+    minHeight: 48,
+    alignSelf: 'flex-start',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    backgroundColor: '#24383D',
+  },
+  saveDisabled: { opacity: 0.45 },
+  saved: { color: '#C8D3D5', fontSize: 14, lineHeight: 20 },
 });

@@ -7,10 +7,11 @@ the planner is built once per module.
 
 import asyncio
 import gzip
+import json
 import math
 import os
 import time
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import httpx2
@@ -23,15 +24,27 @@ from bvg_radar.planning.stations import build_station_directory
 SNAPSHOT_DIRECTORY = Path(__file__).resolve().parents[1] / "data" / "gtfs-static" / "GTFS"
 MANIFEST_PATH = SNAPSHOT_DIRECTORY.parent / "manifest.json"
 STATIONS_GZIP_BUDGET_BYTES = 1_500_000
-SERVICE_DATE = date(2026, 12, 15)
 NOLLENDORFPLATZ = "de:11000:900056102"
 ALEXANDERPLATZ = "de:11000:900100003"
 QUERY_COUNT = 20
 P95_BUDGET_SECONDS = 2.0
 
+
+def _service_date() -> date | None:
+    """First Tuesday two weeks into the installed timetable, past the holidays."""
+    if not MANIFEST_PATH.is_file():
+        return None
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    earliest = date.fromisoformat(manifest["calendar_min_date"]) + timedelta(days=14)
+    return earliest + timedelta(days=(1 - earliest.weekday()) % 7)
+
+
+SERVICE_DATE = _service_date()
+
 pytestmark = pytest.mark.skipif(
     os.environ.get("BVG_PLANNER_REAL_SNAPSHOT") != "1"
-    or not SNAPSHOT_DIRECTORY.is_dir(),
+    or not SNAPSHOT_DIRECTORY.is_dir()
+    or SERVICE_DATE is None,
     reason="set BVG_PLANNER_REAL_SNAPSHOT=1 with data/gtfs-static/GTFS installed",
 )
 

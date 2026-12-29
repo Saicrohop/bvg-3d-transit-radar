@@ -35,6 +35,8 @@ export default function App() {
   const onDetail = current.screen === 'detail';
   // The one copy of the saved list: both screens read and change it.
   const { favorites, failed, update } = useFavorites();
+  // Kept here because they may arrive after a journey was opened.
+  const [alternatives, setAlternatives] = useState<JourneySearchResponse | null>(null);
   const [returnPlan, setReturnPlan] = useState<ReturnPlan | null>(null);
 
   let draft: JourneyDraft | null = null;
@@ -86,6 +88,8 @@ export default function App() {
         >
           <PlanJourneyScreen
             client={plannerClient}
+            alternatives={alternatives}
+            onAlternatives={setAlternatives}
             onOpenJourney={(item, response, route) => setCurrent({ screen: 'detail', item, response, route })}
             favorites={favorites}
             favoritesFailed={failed}
@@ -98,6 +102,7 @@ export default function App() {
           <JourneyDetailScreen
             item={current.item}
             response={current.response}
+            alternatives={alternatives}
             onBack={() => setCurrent({ screen: 'plan' })}
             draft={draft}
             canSave={favorites !== null}

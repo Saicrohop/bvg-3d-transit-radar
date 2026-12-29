@@ -43,6 +43,9 @@ export const en = {
   mode_other: 'Other',
   transferAt: 'Transfer at {station}',
   ifMissed: 'If you miss it: {lines} at {departure}, arrives {arrival}',
+  ifMissedConnection: 'If you miss the {line}: {lines} at {departure}, arrives {arrival}',
+  ifMissedNothing: 'If you miss the {line}: no good connection found after it',
+  otherWays: 'Other ways, by other lines',
   ifMissedLater:
     'If you miss it: {lines} at {departure}, arrives {arrival} ({minutes} min later)',
   scheduledGap: 'scheduled gap {minutes} min',

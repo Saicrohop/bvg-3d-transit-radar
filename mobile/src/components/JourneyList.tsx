@@ -22,6 +22,8 @@ export type JourneyItem = (
 
 export type JourneyListProps = {
   response: JourneySearchResponse;
+  /** The same search with its other ways, which come later. */
+  alternatives?: JourneySearchResponse | null;
   /** The station that was searched from. */
   origin: Station;
   now: Date;
@@ -87,6 +89,11 @@ export function transferSuggestions(response: JourneySearchResponse): TransferSu
   return [response.transfer_suggestion, ...(response.later_transfer_suggestions ?? [])]
     .filter((suggestion) => suggestion !== null)
     .filter((suggestion) => suggestion.legs.length > 1);
+}
+
+/** The journeys by other lines, once the alternatives are there. */
+export function otherWays(alternatives: JourneySearchResponse | null): TransferSuggestion[] {
+  return (alternatives?.other_ways ?? []).filter((way) => way.legs.length > 1);
 }
 
 function countdownText(c: Countdown, t: Translator): string | null {
@@ -165,7 +172,7 @@ function Card(p: CardProps) {
   );
 }
 
-export function JourneyList({ response, origin, now, searchedServiceDate, searchedDepartureAfter, onOpen }: JourneyListProps) {
+export function JourneyList({ response, alternatives = null, origin, now, searchedServiceDate, searchedDepartureAfter, onOpen }: JourneyListProps) {
   const { t } = useI18n();
   const chip = (name: string | null, mode: TransitMode, color: string | null) => ({
     name: lineLabel(name, mode, t),
@@ -194,6 +201,15 @@ export function JourneyList({ response, origin, now, searchedServiceDate, search
     />
   );
 
+  const ways = otherWays(alternatives);
+  const waysSection =
+    ways.length > 0 ? (
+      <>
+        <Text style={styles.heading} accessibilityRole="header">{t('otherWays')}</Text>
+        {ways.map(suggestionCard)}
+      </>
+    ) : null;
+
   if (direct.length === 0) {
     return (
       <View style={styles.list}>
@@ -201,6 +217,7 @@ export function JourneyList({ response, origin, now, searchedServiceDate, search
           <>
             <Text style={styles.heading}>{t('noDirectButTransfer')}</Text>
             {suggestions.map(suggestionCard)}
+            {waysSection}
           </>
         ) : (
           <Text style={styles.message}>{t('noJourneys', { time: searchedDepartureAfter.slice(0, 5) })}</Text>
@@ -236,6 +253,7 @@ export function JourneyList({ response, origin, now, searchedServiceDate, search
           {suggestionCard(suggestions[0])}
         </>
       ) : null}
+      {waysSection}
     </View>
   );
 }

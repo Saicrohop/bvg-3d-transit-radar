@@ -116,6 +116,45 @@ describe('PlannerClient', () => {
     }
   })
 
+  const respondWith = (payload: unknown) => vi.fn(async () => (
+    { ok: true, status: 200, json: async () => payload } as Response
+  ))
+
+  it('asks for the alternatives with the same search', async () => {
+    const transport = respondWith({ ...directJourneyFixture, other_ways: [twoLegSuggestionFixture] })
+
+    await expect(new PlannerClient({ transport }).planAlternatives(STATION_REQUEST))
+      .resolves.toMatchObject({ other_ways: [twoLegSuggestionFixture] })
+    expect(transport).toHaveBeenCalledWith(
+      'http://127.0.0.1:8012/api/planner/journeys',
+      expect.objectContaining({ body: JSON.stringify({ ...STATION_REQUEST, include_alternatives: true }) }),
+    )
+  })
+
+  it('checks the other ways and what follows a missed connection', async () => {
+    const after = {
+      service_date: '2026-11-03', departure_time: '08:20:00', arrival_time: '08:30:00',
+      from_stop_id: 'a', from_stop_name: 'A', from_platform_code: null,
+      lines: [{ route_short_name: 'S2', route_mode: 's_bahn', route_color: null }],
+    }
+    const [transfer] = twoLegSuggestionFixture.transfers
+    const ways = (missed: unknown) => new PlannerClient({
+      transport: respondWith({
+        ...directJourneyFixture,
+        other_ways: [{ ...twoLegSuggestionFixture, transfers: [{ ...transfer, if_missed: missed }] }],
+      }),
+    }).planAlternatives(STATION_REQUEST)
+
+    await expect(ways(after)).resolves.toBeTruthy()
+    await expect(ways(null)).resolves.toBeTruthy()
+    for (const bad of [
+      'S2', { ...after, arrival_time: 830 }, { ...after, lines: null }, { ...after, lines: [] },
+      { ...after, lines: [{ ...after.lines[0], route_mode: 'boat' }] },
+    ]) {
+      await expect(ways(bad)).rejects.toMatchObject({ code: 'invalid_response' })
+    }
+  })
+
   describe('agency and direction of a line', () => {
     const journey = directJourneyFixture.direct_journeys[0]
     const leg = twoLegSuggestionFixture.legs[0]

@@ -79,11 +79,13 @@ function renderList(
   searchedDepartureAfter = '21:45:00',
   searchedServiceDate = '2026-12-11',
   origin: Station = { station_id: 'a', name: 'A', child_stop_ids: [], lines: [] },
+  alternatives: JourneySearchResponse | null = null,
 ) {
   render(
     <I18nProvider locale={locale}>
       <JourneyList
         response={r}
+        alternatives={alternatives}
         origin={origin}
         now={now}
         searchedServiceDate={searchedServiceDate}
@@ -182,6 +184,21 @@ describe('JourneyList', () => {
     expect(screen.getAllByRole('button')).toHaveLength(2);
     fireEvent.press(screen.getByRole('button', { name: /U2, S1, 21:58 → 22:14/ }));
     expect(onOpen).toHaveBeenCalledWith({ kind: 'transfer', suggestion: second, searchedServiceDate: '2026-12-11' });
+  });
+
+  it.each([
+    ['next to journeys with a transfer', { direct_journeys: [], transfer_suggestion: suggestion(['U2', 'U6']) }],
+    ['next to direct journeys', {}],
+  ])('lists the other ways apart, %s', (_, found) => {
+    const way = { ...suggestion(['U3', 'U5']), arrival_time: '22:47:00' };
+    const r = response(found);
+    const onOpen = jest.fn();
+    renderList(r, onOpen, 'en', NOW, '21:45:00', '2026-12-11', undefined, { ...r, other_ways: [way, suggestion(['M19'])] });
+
+    expect(screen.getByRole('header', { name: 'Other ways, by other lines' })).toBeTruthy();
+    expect(screen.queryByText('M19')).toBeNull();
+    fireEvent.press(screen.getByRole('button', { name: /^U3, U5/ }));
+    expect(onOpen).toHaveBeenCalledWith({ kind: 'transfer', suggestion: way, searchedServiceDate: '2026-12-11' });
   });
 
   it('empty with nothing names the 4-hour transfer window without claiming there is no route', () => {

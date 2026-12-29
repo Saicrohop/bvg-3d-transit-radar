@@ -38,6 +38,8 @@ const stationsResponse: StationListResponse = {
 };
 
 const noFavorites = {
+  alternatives: null,
+  onAlternatives: jest.fn(),
   favorites: null,
   favoritesFailed: false,
   updateFavorites: jest.fn(),
@@ -59,6 +61,7 @@ function setup() {
   const client = {
     getStations: jest.fn().mockResolvedValue(stationsResponse),
     planStationJourneys: jest.fn().mockResolvedValue(directJourneyFixture),
+    planAlternatives: jest.fn().mockResolvedValue(directJourneyFixture),
   };
   const onOpenJourney = jest.fn();
   render(
@@ -91,7 +94,7 @@ async function chooseRoute(origin = NOLLENDORF, destination = ALEXANDER) {
 const PLANNER_UNAVAILABLE = 'The local planner is unavailable. Is it running on the computer and connected over USB?';
 const SEARCH_FAILED = 'The planner could not answer this search. Try again.';
 
-function renderWithClient(client: { getStations: jest.Mock; planStationJourneys: jest.Mock }) {
+function renderWithClient(client: { getStations: jest.Mock; planStationJourneys: jest.Mock; planAlternatives: jest.Mock }) {
   render(
     <I18nProvider locale="en">
       <PlanJourneyScreen client={client} onOpenJourney={jest.fn()} {...noFavorites} />
@@ -104,6 +107,69 @@ function findButton() {
 }
 
 describe('PlanJourneyScreen', () => {
+  describe('alternatives', () => {
+    const onAlternatives = jest.fn();
+    const renderSearch = (client: { getStations: jest.Mock; planStationJourneys: jest.Mock; planAlternatives: jest.Mock }) =>
+      render(
+        <I18nProvider locale="en">
+          <PlanJourneyScreen client={client} onOpenJourney={jest.fn()} {...noFavorites} onAlternatives={onAlternatives} />
+        </I18nProvider>,
+      );
+    const clientWith = (planAlternatives: jest.Mock, found: unknown = directJourneyFixture) => ({
+      getStations: jest.fn().mockResolvedValue(stationsResponse),
+      planStationJourneys: jest.fn().mockResolvedValue(found),
+      planAlternatives,
+    });
+    const search = async () => {
+      fireEvent.press(findButton());
+      await act(async () => {});
+    };
+
+    it('asks for them after the journeys, with the same search', async () => {
+      const slow = deferred<typeof directJourneyFixture>();
+      const client = clientWith(jest.fn().mockReturnValue(slow.promise));
+      renderSearch(client);
+      await chooseRoute();
+      onAlternatives.mockClear();
+      await search();
+
+      expect(screen.getByText('Direct journeys')).toBeTruthy();
+      expect(client.planAlternatives.mock.calls).toEqual(client.planStationJourneys.mock.calls);
+      expect(onAlternatives.mock.calls).toEqual([[null]]);
+      const full = { ...directJourneyFixture, other_ways: [] };
+      await act(async () => slow.resolve(full));
+      expect(onAlternatives).toHaveBeenLastCalledWith(full);
+    });
+
+    it('drops those of an earlier search', async () => {
+      const slow = deferred<typeof directJourneyFixture>();
+      renderSearch(clientWith(jest.fn().mockReturnValue(slow.promise)));
+      await chooseRoute();
+      await search();
+      await search();
+      onAlternatives.mockClear();
+      // Only the second search is still wanted; a change of the form drops that one too.
+      fireEvent.press(screen.getByRole('button', { name: 'Swap origin and destination' }));
+      await act(async () => slow.resolve(directJourneyFixture));
+      expect(onAlternatives.mock.calls).toEqual([[null]]);
+    });
+
+    it('keeps the journeys when they fail, and does not ask without a journey', async () => {
+      renderSearch(clientWith(jest.fn().mockRejectedValue(new PlannerApiError('request_failed', 'no', 422))));
+      await chooseRoute();
+      await search();
+      expect(screen.getByText('Direct journeys')).toBeTruthy();
+      expect(screen.queryByText(SEARCH_FAILED)).toBeNull();
+      screen.unmount();
+
+      const client = clientWith(jest.fn(), { ...directJourneyFixture, direct_journeys: [], transfer_suggestion: null });
+      renderSearch(client);
+      await chooseRoute();
+      await search();
+      expect(client.planAlternatives).not.toHaveBeenCalled();
+    });
+  });
+
   beforeEach(() => {
     jest.useFakeTimers({ now: IN_COVERAGE_NOW });
   });
@@ -256,6 +322,7 @@ describe('PlanJourneyScreen', () => {
         .mockRejectedValueOnce(new PlannerApiError('network_unavailable', 'offline', 0))
         .mockResolvedValueOnce(stationsResponse),
       planStationJourneys: jest.fn(),
+      planAlternatives: jest.fn(),
     };
     render(
       <I18nProvider locale="en">
@@ -360,6 +427,7 @@ describe('PlanJourneyScreen', () => {
         .mockRejectedValueOnce(new PlannerApiError('network_unavailable', 'offline', 0))
         .mockResolvedValueOnce(stationsResponse),
       planStationJourneys: jest.fn(),
+      planAlternatives: jest.fn(),
     };
     renderWithClient(client);
 
@@ -380,6 +448,7 @@ describe('PlanJourneyScreen', () => {
         .mockRejectedValueOnce(offline)
         .mockResolvedValueOnce(stationsResponse),
       planStationJourneys: jest.fn(),
+      planAlternatives: jest.fn(),
     };
     renderWithClient(client);
     expect(await screen.findByText(PLANNER_UNAVAILABLE)).toBeTruthy();
@@ -408,6 +477,7 @@ describe('PlanJourneyScreen', () => {
     const client = {
       getStations: jest.fn().mockRejectedValue(new PlannerApiError('network_unavailable', 'offline', 0)),
       planStationJourneys: jest.fn(),
+      planAlternatives: jest.fn(),
     };
     renderWithClient(client);
     expect(await screen.findByText(PLANNER_UNAVAILABLE)).toBeTruthy();
@@ -519,11 +589,14 @@ describe('PlanJourneyScreen saved stations', () => {
     const client = {
       getStations: jest.fn().mockResolvedValue({ ...stationsResponse, stations }),
       planStationJourneys: jest.fn().mockResolvedValue(directJourneyFixture),
+      planAlternatives: jest.fn(),
     };
     function Stored() {
       const { favorites, failed, update } = useFavorites();
       return (
         <PlanJourneyScreen
+          alternatives={null}
+          onAlternatives={jest.fn()}
           client={client}
           onOpenJourney={jest.fn()}
           favorites={favorites}
@@ -597,7 +670,7 @@ describe('PlanJourneyScreen saved stations', () => {
   });
 
   it('takes the star failure away after any later save, also one made elsewhere', async () => {
-    const client = { getStations: jest.fn().mockResolvedValue(stationsResponse), planStationJourneys: jest.fn() };
+    const client = { getStations: jest.fn().mockResolvedValue(stationsResponse), planStationJourneys: jest.fn(), planAlternatives: jest.fn() };
     let store!: ReturnType<typeof useFavorites>['update'];
     function Stored() {
       const { favorites, failed, update } = useFavorites();
@@ -666,18 +739,21 @@ const RETURN: ReturnPlan = {
 };
 const HINT = 'Now choose the return journey. You can change the time.';
 
-type Client = { getStations: jest.Mock; planStationJourneys: jest.Mock };
+type Client = { getStations: jest.Mock; planStationJourneys: jest.Mock; planAlternatives: jest.Mock };
 
 /** The screen with the real favourites and a return plan that the test controls. */
 function renderPlanner({ returnPlan = null as ReturnPlan | null, locale = 'en' as Locale, strict = false, client = {
   getStations: jest.fn().mockResolvedValue(stationsResponse),
   planStationJourneys: jest.fn().mockResolvedValue(directJourneyFixture),
+  planAlternatives: jest.fn(),
 } as Client } = {}) {
   const onReturnEnd = jest.fn();
   function Stored({ plan }: { plan: ReturnPlan | null }) {
     const { favorites, failed, update } = useFavorites();
     return (
       <PlanJourneyScreen
+        alternatives={null}
+        onAlternatives={jest.fn()}
         client={client}
         onOpenJourney={jest.fn()}
         favorites={favorites}
@@ -787,7 +863,7 @@ describe('PlanJourneyScreen saved journeys', () => {
 
   it('cannot open while the station list is loading', async () => {
     await seed();
-    const client = { getStations: jest.fn().mockReturnValue(new Promise(() => {})), planStationJourneys: jest.fn() };
+    const client = { getStations: jest.fn().mockReturnValue(new Promise(() => {})), planStationJourneys: jest.fn(), planAlternatives: jest.fn() };
     renderPlanner({ client });
 
     const open = await screen.findByRole('button', { name: OPEN });

@@ -46,7 +46,10 @@ function deferred<T>() {
 }
 
 function setup({ stations = {} as Partial<Stations>, locale = 'en' as Locale } = {}) {
-  const client = { planStationJourneys: vi.fn<Plan>().mockResolvedValue(directJourneyFixture) }
+  const client = {
+    planStationJourneys: vi.fn<Plan>().mockResolvedValue(directJourneyFixture),
+    planAlternatives: vi.fn<Plan>().mockResolvedValue(directJourneyFixture),
+  }
   const state: Stations = { list: stationList(), error: null, reload: vi.fn(), ...stations }
   const view = (next: Stations, active: boolean) => (
     <I18nProvider locale={locale}>
@@ -285,15 +288,71 @@ describe('PlanView', () => {
     }
   })
 
+  it('shows the journeys at once and adds the alternatives when they arrive', async () => {
+    const { client } = setup()
+    const found = {
+      ...directJourneyFixture, direct_journeys: [], transfer_suggestion: twoLegSuggestionFixture,
+    }
+    const slow = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockResolvedValue(found)
+    client.planAlternatives.mockReturnValue(slow.promise)
+    chooseRoute()
+    await search()
+
+    const [request, signal] = client.planStationJourneys.mock.calls[0]
+    expect(client.planAlternatives).toHaveBeenCalledExactlyOnceWith(request, signal)
+    expect(screen.queryByText(/^If you miss the/)).toBeNull()
+    expect(screen.queryByText('Other ways, by other lines')).toBeNull()
+
+    const [transfer] = twoLegSuggestionFixture.transfers
+    slow.resolve({
+      ...found,
+      transfer_suggestion: { ...twoLegSuggestionFixture, transfers: [{ ...transfer, if_missed: null }] },
+      other_ways: [{ ...twoLegSuggestionFixture, legs: twoLegSuggestionFixture.legs.map((leg) => ({ ...leg, trip_id: `other-${leg.trip_id}` })) }],
+    })
+    await settle()
+    expect(screen.getByText(/^If you miss the .*no good connection found after it$/)).toBeTruthy()
+    expect(screen.getByText('Other ways, by other lines')).toBeTruthy()
+  })
+
+  it('keeps the journeys when the alternatives fail, and does not ask for them without a journey', async () => {
+    const { client } = setup()
+    client.planAlternatives.mockRejectedValue(new PlannerApiError('request_failed', 'no', 422))
+    chooseRoute()
+    await search()
+    expect(card()).toBeTruthy()
+    expect(screen.queryByText(FAILED)).toBeNull()
+
+    client.planAlternatives.mockClear()
+    client.planStationJourneys.mockResolvedValue({ ...directJourneyFixture, direct_journeys: [], transfer_suggestion: null })
+    await search()
+    expect(client.planAlternatives).not.toHaveBeenCalled()
+  })
+
+  it('ignores alternatives of an earlier search', async () => {
+    const { client } = setup()
+    const slow = deferred<JourneySearchResponse>()
+    client.planAlternatives.mockReturnValueOnce(slow.promise)
+    chooseRoute()
+    await search()
+    await search()
+    slow.resolve({ ...directJourneyFixture, other_ways: [twoLegSuggestionFixture] })
+    await settle()
+    expect(card()).toBeTruthy()
+    expect(screen.queryByText('Other ways, by other lines')).toBeNull()
+  })
+
   it('says what comes next if the open journey is missed, and nothing for the last one', async () => {
     const { client } = setup()
     const later = { ...twoLegSuggestionFixture, departure_time: '08:07:00', arrival_time: '08:25:00' }
-    client.planStationJourneys.mockResolvedValueOnce({
+    const found = {
       ...directJourneyFixture,
       direct_journeys: [],
       transfer_suggestion: twoLegSuggestionFixture,
       later_transfer_suggestions: [{ ...later, legs: later.legs.map((leg) => ({ ...leg, trip_id: `${leg.trip_id}-b` })) }],
-    })
+    }
+    client.planStationJourneys.mockResolvedValueOnce(found)
+    client.planAlternatives.mockResolvedValueOnce(found)
     chooseRoute()
     await search()
     expect(screen.getByText('If you miss it: U2 + S1 at 08:07, arrives 08:25 (5 min later)')).toBeTruthy()

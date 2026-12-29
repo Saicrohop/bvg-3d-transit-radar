@@ -79,6 +79,9 @@ export const de: Record<MessageKey, string> = {
   pathwayWalk: 'Fußweg etwa {minutes} Min. (Fahrplandaten)',
   transferAt: 'Umstieg in {station}',
   ifMissed: 'Falls du diese Verbindung verpasst: {lines} um {departure}, Ankunft {arrival}',
+  ifMissedConnection: 'Falls du {line} verpasst: {lines} um {departure}, Ankunft {arrival}',
+  ifMissedNothing: 'Falls du {line} verpasst: danach keine gute Verbindung gefunden',
+  otherWays: 'Andere Wege mit anderen Linien',
   ifMissedLater:
     'Falls du diese Verbindung verpasst: {lines} um {departure}, Ankunft {arrival} ({minutes} Min. später)',
   scheduledGap: 'geplante Wartezeit {minutes} Min.',

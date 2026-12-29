@@ -245,7 +245,8 @@ describe('Site areas', () => {
     openArea('Plan a journey')
 
     expect(await journeyCard()).toBeTruthy()
-    expect(requests('/api/planner/journeys')).toHaveLength(1)
+    // The search and, once it has answered, its alternatives.
+    expect(requests('/api/planner/journeys')).toHaveLength(2)
     expect(vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/journeys'))?.[1]?.signal?.aborted).toBe(false)
     expect(requests('/api/planner/stations')).toHaveLength(1)
   })

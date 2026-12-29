@@ -1819,3 +1819,112 @@ def test_next_journeys_stay_inside_the_arrival_window(tmp_path: Path) -> None:
     )
 
     assert _next_journeys(planner, destination="S2") == [("11:00", "12:00", ["R1-0"])]
+
+
+def _missed(
+    planner: LocalGtfsSchedulePlanner, departure_time: str, most_legs: int = 3
+) -> tuple[str, str, list[str]] | None:
+    journey = planner.find_journey_after_missed_connection(
+        stop_id="S2",
+        missed_departure_time=f"{departure_time}:00",
+        destination_stop_ids=("S3",),
+        service_date=SERVICE_DATE,
+        most_legs=most_legs,
+    )
+    if journey is None:
+        return None
+    return journey.departure_time[:5], journey.arrival_time[:5], [leg.trip_id for leg in journey.legs]
+
+
+def test_after_a_missed_connection_the_earliest_arrival_from_there_is_given(
+    tmp_path: Path,
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R2": [[("S2", "08:10"), ("S3", "08:20")], [("S2", "08:15"), ("S3", "08:50")]],
+            # Another line that leaves later and is there sooner.
+            "R3": [[("S2", "08:25"), ("S3", "08:30")]],
+        },
+        [],
+    )
+
+    assert _missed(planner, "08:10") == ("08:25", "08:30", ["R3-0"])
+    assert _missed(planner, "08:25") is None
+
+
+def test_after_a_missed_connection_another_platform_takes_the_time_to_walk_there(
+    tmp_path: Path,
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R2": [[("S2", "08:10"), ("S3", "08:20")], [("S2", "08:40"), ("S3", "08:50")]],
+            "R4": [[("S4", "08:12"), ("S3", "08:14")], [("S4", "08:16"), ("S3", "08:18")]],
+        },
+        [_transfer_row("S2", "S4", 2, 300)],
+    )
+
+    assert _missed(planner, "08:10") == ("08:16", "08:18", ["R4-1"])
+
+
+def test_after_a_missed_connection_only_so_many_rides_are_taken(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S2", "08:11"), ("S4", "08:15")]],
+            "R2": [[("S4", "08:20"), ("S3", "08:25")]],
+            "R3": [[("S2", "08:30"), ("S3", "08:40")]],
+        },
+        [_transfer_row("S4", "S4", 2, 60)],
+    )
+
+    assert _missed(planner, "08:10", most_legs=2) == ("08:11", "08:25", ["R1-0", "R2-0"])
+    assert _missed(planner, "08:10", most_legs=1) == ("08:30", "08:40", ["R3-0"])
+
+
+def _other_ways(planner: LocalGtfsSchedulePlanner) -> list[tuple[str, str, list[str]]]:
+    search = {
+        "origin_stop_ids": ("S1",),
+        "destination_stop_ids": ("S3",),
+        "service_date": SERVICE_DATE,
+        "departure_after": "08:00:00",
+    }
+    best = planner.find_earliest_journey_between(**search)
+    assert best is not None
+    return [
+        (journey.departure_time[:5], journey.arrival_time[:5], [leg.trip_id for leg in journey.legs])
+        for journey in planner.find_other_ways_between(**search, best=best)
+    ]
+
+
+def test_other_ways_use_no_line_that_covers_the_same_part(tmp_path: Path) -> None:
+    lines = {
+        "R1": [[("S1", "08:00"), ("S2", "08:05")]],
+        "R2": [[("S2", "08:10"), ("S3", "08:20")]],
+        # Covers S2 -> S3 too, so it is not another way.
+        "R3": [[("S2", "08:12"), ("S3", "08:22")]],
+        "R4": [[("S1", "08:02"), ("S4", "08:10")]],
+        "R5": [[("S4", "08:15"), ("S3", "08:30")]],
+    }
+    changes = [_transfer_row("S2", "S2", 2, 120), _transfer_row("S4", "S4", 2, 120)]
+
+    planner = _write_lines(tmp_path / "GTFS", lines, changes)
+    # Avoiding the first line or the second one leads to the same journey: given once.
+    assert _other_ways(planner) == [("08:02", "08:30", ["R4-0", "R5-0"])]
+
+
+def test_other_ways_that_arrive_much_later_are_left_out(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:00"), ("S2", "08:05")]],
+            "R2": [[("S2", "08:10"), ("S3", "08:20")]],
+            "R4": [[("S1", "08:02"), ("S4", "08:10")]],
+            # 08:20 plus 15 minutes is the latest for a journey of 20 minutes.
+            "R5": [[("S4", "08:15"), ("S3", "08:36")]],
+        },
+        [_transfer_row("S2", "S2", 2, 120), _transfer_row("S4", "S4", 2, 120)],
+    )
+
+    assert _other_ways(planner) == []

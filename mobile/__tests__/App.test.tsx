@@ -112,7 +112,8 @@ describe('Expo application entry', () => {
     expect(screen.queryByRole('button', { name: t('back') })).toBeNull();
     expect(screen.getByText(t('directJourneys'))).toBeTruthy();
     expect(screen.getByText('U Nollendorfplatz (Berlin)')).toBeTruthy();
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    // Stations, the search and its alternatives: going back asks for nothing again.
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
 
     unmount();
     expect(backHandlers).toHaveLength(0);
@@ -280,9 +281,11 @@ describe('Expo application entry, the way back', () => {
   beforeEach(async () => {
     await AsyncStorage.clear();
     responses = [];
-    fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith('/api/planner/stations')) return jsonResponse(stationsResponse);
+      // The alternatives of a search do not use up the answer of the next search.
+      if (String(init?.body).includes('include_alternatives')) return jsonResponse(directJourneyFixture);
       return jsonResponse(responses.shift() ?? directJourneyFixture);
     });
   });

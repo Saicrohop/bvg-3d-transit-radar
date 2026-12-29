@@ -3,11 +3,12 @@ import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 're
 import { useI18n } from '../i18n'
 import { MapErrorBoundary } from '../ui/LazyRadarMap'
 import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
-import type { JourneyItem } from './journeyFormat'
+import { withMissedConnections, type JourneyItem } from './journeyFormat'
 import { missedText } from './journeyText'
 import './planner.css'
 import { journeyItemToMapLegs, routeBounds } from './routeGeoJson'
 import { StopTimeline } from './StopTimeline'
+import type { JourneySearchResponse } from './types'
 
 /** A new lazy component per attempt: React keeps a rejected one rejected. */
 const loadJourneyMap = () =>
@@ -23,10 +24,12 @@ function MapLoadFailed({ onShown }: { onShown: () => void }) {
  * The chosen journey: its stops and, while the planner is shown, its map. Stays
  * mounted without a journey so that "Hide map" is remembered.
  */
-export function JourneyDetail({ item, next = null, active, children }: {
+export function JourneyDetail({ item, next = null, alternatives = null, active, children }: {
   item: JourneyItem | null
   /** What to take if `item` is missed, when the search found something. */
   next?: JourneyItem | null
+  /** The search with what to take after a missed connection, which comes later. */
+  alternatives?: JourneySearchResponse | null
   active: boolean
   /** The other actions on the journey, beside "Hide map". */
   children?: ReactNode
@@ -79,7 +82,8 @@ export function JourneyDetail({ item, next = null, active, children }: {
       {item ? (
         <div className="planner-journey-stops">
           {next && <p className="planner-missed">{missedText(item, next, t)}</p>}
-          <StopTimeline item={item} />
+          {/* Only the stops: the map stays as it is when the alternatives arrive. */}
+          <StopTimeline item={withMissedConnections(item, alternatives)} />
         </div>
       ) : (
         <p className="planner-message">{t('chooseJourney')}</p>

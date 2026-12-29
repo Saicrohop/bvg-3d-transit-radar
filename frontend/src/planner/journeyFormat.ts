@@ -63,6 +63,20 @@ export function transferSuggestions(response: JourneySearchResponse): TransferSu
     .filter((suggestion) => suggestion.legs.length > 1)
 }
 
+/** The journeys by other lines, once the alternatives are there. */
+export function otherWays(alternatives: JourneySearchResponse | null): TransferSuggestion[] {
+  return (alternatives?.other_ways ?? []).filter((way) => way.legs.length > 1)
+}
+
+/** The same journey with what to take after each missed connection, once that is known. */
+export function withMissedConnections(item: JourneyItem, alternatives: JourneySearchResponse | null): JourneyItem {
+  if (item.kind === 'direct' || !alternatives) return item
+  const rides = ({ service_date, legs }: TransferSuggestion) =>
+    [service_date, ...legs.map((leg) => `${leg.trip_id}-${leg.departure_time}`)].join()
+  const suggestion = transferSuggestions(alternatives).find((one) => rides(one) === rides(item.suggestion))
+  return suggestion ? { ...item, suggestion } : item
+}
+
 /** The first card of the results; null without a journey. */
 export function firstJourney(response: JourneySearchResponse, searchedServiceDate: string): JourneyItem | null {
   const [journey] = sortDirect(response.direct_journeys)
@@ -86,7 +100,7 @@ export function nextJourney(response: JourneySearchResponse, item: JourneyItem, 
   const { searchedServiceDate } = item
   const found: JourneyItem[] = [
     ...response.direct_journeys.map((journey) => ({ kind: 'direct' as const, journey, searchedServiceDate })),
-    ...transferSuggestions(response).map((suggestion) => (
+    ...[...transferSuggestions(response), ...otherWays(response)].map((suggestion) => (
       { kind: 'transfer' as const, suggestion, searchedServiceDate }
     )),
   ]

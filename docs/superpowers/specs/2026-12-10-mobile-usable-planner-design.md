@@ -211,6 +211,8 @@ de navegação fica com o builder, preferindo o mínimo de dependências nativas
   Sem ponto "você está aqui", sem botão de localização, sem permissão.
 - **Se perder esta viagem** (pedido do usuário em 2026-12-29): acima das paradas, o próximo
   transporte entre os resultados já achados, com a mesma regra do site.
+- **Se perder a conexão** e **outros caminhos, por outras linhas** (pedidos do usuário em
+  2026-12-29): na caixa da troca e abaixo dos resultados, com as mesmas regras do site.
 - **Linha do tempo** (metade inferior, rolável): cada parada da perna com horário
   programado; trocas mostram plataforma de chegada/saída e o tempo programado de troca
   (`scheduled_gap_seconds`), e o tempo de pathway só quando o GTFS fornece, sem afirmar

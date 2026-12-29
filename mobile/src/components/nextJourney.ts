@@ -1,8 +1,15 @@
-// What to take if a journey is missed; the same rules as the site's journeyFormat.ts and journeyText.ts.
+// What to take if a journey or one of its connections is missed; the same rules as the site's journeyFormat.ts and journeyText.ts.
 import type { Translator } from '../i18n';
 import { departureCountdown, gtfsTimeToEpochMs } from '../time/berlinTime';
-import type { JourneySearchResponse } from '../types/planner';
-import { formatGtfsTime, lineLabel, transferSuggestions, type JourneyItem } from './JourneyList';
+import type { JourneySearchResponse, ScheduledTransfer, TransferSuggestion } from '../types/planner';
+import {
+  formatGtfsTime,
+  lineLabel,
+  otherWays,
+  platformLabel,
+  transferSuggestions,
+  type JourneyItem,
+} from './JourneyList';
 
 type JourneyTimes = { service_date: string; departure_time: string; arrival_time: string };
 
@@ -26,7 +33,7 @@ export function nextJourney(response: JourneySearchResponse, item: JourneyItem, 
   const { searchedServiceDate } = item;
   const found: JourneyItem[] = [
     ...response.direct_journeys.map((journey) => ({ kind: 'direct' as const, journey, searchedServiceDate })),
-    ...transferSuggestions(response).map((suggestion) => ({
+    ...[...transferSuggestions(response), ...otherWays(response)].map((suggestion) => ({
       kind: 'transfer' as const,
       suggestion,
       searchedServiceDate,
@@ -50,4 +57,34 @@ export function missedText(item: JourneyItem, next: JourneyItem, t: Translator):
     arrival: formatGtfsTime(arrival_time, service_date, next.searchedServiceDate),
     minutes,
   });
+}
+
+/** The same journey with what to take after each missed connection, once that is known. */
+export function withMissedConnections(item: JourneyItem, alternatives: JourneySearchResponse | null): JourneyItem {
+  if (item.kind === 'direct' || !alternatives) return item;
+  const rides = ({ service_date, legs }: TransferSuggestion) =>
+    [service_date, ...legs.map((leg) => `${leg.trip_id}-${leg.departure_time}`)].join();
+  const suggestion = transferSuggestions(alternatives).find((one) => rides(one) === rides(item.suggestion));
+  return suggestion ? { ...item, suggestion } : item;
+}
+
+/** "If you miss the S25: S2 at 20:14, arrives 20:15 · from another stop"; null while it is not known. */
+export function missedConnectionText(
+  transfer: ScheduledTransfer,
+  line: string,
+  searchedServiceDate: string | undefined,
+  t: Translator,
+): string | null {
+  const after = transfer.if_missed;
+  if (after === undefined) return null;
+  if (after === null) return t('ifMissedNothing', { line });
+  const text = t('ifMissedConnection', {
+    line,
+    lines: after.lines.map((one) => lineLabel(one.route_short_name, one.route_mode, t)).join(' + '),
+    departure: formatGtfsTime(after.departure_time, after.service_date, searchedServiceDate),
+    arrival: formatGtfsTime(after.arrival_time, after.service_date, searchedServiceDate),
+  });
+  if (after.from_stop_id === transfer.to_stop_id) return text;
+  const stop = after.from_stop_name === transfer.to_stop_name ? null : t('leavesFrom', { stop: after.from_stop_name });
+  return [text, stop, platformLabel(after.from_platform_code, after.lines[0].route_mode, t)].filter(Boolean).join(' · ');
 }

@@ -49,6 +49,17 @@ export interface StationJourneySearchRequest {
   direct_limit: number;
 }
 
+/** How to go on from a platform whose trip has just left. */
+export interface AfterMissedConnection {
+  service_date: string;
+  departure_time: string;
+  arrival_time: string;
+  from_stop_id: string;
+  from_stop_name: string;
+  from_platform_code: string | null;
+  lines: { route_short_name: string | null; route_mode: TransitMode; route_color: string | null }[];
+}
+
 export interface ScheduledJourney {
   trip_id: string;
   route_id: string;
@@ -105,6 +116,8 @@ export interface ScheduledTransfer {
   pathway_stop_ids: string[];
   pathway_ids: string[];
   pathway_modes: number[];
+  /** Only with the alternatives; null when no good way to go on was found. */
+  if_missed?: AfterMissedConnection | null;
 }
 
 export interface TransferSuggestion {
@@ -128,6 +141,8 @@ export interface JourneySearchResponse {
   transfer_suggestion: TransferSuggestion | null;
   /** The next ones after it, when there is no direct journey. Absent from an older service. */
   later_transfer_suggestions?: TransferSuggestion[];
+  /** Journeys by other lines, a little slower. Only with the alternatives. */
+  other_ways?: TransferSuggestion[];
 }
 
 export interface PlannerErrorEnvelope {

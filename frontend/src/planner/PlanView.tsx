@@ -84,7 +84,7 @@ function formatDay(instant: Date, locale: Locale, timeZone: string): string {
 }
 
 export function PlanView({ client, stations, active, ref }: {
-  client: Pick<PlannerClient, 'planStationJourneys'>
+  client: Pick<PlannerClient, 'planStationJourneys' | 'planAlternatives'>
   stations: ReturnType<typeof useStations>
   /** False while another area of the site is shown; a running search carries on. */
   active: boolean
@@ -106,6 +106,8 @@ export function PlanView({ client, stations, active, ref }: {
   const [searching, setSearching] = useState<AbortController | null>(null)
   const [slow, setSlow] = useState(false)
   const [result, setResult] = useState<SearchResult | null>(null)
+  /** The result again with its alternatives, which take longer to find. */
+  const [alternatives, setAlternatives] = useState<JourneySearchResponse | null>(null)
   const [error, setError] = useState<SearchError | null>(null)
   const [selected, setSelected] = useState<JourneyItem | null>(null)
   const [returning, setReturning] = useState<ReturnTrip | null>(null)
@@ -138,6 +140,7 @@ export function PlanView({ client, stations, active, ref }: {
   const invalidate = () => {
     abortSearch()
     setResult(null)
+    setAlternatives(null)
     setError(null)
     setSelected(null)
   }
@@ -217,6 +220,16 @@ export function PlanView({ client, stations, active, ref }: {
     && !(query.departure.kind === 'now' && todayOutOfCoverage)
   const canSearch = !searching && searchable({ origin, destination, departure })
 
+  /** Without them the journeys found are still good, so a failure is not shown. */
+  const loadAlternatives = async (body: StationJourneySearchRequest, signal: AbortSignal, sequence: number) => {
+    try {
+      const response = await client.planAlternatives(body, signal)
+      if (requestSeq.current === sequence) setAlternatives(response)
+    } catch {
+      // The list and the detail just stay without them.
+    }
+  }
+
   /** Takes what to search for, so that it does not depend on state that has not changed yet. */
   const search = async (query: SearchQuery) => {
     if (!searchable(query)) return
@@ -240,7 +253,9 @@ export function PlanView({ client, stations, active, ref }: {
       if (reveal.current) reveal.current.settled = true
       setResult({ response, origin, serviceDate, departureAfter })
       // Its stops, its map and the way to save it are then in sight without another click.
-      setSelected(firstJourney(response, serviceDate))
+      const first = firstJourney(response, serviceDate)
+      setSelected(first)
+      if (first) void loadAlternatives(body, controller.signal, sequence)
       // The journey came from another schedule than the station list: refresh the list.
       if (response.snapshot.schedule_hash !== list?.snapshot.schedule_hash) reload()
     } catch (caught) {
@@ -474,6 +489,7 @@ export function PlanView({ client, stations, active, ref }: {
             {result && (
               <JourneyList
                 response={result.response}
+                alternatives={alternatives}
                 origin={result.origin}
                 now={now}
                 searchedServiceDate={result.serviceDate}
@@ -497,7 +513,8 @@ export function PlanView({ client, stations, active, ref }: {
         >
           <JourneyDetail
             item={selected}
-            next={selected && result && nextJourney(result.response, selected, now)}
+            next={selected && result && nextJourney(alternatives ?? result.response, selected, now)}
+            alternatives={alternatives}
             active={active}
           >
             <SaveJourney

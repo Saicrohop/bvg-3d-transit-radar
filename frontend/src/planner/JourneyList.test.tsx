@@ -74,7 +74,7 @@ const response = (over: Partial<JourneySearchResponse> = {}): JourneySearchRespo
 })
 
 function renderList(r: JourneySearchResponse, {
-  locale = 'en' as Locale, now = NOW, departureAfter = '21:45:00', selected = null as JourneyItem | null,
+  locale = 'en' as Locale, now = NOW, departureAfter = '21:45:00', alternatives = null as JourneySearchResponse | null, selected = null as JourneyItem | null,
   origin = { station_id: 'a', name: 'A', child_stop_ids: [], lines: [] } as Station,
 } = {}) {
   const onSelect = vi.fn()
@@ -82,6 +82,7 @@ function renderList(r: JourneySearchResponse, {
     <I18nProvider locale={locale}>
       <JourneyList
         response={r}
+        alternatives={alternatives}
         origin={origin}
         now={now}
         searchedServiceDate="2026-12-11"
@@ -242,6 +243,28 @@ describe('JourneyList', () => {
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(
       { kind: 'transfer', suggestion: second, searchedServiceDate: '2026-12-11' },
     )
+  })
+
+  it.each([
+    ['next to journeys with a transfer', { direct_journeys: [], transfer_suggestion: suggestion(['U2', 'U6']) }],
+    ['next to direct journeys', {}],
+  ])('lists the other ways apart, %s', (_, found) => {
+    const way = { ...suggestion(['U3', 'U5']), arrival_time: '22:47:00' }
+    const r = response(found)
+    const { onSelect } = renderList(r, { alternatives: { ...r, other_ways: [way, suggestion(['M19'])] } })
+
+    expect(screen.getAllByRole('heading').at(-1)!.textContent).toBe('Other ways, by other lines')
+    expect(cards()).toHaveLength(2)
+    expect(cards()[1].textContent).toContain('21:50 → 22:47')
+    fireEvent.click(cards()[1])
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'transfer', suggestion: way, searchedServiceDate: '2026-12-11' },
+    )
+  })
+
+  it('has no part for other ways when there are none', () => {
+    renderList(response(), { alternatives: response({ other_ways: [] }) })
+    expect(screen.queryByText('Other ways, by other lines')).toBeNull()
   })
 
   it('names the searched time when there is nothing, without claiming there is no route', () => {

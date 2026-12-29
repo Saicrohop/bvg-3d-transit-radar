@@ -162,6 +162,7 @@
 .planner-transfer p,
 .planner-missed { margin: 0; }
 .planner-missed { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.planner-transfer .planner-missed-connection { margin-top: 4px; color: var(--text); overflow-wrap: anywhere; }
 .planner-transfer p:first-child { font-size: 14px; font-weight: 700; color: var(--text); }
 
 .planner-journey { display: flex; flex-direction: column; gap: 12px; }

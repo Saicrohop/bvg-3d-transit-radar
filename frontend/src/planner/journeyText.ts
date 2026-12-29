@@ -2,7 +2,7 @@
 import { countText, type Locale, type MessageKey, type Translator } from '../i18n'
 import { gtfsTimeToEpochMs, type Countdown } from './berlinTime'
 import { displayedMinutes, formatGtfsTime, timesOf, timelineOf, type JourneyItem } from './journeyFormat'
-import type { ScheduledTransfer, TransitMode } from './types'
+import type { AfterMissedConnection, ScheduledTransfer, TransitMode } from './types'
 
 const MODE_LABEL_KEYS: Record<TransitMode, MessageKey> = {
   u_bahn: 'mode_u_bahn',
@@ -59,6 +59,24 @@ export function missedText(item: JourneyItem, next: JourneyItem, t: Translator):
     arrival: formatGtfsTime(arrival_time, service_date, next.searchedServiceDate),
     minutes,
   })
+}
+
+/** "If you miss the S25: S2 at 20:14, arrives 20:15 · from another stop"; null while it is not known. */
+export function missedConnectionText(
+  transfer: ScheduledTransfer, line: string, searchedServiceDate: string | undefined, t: Translator,
+): string | null {
+  const after: AfterMissedConnection | null | undefined = transfer.if_missed
+  if (after === undefined) return null
+  if (after === null) return t('ifMissedNothing', { line })
+  const text = t('ifMissedConnection', {
+    line,
+    lines: after.lines.map((one) => lineLabel(one.route_short_name, one.route_mode, t)).join(' + '),
+    departure: formatGtfsTime(after.departure_time, after.service_date, searchedServiceDate),
+    arrival: formatGtfsTime(after.arrival_time, after.service_date, searchedServiceDate),
+  })
+  if (after.from_stop_id === transfer.to_stop_id) return text
+  const stop = after.from_stop_name === transfer.to_stop_name ? null : t('leavesFrom', { stop: after.from_stop_name })
+  return [text, stop, platformLabel(after.from_platform_code, after.lines[0].route_mode, t)].filter(Boolean).join(' · ')
 }
 
 /** "Transfer at X", the gap between the displayed `arrival` and next `departure` and, when the timetable has it, the walk; never an accessibility claim. */

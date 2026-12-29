@@ -5,6 +5,7 @@ import { lineColor } from '../theme/modes';
 import type { ScheduledTransfer, TransitMode } from '../types/planner';
 import { formatGtfsTime, lineLabel, platformLabel, type JourneyItem } from './JourneyList';
 import { LineChip } from './LineChip';
+import { missedConnectionText } from './nextJourney';
 
 type TimelineStop = { key: string; name: string; time: string; platform: string | null };
 
@@ -111,22 +112,27 @@ export function StopTimeline({ item }: { item: JourneyItem }) {
     <View style={styles.timeline}>
       {legs.map((leg, legIndex) => {
         const transfer = legIndex > 0 ? transfers[legIndex - 1] : undefined;
+        const line = lineLabel(leg.lineName, leg.mode, t);
         const transferText = transfer ? transferLines(transfer, t) : null;
+        const missed = transfer
+          ? missedConnectionText(transfer, line, day.searchedServiceDate ?? day.serviceDate, t)
+          : null;
         const rail = lineColor(leg.mode, leg.color);
         return (
           <View key={leg.key} style={styles.leg}>
             {transferText ? (
-              <View style={styles.transfer} accessible accessibilityLabel={transferText.join(', ')}>
+              <View style={styles.transfer} accessible accessibilityLabel={[...transferText, missed].filter(Boolean).join(', ')}>
                 <Text style={styles.transferTitle}>{transferText[0]}</Text>
                 {transferText.slice(1).map((line) => (
                   <Text key={line} style={styles.transferGap}>
                     {line}
                   </Text>
                 ))}
+                {missed ? <Text style={styles.missedConnection}>{missed}</Text> : null}
               </View>
             ) : null}
             <View style={styles.legHeader}>
-              <LineChip name={lineLabel(leg.lineName, leg.mode, t)} mode={leg.mode} color={leg.color} />
+              <LineChip name={line} mode={leg.mode} color={leg.color} />
               {leg.headsign ? (
                 <Text style={styles.headsign} numberOfLines={1}>{`→ ${leg.headsign}`}</Text>
               ) : null}
@@ -173,4 +179,5 @@ const styles = StyleSheet.create({
   transfer: { padding: 10, borderRadius: 10, backgroundColor: '#0F2327', gap: 2 },
   transferTitle: { color: '#F2F7F8', fontSize: 14, fontWeight: '600' },
   transferGap: { color: '#C8D3D5', fontSize: 13 },
+  missedConnection: { color: '#F2F7F8', fontSize: 13, lineHeight: 18, marginTop: 4 },
 });

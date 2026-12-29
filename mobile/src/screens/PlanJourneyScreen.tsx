@@ -13,7 +13,7 @@ import {
 import { PlannerApiError } from '../api/plannerClient';
 import type { PlannerClient } from '../api/plannerClient';
 import { DepartureChooser, type DepartureChoice } from '../components/DepartureChooser';
-import { JourneyList, type JourneyItem } from '../components/JourneyList';
+import { JourneyList, transferSuggestions, type JourneyItem } from '../components/JourneyList';
 import { ScheduleNotice } from '../components/ScheduleNotice';
 import { StationPicker } from '../components/StationPicker';
 import { removeJourney, replaceJourney, toggleStation, type Favorites } from '../favorites/favorites';
@@ -44,7 +44,10 @@ export type ReturnPlan = {
 };
 
 export type PlanJourneyScreenProps = {
-  client: Pick<PlannerClient, 'getStations' | 'planStationJourneys'>;
+  client: Pick<PlannerClient, 'getStations' | 'planStationJourneys' | 'planAlternatives'>;
+  /** The result again with its alternatives; the detail screen shows them too, so the app keeps them. */
+  alternatives: JourneySearchResponse | null;
+  onAlternatives(alternatives: JourneySearchResponse | null): void;
   /** `route` holds the stations and the date of the search that found the journey. */
   onOpenJourney(
     item: JourneyItem,
@@ -119,6 +122,8 @@ function resolveDeparture(choice: DepartureChoice): { serviceDate: string; depar
 
 export function PlanJourneyScreen({
   client,
+  alternatives,
+  onAlternatives,
   onOpenJourney,
   favorites,
   favoritesFailed,
@@ -219,6 +224,7 @@ export function PlanJourneyScreen({
     resultsScroll.current = null;
     setSearching(false);
     setResult(null);
+    onAlternatives(null);
     setError(null);
   };
 
@@ -249,6 +255,16 @@ export function PlanJourneyScreen({
     !(query.departure.kind === 'now' && todayOutOfCoverage);
   const canSearch = !searching && searchable({ origin, destination, departure });
 
+  /** Without them the journeys found are still good, so a failure is not shown. */
+  const loadAlternatives = async (request: StationJourneySearchRequest, seq: number) => {
+    try {
+      const response = await client.planAlternatives(request);
+      if (requestSeq.current === seq) onAlternatives(response);
+    } catch {
+      // The list and the detail just stay without them.
+    }
+  };
+
   /** Takes what to search for, so that it does not depend on state that has not changed yet. */
   const search = async (query: SearchQuery) => {
     if (!searchable(query)) return;
@@ -268,6 +284,9 @@ export function PlanJourneyScreen({
       if (requestSeq.current === seq) {
         if (resultsScroll.current) resultsScroll.current = 'due';
         setResult({ response, serviceDate, departureAfter, origin: query.origin, destination: query.destination });
+        if (response.direct_journeys.length > 0 || transferSuggestions(response).length > 0) {
+          void loadAlternatives(request, seq);
+        }
         // The journey came from another snapshot than the station list: refresh the list.
         if (response.snapshot.schedule_hash !== stationList?.snapshot.schedule_hash) loadStations();
       }
@@ -474,6 +493,7 @@ export function PlanJourneyScreen({
           {result ? (
             <JourneyList
               response={result.response}
+              alternatives={alternatives}
               origin={result.origin}
               now={now}
               searchedServiceDate={result.serviceDate}

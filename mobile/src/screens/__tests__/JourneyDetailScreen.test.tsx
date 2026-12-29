@@ -9,7 +9,7 @@ import { JourneyDetailScreen } from '../JourneyDetailScreen';
 import { directJourneyFixture } from './fixtures/journeyFixtures';
 import { directItem, transferItem, transferWithPathFixture } from './fixtures/detailFixtures';
 import type { JourneyItem } from '../../components/JourneyList';
-import type { JourneySearchResponse } from '../../types/planner';
+import type { JourneySearchResponse, ScheduledTransfer } from '../../types/planner';
 
 const snapshot = directJourneyFixture.snapshot;
 // 07:00 in Berlin, before the journeys of the fixtures.
@@ -132,6 +132,52 @@ describe('JourneyDetailScreen', () => {
       },
     };
   }
+
+  it.each([
+    ['en', 'If you miss the S1: S2 at 00:14 +1, arrives 00:25 +1'],
+    ['de', 'Falls du S1 verpasst: S2 um 00:14 +1, Ankunft 00:25 +1'],
+    ['pt', 'Se você perder S1: S2, saída 00:14 +1, chegada 00:25 +1'],
+  ] as const)('adds in %s what to take after a missed connection once it is known', (locale, text) => {
+    const [transfer] = transferWithPathFixture.transfers;
+    const answered = (if_missed: ScheduledTransfer['if_missed']): JourneySearchResponse => ({
+      ...directJourneyFixture,
+      transfer_suggestion: { ...transferWithPathFixture, transfers: [{ ...transfer, if_missed }] },
+    });
+    const after = {
+      service_date: '2026-11-03', departure_time: '24:14:00', arrival_time: '24:25:00',
+      from_stop_id: transfer.to_stop_id, from_stop_name: transfer.to_stop_name, from_platform_code: '1',
+      lines: [{ route_short_name: 'S2', route_mode: 's_bahn' as const, route_color: null }],
+    };
+    const view = (alternatives: JourneySearchResponse | null) => (
+      <I18nProvider locale={locale}>
+        <JourneyDetailScreen
+          item={transferItem}
+          response={directJourneyFixture}
+          alternatives={alternatives}
+          onBack={jest.fn()}
+          draft={draft}
+          canSave
+          allowReturn={false}
+          onSave={jest.fn()}
+        />
+      </I18nProvider>
+    );
+    render(view(null));
+    expect(screen.queryByText(text)).toBeNull();
+    const route = screen.getByTestId('maplibre-geojson-source').props.data;
+
+    screen.rerender(view(answered(after)));
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getByLabelText(new RegExp(`, ${text.replace(/\+/g, '\\+')}$`))).toBeTruthy();
+    // The map does not move again.
+    expect(screen.getByTestId('maplibre-geojson-source').props.data).toBe(route);
+
+    if (locale !== 'en') return;
+    screen.rerender(view(answered({ ...after, from_stop_id: 'x', from_stop_name: 'Ebertstr.', from_platform_code: null })));
+    expect(screen.getByText(`${text} · from Ebertstr.`)).toBeTruthy();
+    screen.rerender(view(answered(null)));
+    expect(screen.getByText('If you miss the S1: no good connection found after it')).toBeTruthy();
+  });
 
   it('rounds the scheduled gap down to whole minutes', () => {
     renderDetail(withTransfer({ scheduled_gap_seconds: 419 }));

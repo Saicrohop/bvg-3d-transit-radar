@@ -74,6 +74,42 @@ describe('StopTimeline', () => {
     expect(screen.getByText('walk about 2 min (timetable data)')).toBeTruthy()
   })
 
+  it.each<[Locale, string]>([
+    ['en', 'If you miss the S1: S2 + 100 at 00:14 +1, arrives 00:25 +1'],
+    ['de', 'Falls du S1 verpasst: S2 + 100 um 00:14 +1, Ankunft 00:25 +1'],
+    ['pt', 'Se você perder S1: S2 + 100, saída 00:14 +1, chegada 00:25 +1'],
+  ])('says what to take after a missed connection (%s)', (locale, text) => {
+    const after = {
+      service_date: '2026-11-03', departure_time: '24:14:00', arrival_time: '24:25:00',
+      from_stop_id: 'de:transfer-b', from_stop_name: 'S Potsdamer Platz', from_platform_code: '1',
+      lines: [
+        { route_short_name: 'S2', route_mode: 's_bahn' as const, route_color: null },
+        { route_short_name: '100', route_mode: 'bus' as const, route_color: null },
+      ],
+    }
+    renderTimeline(withTransfer({ if_missed: after }), locale)
+    expect(screen.getByText(text)).toBeTruthy()
+
+    if (locale !== 'en') return
+    cleanup()
+    // Another platform of the same station, then another stop.
+    renderTimeline(withTransfer({ if_missed: { ...after, from_stop_id: 'x', from_platform_code: '4' } }))
+    expect(screen.getByText(`${text} · Platform 4`)).toBeTruthy()
+    cleanup()
+    renderTimeline(withTransfer({
+      if_missed: { ...after, from_stop_id: 'x', from_stop_name: 'Ebertstr.', from_platform_code: null },
+    }))
+    expect(screen.getByText(new RegExp(`^${text.replaceAll('+', '\\+')} · .*Ebertstr\\.`))).toBeTruthy()
+  })
+
+  it('says when nothing good follows a missed connection, and nothing while that is unknown', () => {
+    renderTimeline(withTransfer({ if_missed: null }))
+    expect(screen.getByText('If you miss the S1: no good connection found after it')).toBeTruthy()
+    cleanup()
+    renderTimeline(withTransfer({}))
+    expect(screen.queryByText(/If you miss/)).toBeNull()
+  })
+
   it('falls back to boarding and alighting stops when path stops are missing', () => {
     renderTimeline({ kind: 'direct', journey: directJourneyFixture.direct_journeys[0] })
 

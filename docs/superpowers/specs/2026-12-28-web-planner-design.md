@@ -88,7 +88,13 @@ Horários ilustrativos. Em telas estreitas, tudo vira uma coluna: formulário, r
 - **Se perder esta viagem:** acima das paradas, o detalhe diz o que pegar depois: linhas, saída,
   chegada e quantos minutos mais tarde se chega. É a viagem que chega primeiro entre as que já
   estão no resultado, saem depois da escolhida e ainda não partiram. Na última da lista não há
-  aviso. Não cobre perder só a conexão no meio do caminho. (Pedido do usuário em 2026-12-29.)
+  aviso. (Pedido do usuário em 2026-12-29.)
+- **Se perder a conexão:** na caixa de cada troca, a linha, a saída e a chegada do que pegar
+  depois, e de onde sai quando é de outra parada ou plataforma. (Pedido do usuário em 2026-12-29.)
+- **Outros caminhos, por outras linhas:** abaixo dos resultados, até 2 cartões iguais aos outros,
+  um pouco mais lentos (regra no contrato da API, §6.2). Os dois itens acima chegam num segundo
+  pedido, depois das viagens; se ele falhar, a tela fica como estava, sem aviso de erro.
+  (Pedido do usuário em 2026-12-29.)
 - **Tela larga:** o formulário ocupa uma coluna de no máximo 440 px e o resto é do detalhe. A
   partir de 1300 px, o mapa fica ao lado das paradas, desde o topo, e "Hide map" fica na mesma
   linha de "Save journey".

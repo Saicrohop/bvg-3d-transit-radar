@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { JourneyItem } from '../components/JourneyList';
-import { missedText, nextJourney } from '../components/nextJourney';
+import { missedText, nextJourney, withMissedConnections } from '../components/nextJourney';
 import { RouteMap } from '../components/RouteMap';
 import { ScheduleNotice } from '../components/ScheduleNotice';
 import { StopTimeline } from '../components/StopTimeline';
@@ -17,6 +17,8 @@ export type JourneyDetailScreenProps = {
   item: JourneyItem;
   /** The search that found the journey. */
   response: JourneySearchResponse;
+  /** The same search with its alternatives, which may arrive while this screen is open. */
+  alternatives?: JourneySearchResponse | null;
   onBack(): void;
   /** What the save form starts with. */
   draft: JourneyDraft;
@@ -32,10 +34,10 @@ export type JourneyDetailScreenProps = {
  * Route map on the upper half, a fixed schedule notice, then the scrollable
  * stop timeline. No location features.
  */
-export function JourneyDetailScreen({ item, response, onBack, draft, canSave, allowReturn, onSave }: JourneyDetailScreenProps) {
+export function JourneyDetailScreen({ item, response, alternatives = null, onBack, draft, canSave, allowReturn, onSave }: JourneyDetailScreenProps) {
   const { t } = useI18n();
   const now = useNow();
-  const next = nextJourney(response, item, now);
+  const next = nextJourney(alternatives ?? response, item, now);
   const legs = useMemo(() => journeyItemToMapLegs(item), [item]);
   const [saveState, setSaveState] = useState<'closed' | 'open' | 'saved'>('closed');
 
@@ -74,7 +76,8 @@ export function JourneyDetailScreen({ item, response, onBack, draft, canSave, al
         </Pressable>
         {saveState === 'saved' ? <Text style={styles.saved}>{t('journeySaved')}</Text> : null}
         {next ? <Text style={styles.missed}>{missedText(item, next, t)}</Text> : null}
-        <StopTimeline item={item} />
+        {/* Only the stops: the map stays as it is when the alternatives arrive. */}
+        <StopTimeline item={withMissedConnections(item, alternatives)} />
       </ScrollView>
       {saveState === 'open' ? (
         <JourneyForm

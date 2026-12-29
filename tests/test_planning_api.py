@@ -3,6 +3,7 @@ import csv
 import json
 import logging
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import httpx2
@@ -11,6 +12,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from bvg_radar.planning.api import create_planner_app
 from bvg_radar.planning.catalog import StopEntry
+from bvg_radar.planning.local_gtfs import LocalGtfsSchedulePlanner, ScheduledJourney
 
 
 GTFS_DIRECTORY = Path("tests/fixtures/mobile_planner_gtfs/GTFS")
@@ -986,6 +988,108 @@ def test_without_a_direct_journey_the_next_four_with_a_change_are_given(
         ("09:00", "09:25"),
     ]
     assert all(len(later["legs"]) == 2 for later in body["later_transfer_suggestions"])
+
+
+WITH_ALTERNATIVES = {**JOURNEY_REQUEST, "origin_stop_id": "S5", "include_alternatives": True}
+
+
+def test_alternatives_only_come_when_asked_for_and_reuse_the_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+    searches = 0
+    search = LocalGtfsSchedulePlanner.find_next_journeys_between
+
+    def counted(self: LocalGtfsSchedulePlanner, **request: object) -> object:
+        nonlocal searches
+        searches += 1
+        return search(self, **request)
+
+    monkeypatch.setattr(LocalGtfsSchedulePlanner, "find_next_journeys_between", counted)
+    plain_request = {**WITH_ALTERNATIVES, "include_alternatives": False}
+    plain = _post(app, "/api/planner/journeys", json=plain_request).json()
+    full = _post(app, "/api/planner/journeys", json=WITH_ALTERNATIVES).json()
+
+    assert searches == 1
+    assert "other_ways" not in plain
+    assert "if_missed" not in plain["transfer_suggestion"]["transfers"][0]
+    # The fixture has no later connection and no other line.
+    assert full.pop("other_ways") == []
+    assert full["transfer_suggestion"]["transfers"][0].pop("if_missed") is None
+    assert full == plain
+
+    _post(app, "/api/planner/journeys", json={**plain_request, "departure_after": "08:05:00"})
+    assert searches == 2
+
+
+def test_a_change_says_what_comes_next_if_its_connection_is_missed(tmp_path: Path) -> None:
+    gtfs = _write_change_snapshot(tmp_path / "snapshot", ["08:05"], ["08:20", "08:35"])
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/journeys", json=WITH_ALTERNATIVES)
+
+    suggestion = response.json()["transfer_suggestion"]
+    second_leg = suggestion["legs"][1]
+    assert second_leg["departure_time"] == "08:20:00"
+    assert suggestion["transfers"][0]["if_missed"] == {
+        "service_date": "2026-11-03",
+        "departure_time": "08:35:00",
+        "arrival_time": "08:45:00",
+        "from_stop_id": "S3",
+        "from_stop_name": "Transfer Platform",
+        "from_platform_code": second_leg["from_platform_code"],
+        "lines": [
+            {
+                key: second_leg[key]
+                for key in ("route_short_name", "route_mode", "route_color")
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("second_legs", "service_date", "departure_time"),
+    [
+        # The next one runs past midnight on the same service day...
+        (["23:50", "24:20"], "2026-11-03", "24:20:00"),
+        # ...or early on the next service day.
+        (["23:50", "00:10"], "2026-11-04", "00:10:00"),
+    ],
+)
+def test_after_a_connection_missed_near_midnight_both_service_days_count(
+    tmp_path: Path, second_legs: list[str], service_date: str, departure_time: str
+) -> None:
+    gtfs = _write_change_snapshot(tmp_path / "snapshot", ["23:30"], second_legs)
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(
+        app,
+        "/api/planner/journeys",
+        json={**WITH_ALTERNATIVES, "departure_after": "23:00:00"},
+    )
+
+    after = response.json()["transfer_suggestion"]["transfers"][0]["if_missed"]
+    assert (after["service_date"], after["departure_time"]) == (service_date, departure_time)
+
+
+def test_other_ways_are_the_ones_by_other_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+
+    def ways(
+        self: LocalGtfsSchedulePlanner, *, best: ScheduledJourney, **_: object
+    ) -> tuple[ScheduledJourney, ...]:
+        first, second = best.legs
+        by_bus = replace(best, legs=(replace(first, route_short_name="M19"), second))
+        direct = replace(best, legs=(replace(first, route_short_name="M85"),), transfers=())
+        # The same lines as the best one, a direct one, and another way found twice.
+        return (best, direct, by_bus, by_bus)
+
+    monkeypatch.setattr(LocalGtfsSchedulePlanner, "find_other_ways_between", ways)
+    [way] = _post(app, "/api/planner/journeys", json=WITH_ALTERNATIVES).json()["other_ways"]
+
+    assert way["legs"][0]["route_short_name"] == "M19"
+    assert len(way["legs"]) == 2
+    assert "if_missed" in way["transfers"][0]
 
 
 def test_next_to_direct_journeys_no_later_changes_are_given() -> None:

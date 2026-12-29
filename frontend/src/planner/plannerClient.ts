@@ -60,6 +60,16 @@ export class PlannerClient {
     return this.post('/api/planner/journeys', request, parseJourneySearchResponse, signal)
   }
 
+  /** The same answer plus the other ways and what to take after a missed connection, which take longer. */
+  planAlternatives(
+    request: StationJourneySearchRequest,
+    signal?: AbortSignal,
+  ): Promise<JourneySearchResponse> {
+    return this.post(
+      '/api/planner/journeys', { ...request, include_alternatives: true }, parseJourneySearchResponse, signal,
+    )
+  }
+
   getStations(): Promise<StationListResponse> {
     return this.request(
       '/api/planner/stations',
@@ -297,6 +307,24 @@ function validateScheduledTransfer(value: unknown): void {
   requireStringArray(transfer.pathway_stop_ids)
   requireStringArray(transfer.pathway_ids)
   requireNumberArray(transfer.pathway_modes)
+  if (transfer.if_missed !== undefined && transfer.if_missed !== null) {
+    validateAfterMissedConnection(transfer.if_missed)
+  }
+}
+
+function validateAfterMissedConnection(value: unknown): void {
+  const after = requireRecord(value)
+  for (const field of ['service_date', 'departure_time', 'arrival_time', 'from_stop_id', 'from_stop_name']) {
+    requireString(after, field)
+  }
+  requireNullableString(after, 'from_platform_code')
+  if (!Array.isArray(after.lines) || after.lines.length === 0) throw new TypeError('Expected lines')
+  after.lines.forEach((entry) => {
+    const line = requireRecord(entry)
+    requireNullableString(line, 'route_short_name')
+    requireTransitMode(line, 'route_mode')
+    requireNullableString(line, 'route_color')
+  })
 }
 
 function validateTransferSuggestion(value: unknown): void {
@@ -332,11 +360,11 @@ function parseJourneySearchResponse(payload: unknown): JourneySearchResponse {
   if (response.transfer_suggestion !== null) {
     validateTransferSuggestion(response.transfer_suggestion)
   }
-  if (response.later_transfer_suggestions !== undefined) {
-    if (!Array.isArray(response.later_transfer_suggestions)) {
-      throw new TypeError('Expected later transfer suggestions')
-    }
-    response.later_transfer_suggestions.forEach(validateTransferSuggestion)
+  for (const field of ['later_transfer_suggestions', 'other_ways']) {
+    const suggestions = response[field]
+    if (suggestions === undefined) continue
+    if (!Array.isArray(suggestions)) throw new TypeError(`Expected ${field}`)
+    suggestions.forEach(validateTransferSuggestion)
   }
   return response as unknown as JourneySearchResponse
 }

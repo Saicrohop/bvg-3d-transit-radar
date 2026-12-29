@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
@@ -44,6 +45,13 @@ from bvg_radar.planning.snapshot import (
 from bvg_radar.planning.stations import Station, build_station_directory
 
 
+# The local website (Vite dev and preview ports) calls the planner from a browser.
+PLANNER_CORS_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:5175",
+    "http://127.0.0.1:5175",
+)
 _INTERNAL_MESSAGE = "Internal server error"
 _DEFAULT_GTFS_DIRECTORY = Path("data/gtfs-static/GTFS")
 _GZIP_MINIMUM_SIZE_BYTES = 1024
@@ -199,6 +207,12 @@ def create_planner_app(
         lifespan=lifespan,
     )
     app.add_middleware(GZipMiddleware, minimum_size=_GZIP_MINIMUM_SIZE_BYTES)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(PLANNER_CORS_ORIGINS),
+        allow_methods=["GET", "POST"],
+        allow_headers=["Accept", "Content-Type"],
+    )
     app.state.gtfs_directory = Path(gtfs_directory)
     app.state.manifest_path = (
         Path(manifest_path)
@@ -308,10 +322,19 @@ def create_planner_app(
         request: Request,
         error: Exception,
     ) -> JSONResponse:
-        del request, error
+        del error
+        # This handler runs outside CORSMiddleware, so without these headers
+        # the website could not read the 500 and would report the planner off.
+        origin = request.headers.get("origin")
+        headers = (
+            {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}
+            if origin in PLANNER_CORS_ORIGINS
+            else None
+        )
         return JSONResponse(
             status_code=500,
             content=_error_body("internal_error", _INTERNAL_MESSAGE),
+            headers=headers,
         )
 
     @app.post("/api/planner/stops/search", response_model=None)

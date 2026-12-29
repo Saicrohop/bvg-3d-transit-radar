@@ -1,8 +1,9 @@
 import { useMemo, type CSSProperties } from 'react'
 
+import { countText, useI18n } from '../i18n'
 import type { EstimatedVehiclePosition } from '../realtime/vehiclePositions'
 import { getBerlinTransitLineColor } from './berlinTransitColors'
-import { routeDirectionKey, routeDirectionLabel, routeLabel } from './transportPresentation'
+import { categoryLabel, routeDirectionKey, routeDirectionLabel, routeLabel } from './transportPresentation'
 
 type RouteDirectionGroup = Readonly<{
   first: EstimatedVehiclePosition
@@ -17,6 +18,7 @@ type RouteListProps = Readonly<{
 }>
 
 export function RouteList({ vehicles, selectedDirectionKeys, onToggleDirection }: RouteListProps) {
+  const { t, locale } = useI18n()
   const directions = useMemo(() => {
     const groups = new Map<string, { first: EstimatedVehiclePosition; count: number }>()
     for (const vehicle of vehicles) {
@@ -29,16 +31,17 @@ export function RouteList({ vehicles, selectedDirectionKeys, onToggleDirection }
     return [...groups.entries()]
       .map(([key, group]): RouteDirectionGroup => ({ key, ...group }))
       .sort((left, right) =>
-        routeLabel(left.first).localeCompare(routeLabel(right.first), 'de', { numeric: true }) ||
-        routeDirectionLabel(left.first).localeCompare(routeDirectionLabel(right.first), 'de'),
+        routeLabel(left.first, t).localeCompare(routeLabel(right.first, t), 'de', { numeric: true }) ||
+        routeDirectionLabel(left.first, t).localeCompare(routeDirectionLabel(right.first, t), 'de'),
       )
-  }, [vehicles])
+  }, [vehicles, t])
 
   return (
-    <ul className="route-list" aria-label="Linhas e sentidos no snapshot">
+    <ul className="route-list" aria-label={t('linesAndDirections')}>
       {directions.map(({ key, first, count }) => {
         const selected = selectedDirectionKeys.has(key)
-        const action = selected ? 'Remover' : 'Selecionar'
+        const line = routeLabel(first, t)
+        const direction = routeDirectionLabel(first, t)
         return (
           <li key={key}>
             <button
@@ -51,14 +54,14 @@ export function RouteList({ vehicles, selectedDirectionKeys, onToggleDirection }
                 ),
               } as CSSProperties}
               aria-pressed={selected}
-              aria-label={`${action} linha ${routeLabel(first)} do mapa, destino/sentido: ${routeDirectionLabel(first)}`}
+              aria-label={t(selected ? 'removeDirection' : 'selectDirection', { line, direction })}
               onClick={() => onToggleDirection(first)}
             >
-              <span className="route-badge">{routeLabel(first)}</span>
+              <span className="route-badge" data-unnamed={!first.route_short_name || undefined}>{line}</span>
               <span className="route-meta">
-                <b>{first.vehicle_category?.replace('_', '-') ?? 'Sem categoria'}</b>
-                <small className="route-direction-label">{routeDirectionLabel(first)}</small>
-                <small>{count} {count === 1 ? 'viagem estimada' : 'viagens estimadas'}</small>
+                <b>{categoryLabel(first.vehicle_category, t)}</b>
+                <small className="route-direction-label">{direction}</small>
+                <small>{countText(t, locale, 'estimatedTrips', count)}</small>
               </span>
               <span className="route-arrow" aria-hidden="true">{selected ? '✓' : '↗'}</span>
             </button>

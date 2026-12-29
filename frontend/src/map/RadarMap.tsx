@@ -3,6 +3,7 @@ import { AmbientLight, DirectionalLight, LightingEffect } from '@deck.gl/core'
 import { MapboxOverlay } from '@deck.gl/mapbox'
 import maplibregl, { type IControl } from 'maplibre-gl'
 
+import { useI18n } from '../i18n'
 import type { EstimatedVehiclePosition } from '../realtime/vehiclePositions'
 import {
   BUILDING_EXTRUSION_LAYER,
@@ -81,6 +82,7 @@ function RadarMapView({
   selectedRouteId = null,
   selectedRouteIds,
 }: RadarMapProps) {
+  const { t } = useI18n()
   const resolvedSelectedRouteIds = useMemo(
     () => resolveSelectedRouteIds({ selectedRouteId, selectedRouteIds }),
     [selectedRouteId, selectedRouteIds],
@@ -310,25 +312,25 @@ function RadarMapView({
   if (failure === 'context-lost') {
     return (
       <div className="map-status map-status-error" role="alert">
-        Contexto gráfico perdido. Use Mapa Lite ou Sem mapa; os painéis continuam ativos.
+        {t('mapGraphicsLost')} {t('mapTry2dOrNone')}
       </div>
     )
   }
 
   return <>
-    <div ref={container} className="radar-map" aria-label="Mapa de Berlim" />
+    <div ref={container} className="radar-map" aria-label={t('radarMapLabel')} />
     {(mapResourceUnavailable || urbanContextUnavailable || transitStopsUnavailable || routePathStatus !== 'idle') && (
       <div className="map-resource-notices">
-        {mapResourceUnavailable && <p className="map-resource-warning" role="status">Alguns recursos do mapa não carregaram. A telemetria permanece disponível nos painéis.</p>}
-        {urbanContextUnavailable && <p className="map-resource-warning" role="status">Estilo urbano parcialmente indisponível; os veículos e percursos continuam ativos.</p>}
-        {transitStopsUnavailable && <p className="map-resource-warning" role="status">Ícones de paradas e estações indisponíveis; a telemetria continua nos painéis.</p>}
-        {routePathStatus === 'loading' && <p className="map-resource-warning" role="status">Carregando percursos das linhas selecionadas…</p>}
-        {routePathStatus === 'empty' && <p className="map-resource-warning" role="status">Uma ou mais linhas selecionadas não têm geometria de percurso.</p>}
-        {routePathStatus === 'unsupported' && <p className="map-resource-warning" role="status">Uma ou mais linhas selecionadas não podem ser consultadas pela API de percurso.</p>}
-        {routePathStatus === 'installation-failed' && <p className="map-resource-warning" role="status">Camada do percurso não pôde ser instalada; o restante mapa continua disponível.</p>}
+        {mapResourceUnavailable && <p className="map-resource-warning" role="status">{t('mapPartsMissing')}</p>}
+        {urbanContextUnavailable && <p className="map-resource-warning" role="status">{t('mapStyleIncomplete')}</p>}
+        {transitStopsUnavailable && <p className="map-resource-warning" role="status">{t('mapStopsMissing')}</p>}
+        {routePathStatus === 'loading' && <p className="map-resource-warning" role="status">{t('pathLoading')}</p>}
+        {routePathStatus === 'empty' && <p className="map-resource-warning" role="status">{t('pathEmpty')}</p>}
+        {routePathStatus === 'unsupported' && <p className="map-resource-warning" role="status">{t('pathUnsupported')}</p>}
+        {routePathStatus === 'installation-failed' && <p className="map-resource-warning" role="status">{t('pathNotDrawn')}</p>}
         {routePathStatus === 'unavailable' && (
           <p className="map-resource-warning" role="status">
-            Percurso de uma ou mais linhas selecionadas indisponível. <button className="map-resource-retry" type="button" onClick={() => routePathOverlay.current?.retry()}>Tentar novamente</button>
+            {t('pathUnavailable')} <button className="map-resource-retry" type="button" onClick={() => routePathOverlay.current?.retry()}>{t('retry')}</button>
           </p>
         )}
       </div>

@@ -1,0 +1,169 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { I18nProvider } from '../i18n'
+import { DepartureChooser, type DepartureChoice } from './DepartureChooser'
+
+const COVERAGE = { min: '2026-12-01', max: '2027-01-03' }
+// 2026-12-28 21:42 in Berlin (winter time, UTC+1).
+const EVENING = new Date('2026-12-28T20:42:00Z')
+
+type Props = {
+  initial?: DepartureChoice
+  now?: Date
+  coverage?: { min: string; max: string }
+  onChange?: (value: DepartureChoice) => void
+}
+
+function Harness({ initial = { kind: 'now' }, now = EVENING, coverage = COVERAGE, onChange = () => {} }: Props) {
+  const [value, setValue] = useState<DepartureChoice>(initial)
+  return (
+    <DepartureChooser
+      coverage={coverage}
+      value={value}
+      now={now}
+      onChange={(next) => {
+        onChange(next)
+        setValue(next)
+      }}
+    />
+  )
+}
+
+const at = (serviceDate: string, time: string): DepartureChoice => ({ kind: 'at', serviceDate, time })
+const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
+const days = () => within(screen.getByRole('radiogroup', { name: 'Day' })).getAllByRole<HTMLButtonElement>('radio')
+const checked = () => days().filter((day) => day.getAttribute('aria-checked') === 'true')
+const tabStops = () => days().filter((day) => day.tabIndex === 0)
+const select = (name: string) => screen.getByRole<HTMLSelectElement>('combobox', { name })
+const values = (name: string) => Array.from(select(name).options, (option) => option.value)
+
+afterEach(cleanup)
+
+describe('DepartureChooser', () => {
+  it('has "Now" active by default and no day or time controls', () => {
+    render(<Harness />)
+
+    expect(button('Now').getAttribute('aria-pressed')).toBe('true')
+    expect(button('Other time').getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+    expect(screen.queryByRole('combobox')).toBeNull()
+  })
+
+  it.each([
+    ['21:42', EVENING, '21:45'],
+    ['21:45', new Date('2026-12-28T20:45:00Z'), '21:45'],
+    ['23:58', new Date('2026-12-28T22:58:00Z'), '23:55'],
+  ])('at %s Berlin time proposes today rounded to 5 minutes', (_, now, time) => {
+    const onChange = vi.fn()
+    render(<Harness now={now} onChange={onChange} />)
+    fireEvent.click(button('Other time'))
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(at('2026-12-28', time))
+  })
+
+  it('proposes the first covered day when the schedule has not started', () => {
+    const onChange = vi.fn()
+    render(<Harness coverage={{ min: '2027-01-01', max: '2027-01-03' }} onChange={onChange} />)
+    fireEvent.click(button('Other time'))
+
+    expect(onChange).toHaveBeenCalledWith(at('2027-01-01', '21:45'))
+    expect(days()).toHaveLength(3)
+  })
+
+  it('offers only covered days, naming today and tomorrow', () => {
+    render(<Harness />)
+    fireEvent.click(button('Other time'))
+
+    const labels = days().map((day) => day.textContent)
+    expect(labels).toHaveLength(7)
+    expect(labels.slice(0, 2)).toEqual(['Today', 'Tomorrow'])
+    expect(labels[2]).toContain('30')
+    expect(labels[6]).toContain('3')
+  })
+
+  it.each([
+    ['en', 'Sat 2 Jan'],
+    ['de', 'Sa., 2. Jan.'],
+    ['pt', 'sáb., 2 de jan.'],
+  ] as const)('writes the month of a day, so that 2 January cannot be read as 1 February (%s)', (locale, label) => {
+    render(<I18nProvider locale={locale}><Harness initial={at('2026-12-28', '21:45')} /></I18nProvider>)
+    const labels = screen.getAllByRole('radio').map((day) => day.textContent ?? '')
+
+    expect(labels[5]).toBe(label)
+    expect(labels.filter((text) => /\d+\s*[/.-]\s*\d+/.test(text))).toEqual([])
+  })
+
+  it('offers hours 00 to 23 and minutes in steps of 5, without typed inputs', () => {
+    const { container } = render(<Harness initial={at('2026-12-28', '21:45')} />)
+
+    expect(values('Hour')).toHaveLength(24)
+    expect([values('Hour')[0], values('Hour')[23]]).toEqual(['00', '23'])
+    expect(values('Minute')).toEqual(['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'])
+    expect([select('Hour').value, select('Minute').value]).toEqual(['21', '45'])
+    expect(container.querySelector('input, textarea')).toBeNull()
+  })
+
+  it('changes hour, minute and day independently', () => {
+    const onChange = vi.fn()
+    render(<Harness initial={at('2026-12-28', '21:45')} onChange={onChange} />)
+
+    fireEvent.change(select('Hour'), { target: { value: '06' } })
+    fireEvent.change(select('Minute'), { target: { value: '10' } })
+    fireEvent.click(days()[1])
+
+    expect(onChange.mock.calls).toEqual([
+      [at('2026-12-28', '06:45')],
+      [at('2026-12-28', '06:10')],
+      [at('2026-12-29', '06:10')],
+    ])
+  })
+
+  it('shows a minute that is not a multiple of 5 without changing it', () => {
+    const onChange = vi.fn()
+    render(<Harness initial={at('2026-12-28', '23:59')} onChange={onChange} />)
+
+    expect(select('Minute').value).toBe('59')
+    expect(values('Minute').slice(-2)).toEqual(['55', '59'])
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('has a single Tab stop in the day strip and moves with the arrow keys', () => {
+    render(<Harness initial={at('2026-12-28', '21:45')} />)
+    expect(tabStops()).toEqual(checked())
+    expect(checked()).toEqual([days()[0]])
+
+    fireEvent.keyDown(days()[0], { key: 'ArrowRight' })
+    expect(checked()).toEqual([days()[1]])
+    expect(tabStops()).toEqual([days()[1]])
+    expect(document.activeElement).toBe(days()[1])
+
+    fireEvent.keyDown(days()[1], { key: 'ArrowLeft' })
+    fireEvent.keyDown(days()[0], { key: 'ArrowLeft' })
+    expect(checked()).toEqual([days()[6]])
+    fireEvent.keyDown(days()[6], { key: 'Home' })
+    expect(checked()).toEqual([days()[0]])
+    fireEvent.keyDown(days()[0], { key: 'End' })
+    expect(checked()).toEqual([days()[6]])
+  })
+
+  it('keeps a chosen day visible after midnight passes it', () => {
+    const value = at('2026-12-28', '21:45')
+    const { rerender } = render(<DepartureChooser coverage={COVERAGE} value={value} now={EVENING} onChange={() => {}} />)
+    rerender(
+      <DepartureChooser coverage={COVERAGE} value={value} now={new Date('2026-12-28T23:30:00Z')} onChange={() => {}} />,
+    )
+
+    expect(days()[1].textContent).toBe('Today')
+    expect(checked()).toEqual([days()[0]])
+    expect(tabStops()).toEqual([days()[0]])
+  })
+
+  it('cannot choose another time once the schedule has ended', () => {
+    render(<Harness coverage={{ min: '2026-12-01', max: '2026-12-27' }} />)
+
+    expect(button('Other time').disabled).toBe(true)
+  })
+})

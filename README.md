@@ -11,6 +11,47 @@ usuário.
 > estimativa espacial e sempre inclui
 > `source=trip_update_interpolation` e `is_estimated=true`.
 
+## Site: planejar viagem e radar ao vivo
+
+O site local tem duas áreas. **Plan a journey** (a tela inicial) planeja viagens
+entre estações com horários **programados**; **Live radar** mostra as posições
+estimadas. Um horário programado não confirma que o serviço está operando, e a
+tela diz isso o tempo todo.
+
+Para planejar bastam o planejador e o site, sem banco, Docker ou tempo real. É
+preciso ter o GTFS estático instalado em `data/gtfs-static/` (pasta `GTFS/` e
+`manifest.json`; veja "Atualização do GTFS estático VBB") e as dependências
+(`uv sync --all-groups` e `npm --prefix frontend install`). Em dois terminais,
+na raiz:
+
+```bash
+npm run planner:serve
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+- O planejador escuta só em `127.0.0.1:8012` e leva cerca de 75 s para aceitar
+  conexões (carga do índice). Pode ser iniciado antes ou depois do site: enquanto
+  não houver lista de estações, o site tenta de novo sozinho (a cada 30 s, depois
+  das primeiras tentativas) e também assim que a aba volta a ficar visível.
+  **Try again** tenta na hora.
+- Ele aceita o navegador apenas nas portas locais 5173 e 5175. Essa lista é fixa
+  no código (`PLANNER_CORS_ORIGINS` em `src/bvg_radar/planning/api.py`), não é
+  uma variável de ambiente. Para outro endereço do planejador, sempre neste
+  computador, use `VITE_PLANNER_API_BASE_URL` no frontend; um valor inválido
+  impede o site inteiro de abrir, inclusive o radar.
+- O radar só é montado e conectado quando aberto pela primeira vez; depois a
+  conexão continua e o mapa dele fica desligado enquanto a área está oculta. Ele
+  precisa dos serviços descritos nas seções abaixo.
+- Idiomas: inglês (principal), alemão e português. A única coisa guardada no
+  navegador é o idioma escolhido, na chave `berlin-pulse-locale`. Origem,
+  destino e horário não são guardados.
+- O mapa da viagem só carrega depois de escolher uma viagem e busca o mapa-base
+  da Carto na internet.
+- **A inspeção visual das telas está pendente**: ninguém as viu ainda.
+
+Detalhes em [`frontend/README.md`](frontend/README.md) e no
+[desenho do planejador no site](docs/superpowers/specs/2026-12-28-web-planner-design.md).
+
 ## Estado das fases
 
 - **Fase 1:** Supabase/PostGIS local e GTFS estático VBB — concluída.

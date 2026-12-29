@@ -76,5 +76,5 @@ it('honors explicit off while hidden and never restores the old renderer on retu
   expect(screen.queryByTestId('visible-lite')).toBeNull()
   changeVisibility('visible')
   expect(screen.queryByTestId('visible-lite')).toBeNull()
-  expect(screen.getByRole('status').textContent).toContain('Mapa desligado')
+  expect(screen.getByRole('status').textContent).toContain('The map is off')
 })

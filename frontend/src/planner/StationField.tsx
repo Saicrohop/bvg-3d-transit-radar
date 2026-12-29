@@ -1,0 +1,199 @@
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react'
+
+import { useI18n } from '../i18n'
+import { LineChip } from './LineChip'
+import { MODE_ORDER } from './modes'
+import { normalizeStationName, searchStations } from './searchStations'
+import type { Station, StationLine } from './types'
+import './planner.css'
+
+const MAX_CHIPS = 6
+
+function orderedLines(lines: StationLine[]): StationLine[] {
+  // Array.prototype.sort is stable, so the given order is kept within a mode.
+  return [...lines].sort((a, b) => MODE_ORDER.indexOf(a.mode) - MODE_ORDER.indexOf(b.mode))
+}
+
+function optionName(station: Station): string {
+  return [station.name, ...orderedLines(station.lines).map((line) => line.short_name)].join(', ')
+}
+
+function LineChips({ lines }: { lines: StationLine[] }) {
+  const ordered = orderedLines(lines)
+  const extra = ordered.length - MAX_CHIPS
+  return (
+    <span className="planner-chips">
+      {ordered.slice(0, MAX_CHIPS).map((line, index) => (
+        <LineChip key={`${line.short_name}-${index}`} name={line.short_name} mode={line.mode} color={line.color} />
+      ))}
+      {extra > 0 && <span className="planner-chip planner-chip-more">{`+${extra}`}</span>}
+    </span>
+  )
+}
+
+/**
+ * Station combobox. The typed text only filters the list: a station is chosen
+ * through `onSelect` alone, and leaving the field restores the chosen name.
+ */
+export function StationField({ label, stations, failed = false, selected, onSelect }: {
+  label: string
+  /** Null until the first list arrives. */
+  stations: Station[] | null
+  /** The last attempt to load the list failed. */
+  failed?: boolean
+  selected: Station | undefined
+  onSelect(station: Station): void
+}) {
+  const { t } = useI18n()
+  const id = useId()
+  const listId = `${id}-list`
+  const linesId = `${id}-lines`
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [open, setOpen] = useState(false)
+  /** Typed text; null while the field shows the chosen station. */
+  const [query, setQuery] = useState<string | null>(null)
+  const [activeId, setActiveId] = useState<string | null>(null)
+
+  const results = useMemo(
+    () => (open && stations !== null ? searchStations(stations, query ?? '') : []),
+    [open, stations, query],
+  )
+  // Typed text highlights its best match, so Enter picks a real station; derived, so it
+  // also applies to text typed before the list arrived.
+  const typed = query !== null && normalizeStationName(query) !== ''
+  const highlightedId = activeId ?? (typed ? results[0]?.station_id : undefined)
+  const activeIndex = results.findIndex((station) => station.station_id === highlightedId)
+  const activeOptionId = activeIndex < 0 ? undefined : `${listId}-${activeIndex}`
+  const expanded = results.length > 0
+
+  let status = ''
+  if (open && stations === null) status = t(failed ? 'stationsUnavailable' : 'loadingStations')
+  else if (open && !expanded) status = t('noStationMatch')
+
+  // Once closed, select the shown name again so the next typing replaces it.
+  useLayoutEffect(() => {
+    if (!open && document.activeElement === inputRef.current) inputRef.current?.select()
+  }, [open, selected])
+
+  useEffect(() => {
+    if (activeOptionId) document.getElementById(activeOptionId)?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeOptionId, results])
+
+  const close = () => {
+    setOpen(false)
+    setQuery(null)
+    setActiveId(null)
+  }
+
+  const choose = (station: Station) => {
+    onSelect(station)
+    close()
+  }
+
+  const move = (step: 1 | -1) => {
+    const list = open ? results : searchStations(stations ?? [], '')
+    setOpen(true)
+    if (list.length === 0) return
+    let index: number
+    if (open && activeIndex >= 0) index = (activeIndex + step + list.length) % list.length
+    else {
+      const chosen = list.findIndex((station) => station.station_id === selected?.station_id)
+      if (!open && chosen >= 0) index = chosen
+      else index = step === 1 ? 0 : list.length - 1
+    }
+    setActiveId(list[index].station_id)
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      move(event.key === 'ArrowDown' ? 1 : -1)
+    } else if (event.key === 'Enter' && open) {
+      event.preventDefault()
+      if (activeIndex >= 0) choose(results[activeIndex])
+    } else if (event.key === 'Escape' && open) {
+      event.preventDefault()
+      close()
+    }
+  }
+
+  const onType = (text: string) => {
+    setOpen(true)
+    setQuery(text)
+    setActiveId(null)
+  }
+
+  return (
+    <div className="planner-station">
+      <label className="planner-label" htmlFor={id}>{label}</label>
+      <div className="planner-combobox">
+        <input
+          ref={inputRef}
+          id={id}
+          className="planner-input"
+          type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={expanded}
+          aria-controls={listId}
+          aria-activedescendant={activeOptionId}
+          aria-describedby={selected && query === null ? linesId : undefined}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder={t('searchStation')}
+          value={query ?? selected?.name ?? ''}
+          onChange={(event) => onType(event.target.value)}
+          onFocus={(event) => event.target.select()}
+          onClick={(event) => {
+            if (open) return
+            event.currentTarget.select()
+            setOpen(true)
+          }}
+          onKeyDown={onKeyDown}
+          onBlur={close}
+        />
+        {/* Pressing inside the popup must not blur the input, or the click would be lost. */}
+        <div className="planner-popup" data-open={open || undefined} onMouseDown={(event) => event.preventDefault()}>
+          <ul id={listId} className="planner-options" role="listbox" aria-label={label} hidden={!expanded}>
+            {results.map((station, index) => (
+              <li
+                key={station.station_id}
+                id={`${listId}-${index}`}
+                className="planner-option"
+                role="option"
+                aria-label={optionName(station)}
+                aria-selected={index === activeIndex}
+                onClick={() => choose(station)}
+              >
+                <span className="planner-option-name">{station.name}</span>
+                <LineChips lines={station.lines} />
+              </li>
+            ))}
+          </ul>
+          <p className="planner-popup-status" role="status">{status}</p>
+        </div>
+      </div>
+      {selected && query === null && (
+        <>
+          <span aria-hidden="true">
+            <LineChips lines={selected.lines} />
+          </span>
+          {/* The chips have no separators and stop at six, so the description is its own text. */}
+          <span id={linesId} hidden>
+            {orderedLines(selected.lines).map((line) => line.short_name).join(', ')}
+          </span>
+        </>
+      )}
+    </div>
+  )
+}

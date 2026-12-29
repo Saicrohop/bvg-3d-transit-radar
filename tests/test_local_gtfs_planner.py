@@ -1280,6 +1280,64 @@ def test_route_details_exposes_type_and_normalised_color(tmp_path: Path) -> None
     assert planner.route_details("R3").color is None
 
 
+def test_route_details_keeps_the_agency_and_treats_a_blank_one_as_unknown(
+    tmp_path: Path,
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_csv(
+        gtfs_directory / "routes.txt",
+        ["route_id", "agency_id", "route_short_name"],
+        [
+            {"route_id": f"R{number}", "agency_id": "796" if number == 1 else "", "route_short_name": f"X{number}"}
+            for number in range(1, 7)
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    assert planner.route_details("R1").agency_id == "796"
+    assert planner.route_details("R2").agency_id is None
+
+
+def test_scheduled_legs_carry_the_direction_of_their_trip(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    trips_path = gtfs_directory / "trips.txt"
+    trips = trips_path.read_text(encoding="utf-8")
+    assert "transfer-leg,Transfer,0" in trips
+    trips_path.write_text(
+        trips.replace("transfer-leg,Transfer,0", "transfer-leg,Transfer,1"),
+        encoding="utf-8",
+    )
+    _write_transfers(
+        gtfs_directory,
+        [
+            {
+                "from_stop_id": "S2",
+                "to_stop_id": "S2",
+                "transfer_type": "2",
+                "min_transfer_time": "300",
+                "from_route_id": "",
+                "to_route_id": "",
+                "from_trip_id": "",
+                "to_trip_id": "",
+            }
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    journey = planner.find_earliest_journey(
+        origin_stop_id="S1",
+        destination_stop_id="S3",
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+    )
+
+    assert journey is not None
+    assert [(leg.trip_id, leg.direction_id) for leg in journey.legs] == [
+        ("added", 0),
+        ("transfer-leg", 1),
+    ]
+
+
 def test_stop_records_include_coordinates(tmp_path: Path) -> None:
     planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
 

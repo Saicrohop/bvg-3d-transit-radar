@@ -51,6 +51,7 @@ export interface ScheduledJourney {
   route_id: string
   route_short_name: string | null
   trip_headsign: string | null
+  agency_id?: string | null
   direction_id: number | null
   service_date: string
   origin_stop_id: string
@@ -73,6 +74,8 @@ export interface ScheduledLeg {
   route_id: string
   route_short_name: string | null
   trip_headsign: string | null
+  agency_id?: string | null
+  direction_id?: number | null
   from_stop_id: string
   from_stop_name: string
   from_platform_code?: string | null

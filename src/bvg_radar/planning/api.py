@@ -615,6 +615,7 @@ def _serialize_route_and_path(
         departure_time=departure_time,
     )
     return {
+        "agency_id": details.agency_id,
         "route_mode": route_mode(details.route_type),
         "route_color": details.color,
         "path_stops": [_serialize_path_stop(stop) for stop in path],
@@ -701,6 +702,7 @@ def _serialize_leg(
         "route_id": leg.route_id,
         "route_short_name": leg.route_short_name,
         "trip_headsign": leg.trip_headsign,
+        "direction_id": leg.direction_id,
         "from_stop_id": leg.from_stop_id,
         "from_stop_name": leg.from_stop_name,
         "from_platform_code": (

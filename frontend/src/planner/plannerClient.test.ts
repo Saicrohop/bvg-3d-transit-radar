@@ -98,6 +98,40 @@ describe('PlannerClient', () => {
 
     await expect(client.planStationJourneys(STATION_REQUEST)).resolves.toEqual(payload)
   })
+  describe('agency and direction of a line', () => {
+    const journey = directJourneyFixture.direct_journeys[0]
+    const leg = twoLegSuggestionFixture.legs[0]
+    const payloadWith = (journeyFields: object, legFields: object) => ({
+      ...directJourneyFixture,
+      direct_journeys: [{ ...journey, ...journeyFields }],
+      transfer_suggestion: { ...twoLegSuggestionFixture, legs: [{ ...leg, ...legFields }] },
+    })
+    const search = (payload: unknown) => new PlannerClient({
+      transport: vi.fn(async () => ({ ok: true, status: 200, json: async () => payload } as Response)),
+    }).planStationJourneys(STATION_REQUEST)
+
+    it.each([
+      ['absent, as from an older service', {}, {}],
+      ['null', { agency_id: null }, { agency_id: null, direction_id: null }],
+      ['filled in', { agency_id: '796' }, { agency_id: '796', direction_id: 1 }],
+    ])('accepts them %s', async (_case, journeyFields, legFields) => {
+      const payload = payloadWith(journeyFields, legFields)
+
+      await expect(search(payload)).resolves.toEqual(payload)
+    })
+
+    it.each([
+      ['a numeric agency_id on a journey', { agency_id: 5 }, {}],
+      ['a numeric agency_id on a leg', {}, { agency_id: 5 }],
+      ['a textual direction_id on a journey', { direction_id: '0' }, {}],
+      ['a textual direction_id on a leg', {}, { direction_id: '0' }],
+    ])('rejects %s', async (_case, journeyFields, legFields) => {
+      await expect(search(payloadWith(journeyFields, legFields))).rejects.toMatchObject({
+        code: 'invalid_response',
+      })
+    })
+  })
+
   describe('station list and station journeys', () => {
     const stationsPayload = {
       snapshot: directJourneyFixture.snapshot,

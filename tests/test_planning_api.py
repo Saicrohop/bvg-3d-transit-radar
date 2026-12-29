@@ -95,10 +95,10 @@ def _write_station_snapshot(directory: Path, *, extra_bus_stops: int = 0) -> Pat
     shutil.copy(GTFS_DIRECTORY / "calendar_dates.txt", gtfs / "calendar_dates.txt")
     _write_rows(
         gtfs / "routes.txt",
-        ["route_id", "route_short_name", "route_type", "route_color"],
+        ["route_id", "agency_id", "route_short_name", "route_type", "route_color"],
         [
-            {"route_id": "U2R", "route_short_name": "U2", "route_type": "400", "route_color": "da421e"},
-            {"route_id": "M48R", "route_short_name": "M48", "route_type": "700", "route_color": ""},
+            {"route_id": "U2R", "agency_id": "796", "route_short_name": "U2", "route_type": "400", "route_color": "da421e"},
+            {"route_id": "M48R", "agency_id": "", "route_short_name": "M48", "route_type": "700", "route_color": ""},
         ],
     )
 
@@ -738,6 +738,7 @@ def test_journey_route_returns_direct_journeys_in_departure_order_with_limit() -
         "trip_id": "direct-early",
         "route_id": "R1",
         "route_short_name": "U1",
+        "agency_id": None,
         "trip_headsign": "Destination",
         "direction_id": 0,
         "service_date": "2026-11-03",
@@ -823,6 +824,8 @@ def test_journey_route_serializes_one_non_exhaustive_multileg_suggestion() -> No
                 "route_id": "R1",
                 "route_short_name": "U1",
                 "trip_headsign": "Transfer",
+                "agency_id": None,
+                "direction_id": 0,
                 "from_stop_id": "S5",
                 "from_stop_name": "Alternate Origin Platform",
                 "from_platform_code": "1",
@@ -858,6 +861,8 @@ def test_journey_route_serializes_one_non_exhaustive_multileg_suggestion() -> No
                 "route_id": "R2",
                 "route_short_name": "U2",
                 "trip_headsign": "Destination",
+                "agency_id": None,
+                "direction_id": 1,
                 "from_stop_id": "S3",
                 "from_stop_name": "Transfer Platform",
                 "from_platform_code": "3",
@@ -1099,6 +1104,7 @@ def test_existing_stop_id_requests_unchanged() -> None:
         EXISTING_DIRECT_JOURNEY_FIELDS
     )
     assert set(first) - set(EXISTING_DIRECT_JOURNEY_FIELDS) == {
+        "agency_id",
         "route_mode",
         "route_color",
         "path_stops",
@@ -1255,6 +1261,18 @@ def test_journeys_by_station_returns_platform_codes_and_path_stops(tmp_path: Pat
     }
     # The earliest journey is the direct U2 trip, so there is no transfer suggestion.
     assert body["transfer_suggestion"] is None
+
+
+def test_journeys_name_the_agency_and_direction(tmp_path: Path) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/journeys", json=STATION_JOURNEY_REQUEST)
+
+    assert response.status_code == 200
+    first = response.json()["direct_journeys"][0]
+    assert first["agency_id"] == "796"
+    assert first["direction_id"] == 0
 
 
 def test_journeys_accept_a_stop_on_one_side_and_a_station_on_the_other(

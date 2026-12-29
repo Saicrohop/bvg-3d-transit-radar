@@ -103,6 +103,7 @@ class ScheduledLeg:
     departure_time: str
     arrival_time: str
     duration_seconds: int
+    direction_id: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +171,7 @@ class RouteDetails:
     short_name: str | None
     route_type: int | None
     color: str | None
+    agency_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1391,6 +1393,7 @@ class LocalGtfsSchedulePlanner:
             departure_time=_format_gtfs_time(departure_seconds),
             arrival_time=_format_gtfs_time(arrival_seconds),
             duration_seconds=arrival_seconds - departure_seconds,
+            direction_id=trip.direction_id,
         )
 
     def _load_stop_time_index(self) -> dict[str, _StopTimeColumns]:
@@ -1508,6 +1511,7 @@ class LocalGtfsSchedulePlanner:
                     row.get("route_type"), field="route_type", filename="routes.txt"
                 ),
                 color=_normalised_route_color(row.get("route_color")),
+                agency_id=_optional_text(row.get("agency_id")),
             )
         return routes
 

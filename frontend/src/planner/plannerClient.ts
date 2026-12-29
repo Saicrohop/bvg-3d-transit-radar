@@ -177,6 +177,10 @@ function requireNullableNumber(record: JsonRecord, key: string): number | null {
   return value
 }
 
+function validateOptionalNullableNumber(record: JsonRecord, key: string): void {
+  if (key in record) requireNullableNumber(record, key)
+}
+
 function requireFalse(record: JsonRecord, key: string): void {
   if (record[key] !== false) throw new TypeError('Expected false')
 }
@@ -242,6 +246,7 @@ function validatePathStop(value: unknown): void {
 function validateRouteDetails(record: JsonRecord): void {
   requireTransitMode(record, 'route_mode')
   requireNullableString(record, 'route_color')
+  validateOptionalNullableString(record, 'agency_id')
   if (!Array.isArray(record.path_stops)) throw new TypeError('Expected path stops')
   record.path_stops.forEach(validatePathStop)
 }
@@ -270,6 +275,7 @@ function validateScheduledLeg(value: unknown): void {
   ]) requireString(leg, field)
   requireNullableString(leg, 'route_short_name')
   requireNullableString(leg, 'trip_headsign')
+  validateOptionalNullableNumber(leg, 'direction_id')
   validateOptionalNullableString(leg, 'from_platform_code')
   validateOptionalNullableString(leg, 'to_platform_code')
   requireNumber(leg, 'duration_seconds')

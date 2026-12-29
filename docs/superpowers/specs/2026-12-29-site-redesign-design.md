@@ -1,0 +1,207 @@
+# Novo visual do site, etapa 1: planejador
+
+- **Data:** 2026-12-29
+- **Estado:** direção e maquete **aprovadas pelo usuário em 2026-12-29**; este desenho aguarda a
+  confirmação do usuário.
+- **Branch:** `feat/site-redesign`, criada a partir de `feat/favorite-delay-alerts` (PR 3).
+- **Base:** `2026-12-28-web-planner-design.md`. O que este documento não muda continua valendo.
+- **Referência visual:** `.superpowers/brainstorm/2026-12-29-site-redesign/maquete.html`, só neste
+  computador e fora do git, porque usa horários reais. As medidas que valem estão no §6.
+
+## 1. Por que
+
+O usuário gostou das funções, mas não do estilo. Pediu uma interface moderna, no espírito da
+Apple, com mais funcionalidades. Hoje os horários aparecem em cinza com 13 px, quase tudo tem
+borda e o site mistura três paletas.
+
+**Decidido pelo usuário:** direção 3 (início calmo; depois da busca, mapa até a borda), o visual
+da maquete e as funções da primeira etapa. O resto é proposta minha; os pontos a conferir estão no §10.
+
+## 2. Metas e limites
+
+**Metas**
+- Ver em um segundo quando sair, quanto demora e quantas trocas há.
+- Comparar viagens pela faixa colorida, sem ler números.
+- Seguir uma viagem em tela cheia, um passo por vez.
+
+**Fora desta etapa**
+- Etapa 2, com mudança no planejador: "chegar até", menos trocas, evitar ônibus, próximas partidas
+  de uma parada e traçado real das linhas.
+- Etapa 3: o radar. O app do celular também não muda.
+- Localização, contas, histórico, dados ao vivo no planejador e alertas de atraso.
+- Manter a tela do computador ou celular acesa durante a viagem.
+
+**Seria fracasso mesmo funcionando**
+- O modo viagem parecer rastreamento ou confirmação de que o trem passou.
+- Perder uma função que já existe ou o uso por teclado e leitor de tela.
+- Haver mais de um mapa ativo, ou mapa antes da primeira busca.
+
+## 3. Caminhos para construir
+
+| Caminho | Troca | Decisão |
+|---|---|---|
+| **A. Refazer estilos e telas no lugar, uma parte por vez** | Mantém as regras e os testes de busca, datas e favoritos | **Recomendado** |
+| B. Planejador novo ao lado do antigo | Dá para comparar, mas duplica cerca de 2 mil linhas até a troca | Não |
+| C. Biblioteca pronta de componentes | Botões prontos, mas aparência genérica, dependência nova e seletor de estações refeito | Não |
+
+Sem dependência nova. `PlanView.tsx` tem 537 linhas e é dividido nesta etapa: a lógica de busca sai
+para um hook próprio e cada tela vira um componente.
+
+## 4. Telas
+
+### 4.1 Início
+- Título "Para onde vamos?", campos De e Para, horário e "Buscar viagens" no centro da página.
+- Abaixo, "Seus trajetos", se houver algum salvo: nome, estações, **"Sai em 6 min"**, faixa e
+  horários. Clicar abre as viagens saindo agora, como hoje. Editar e apagar ficam no cartão.
+- Sem mapa.
+
+**Próxima saída dos trajetos salvos.** O site busca sozinho, ao mostrar o início:
+- só os 4 primeiros trajetos, um de cada vez, com a aba visível e a tabela cobrindo hoje;
+- a busca da pessoa tem prioridade e cancela essas;
+- se uma demorar mais de 5 s, ela é cancelada e as restantes não são feitas até recarregar a página;
+- quando a saída mostrada passa, aparece a seguinte da mesma resposta; sem outra, busca de novo;
+- em falha, o cartão mostra só nome e estações, sem erro.
+
+As estações vão apenas ao planejador deste computador, como já acontece ao clicar.
+
+### 4.2 Resultados
+- A primeira busca troca o início por painel à esquerda e mapa à direita, até as bordas.
+- A troca acontece ao iniciar a busca. Enquanto não há viagem, ou se houver erro, o lado direito
+  fica vazio, sem mapa.
+- Os grupos e títulos de hoje continuam: viagens diretas com uma sugestão com troca, ou as próximas
+  com troca quando não há direta. O seletor de estações e o de dia e hora mudam só na aparência.
+- O painel tem um botão "Início", os campos, o horário e as viagens. Mudar um campo limpa as
+  viagens, como hoje, mas não volta ao início.
+- **Cartão:** "Sai em 6 min" em destaque, horários, faixa e uma linha com duração, trocas, minutos
+  a pé e plataforma. Acima de 60 min, o destaque são os horários. O que já partiu fica apagado e
+  diz "partiu (programado)".
+- **Cartão escolhido:** abre no próprio lugar, com paradas, trocas, "se perder a conexão", "se
+  perder esta viagem" e as ações. As paradas intermediárias ficam recolhidas em "3 paradas no
+  caminho". O primeiro resultado já vem aberto; só um fica aberto por vez.
+- **Ações:** Iniciar viagem, Salvar, Copiar e Calendário. O formulário de salvar não muda de função.
+- **Mais tarde** aumenta o grupo principal: as diretas, se houver; senão, as com troca. Busca a partir
+  de um minuto depois da última saída listada e acrescenta ao fim,
+  sem repetir viagens nem fechar a escolhida. Sem novidade, diz "Nenhuma viagem mais tarde
+  encontrada." e o botão some. Os outros caminhos continuam sendo os da primeira busca. As viagens
+  acrescentadas também recebem o "se perder a conexão".
+- **Outros caminhos** ficam abaixo, com os mesmos cartões.
+- O aviso de operação não confirmada e a data da tabela ficam fixos no rodapé do painel.
+- Busca lenta, cancelar, erros, criar a volta e estrelas continuam com as regras atuais.
+
+### 4.3 Faixa da viagem
+- Um bloco por linha, com largura proporcional ao tempo e mínimo para caber o nome.
+- Pontinhos são a caminhada da tabela de horários; um traço fino é a espera. Sem tempo de
+  caminhada conhecido, a troca inteira vira pontinhos e o texto não fala em minutos a pé.
+- É só visual: o texto do cartão diz o mesmo para leitores de tela.
+
+### 4.4 Modo viagem
+Ocupa a tela; o topo do site some. A metade esquerda assume a cor da linha, escurecida para o texto
+branco ter contraste, e o mapa fica à direita. No celular, sem mapa.
+
+| Momento, pelo horário programado | Número | Texto |
+|---|---|---|
+| Antes de sair | min até a saída | "Pegue a linha U2", plataforma, sentido, hora e estação |
+| Dentro da linha | min até descer | "Desça em Potsdamer Platz", "Pelo horário, faltam 4 paradas" |
+| Na troca | min até a próxima saída | "Troque para a linha S25", caminhada, plataforma e "se você perder" |
+| Depois do fim | nenhum | "A chegada estava programada para as 20:10" |
+
+- Os minutos seguem a regra dos cartões: arredondados para baixo e "agora" no minuto da saída.
+- Vale para qualquer viagem que ainda não terminou, com qualquer número de linhas. A mais de 60 min
+  da saída, mostra dia e hora em vez dos minutos.
+- Sempre visível: "Contagem pelo horário programado. Não usamos sua localização nem confirmamos se o
+  trem está no horário." O mapa mostra o trajeto, **nunca** a posição da pessoa ou do trem.
+- "Encerrar" ou Esc volta aos resultados, com o foco no botão que abriu. O leitor de tela ouve a
+  mudança de passo, não cada minuto. Nada é guardado: recarregar a página sai do modo.
+
+### 4.5 Copiar e calendário
+- **Copiar** põe na área de transferência data, linhas, sentidos, horários, plataformas e o aviso de
+  horário programado. Se o navegador recusar, diz "Não foi possível copiar."
+- **Calendário** baixa um `.ics` criado no próprio navegador: um evento da saída à chegada, com o
+  mesmo texto e sem lembrete. O calendário da pessoa pode sincronizar o evento com a internet.
+
+### 4.6 Celular
+Uma coluna: mapa no alto com 36% da altura e as viagens numa folha por cima dele. Abaixo de 860 px.
+
+## 5. Mapa e placa de vídeo
+- Um mapa por vez, só depois da primeira busca que achou viagem. Sem inclinação, prédios ou vidro
+  fosco, e com resolução 1 como hoje.
+- O mapa maior desenha mais: numa tela de 1920 × 1080, cerca do dobro da área atual. Ele só
+  redesenha quando algo muda.
+- "Ocultar mapa" continua, sobre o mapa, e vale até recarregar a página, inclusive no modo viagem.
+- Entrar e sair do modo viagem não recria o mapa, exceto no celular, onde ele é desligado.
+- Tema claro usa o estilo Positron da Carto; o escuro continua no Dark Matter. É o mesmo fornecedor.
+  Trocar de tema redesenha a viagem no mesmo mapa.
+- As linhas usam a cor oficial com contorno branco, ou escuro quando a cor é clara demais (como a U4).
+
+## 6. Visual
+
+| Nome | Claro | Escuro |
+|---|---|---|
+| Fundo | `#f2f3f6` | `#121316` |
+| Painel | `#ffffff` | `#1e2024` |
+| Recuo (botões, seletor) | `#eceef2` | `#2b2e34` |
+| Texto | `#17181c` | `#f4f5f7` |
+| Texto secundário | `#5c5f69` | `#a9adb8` |
+| Divisória | `#dcdee4` | `#363a42` |
+| Ação, e o texto sobre ela | `#0062d6`, `#ffffff` | `#6cb0ff`, `#07182c` |
+| Destaque suave | `#e4effc` | `#1d3048` |
+
+- O tema segue o sistema, sem botão. O radar continua escuro até a etapa 3, com a fonte atual, e o
+  topo fica escuro enquanto ele está aberto.
+- **Fonte do sistema:** San Francisco em aparelhos Apple, Segoe UI no Windows. Título do início de
+  34 a 52 px, saída no cartão 24 px, texto 16 px, apoio 14 a 15 px. Números de largura fixa.
+- **Cantos:** campos e botões 13 a 16 px, cartões 18 a 20 px. Selo da U-Bahn quadrado e da S-Bahn
+  redondo, como nas placas. Cartões sem borda; o escolhido tem contorno azul.
+- Alvos de toque de pelo menos 44 px, foco sempre visível, contraste de texto de 4,5:1 e movimento
+  só em resposta à pessoa, desligado se o sistema pedir.
+- Ícones desenhados no código, no lugar de "⇅" e "★".
+
+## 7. Textos novos
+
+| Inglês | Alemão | Português |
+|---|---|---|
+| Where to? | Wohin geht’s? | Para onde vamos? |
+| Your journeys | Deine Wege | Seus trajetos |
+| Leaves in {n} min | Abfahrt in {n} min | Sai em {n} min |
+| Later | Später | Mais tarde |
+| No later journeys found. | Keine späteren Fahrten gefunden. | Nenhuma viagem mais tarde encontrada. |
+| {n} stops on the way | {n} Halte unterwegs | {n} paradas no caminho |
+| {n} changes / direct | {n} Umstiege / direkt | {n} trocas / direto |
+| Start journey | Fahrt starten | Iniciar viagem |
+| End | Beenden | Encerrar |
+| Take the {line} | Nimm die {line} | Pegue a linha {line} |
+| Get off at {stop} | Steig aus: {stop} | Desça em {stop} |
+| Change to the {line} | Steig um in die {line} | Troque para a linha {line} |
+| By the timetable, {n} stops to go | Laut Fahrplan noch {n} Halte | Pelo horário, faltam {n} paradas |
+| The arrival was scheduled for {time} | Die Ankunft war für {time} geplant | A chegada estava programada para as {time} |
+| Copy / Calendar | Kopieren / Kalender | Copiar / Calendário |
+| Journey copied. / Could not copy. | Fahrt kopiert. / Kopieren nicht möglich. | Viagem copiada. / Não foi possível copiar. |
+| Countdown by the timetable. We do not use your location or confirm that the service is on time. | Countdown nach Fahrplan. Wir nutzen deinen Standort nicht und können nicht bestätigen, ob die Fahrt pünktlich ist. | Contagem pelo horário programado. Não usamos sua localização nem confirmamos se o trem está no horário. |
+
+Singular e plural são chaves separadas, como hoje. "A linha {line}" serve também para ônibus e bonde;
+em alemão, ônibus pede "den Bus {line}", numa chave própria. O português usa "troca" no site novo;
+"baldeação" sai dos textos do planejador.
+
+## 8. Verificação
+- Testes em CPU com mapa simulado para: início e resultados; buscas automáticas (ordem, limite,
+  prioridade, 5 s, falha); "Mais tarde", inclusive depois da meia-noite; faixa; modo viagem com uma,
+  duas e três linhas, na virada do dia e a mais de 60 min; copiar; `.ics`; troca de tema; um mapa só.
+- Contraste de todas as cores de texto calculado nos dois temas, e das cores oficiais escurecidas.
+- Todos os testes atuais continuam ou são trocados por um equivalente com motivo registrado. Os do
+  radar não mudam.
+- Lint, tipos, build e um pedido real ao planejador local.
+- **Sem navegador, captura ou GPU.** O visual é conferido pelo usuário nas duas cores, três idiomas
+  e largura de celular.
+
+## 9. Deixado ao construtor
+Nomes de componentes e estilos, divisão dos arquivos, espaçamentos entre as medidas do §6, desenho
+dos ícones e campos técnicos do `.ics` (horários em UTC). O nome do site continua o único `h1`.
+
+## 10. Escolhas minhas para conferir
+1. Trajetos salvos buscam a próxima saída sozinhos, com os limites do §4.1.
+2. "Ocultar mapa" continua, embora a maquete não mostre.
+3. Botão "Início" no painel, que a maquete também não tem.
+4. O tema segue o sistema, sem botão no site.
+5. "Baldeação" vira "troca" em português.
+6. O modo viagem diz "Pelo horário, faltam 4 paradas", mais claro que a maquete.
+7. O `AGENTS.md` não precisa mudar por causa desta etapa.

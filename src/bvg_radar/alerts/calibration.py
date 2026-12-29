@@ -134,6 +134,7 @@ async def _run(
     planned: dict[str, PlannedTrip] = {}
     looked_up: set[str] = set()
     mismatched = False
+    warned = False
     failure: str | None = None
     for read in range(args.reads):
         if read:
@@ -170,9 +171,11 @@ async def _run(
             failure = f"the static timetable could not be read: {error}"
             break
         print(json.dumps(line), file=stdout, flush=True)
+        # Said at once, since the remaining reads can take hours, and only once.
+        if mismatched and not warned:
+            print(MISMATCH_WARNING, file=stdout, flush=True)
+            warned = True
 
-    if mismatched:
-        print(MISMATCH_WARNING, file=stdout, flush=True)
     if failure:
         # The server's text may not fit the encoding of a redirected console.
         safe = failure.encode("ascii", "backslashreplace").decode("ascii")

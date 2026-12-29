@@ -39,10 +39,12 @@ def _service_date() -> date | None:
     return earliest + timedelta(days=(1 - earliest.weekday()) % 7)
 
 
-SERVICE_DATE = _service_date()
+OPTED_IN = os.environ.get("BVG_PLANNER_REAL_SNAPSHOT") == "1"
+# Read only when asked for: a broken manifest must not stop the default run.
+SERVICE_DATE = _service_date() if OPTED_IN else None
 
 pytestmark = pytest.mark.skipif(
-    os.environ.get("BVG_PLANNER_REAL_SNAPSHOT") != "1"
+    not OPTED_IN
     or not SNAPSHOT_DIRECTORY.is_dir()
     or SERVICE_DATE is None,
     reason="set BVG_PLANNER_REAL_SNAPSHOT=1 with data/gtfs-static/GTFS installed",

@@ -201,9 +201,9 @@ Cada item de `direct_journeys` e cada `transfer_suggestion.legs[]` ganha:
 - `route_color`: `#RRGGBB` ou `null`.
 - `agency_id`: empresa da linha, o `agency_id` de `routes.txt`, como texto opaco; `null` quando a coluna está ausente ou vazia. `agency.txt` não é lido. O mesmo `route_short_name` é usado por várias empresas, então uma linha se identifica por `agency_id`, `route_mode`, `route_short_name` e `direction_id`.
 - `direction_id` (nas pernas; as viagens diretas já o traziam): `0`, `1` ou `null`, de `trips.txt`.
+- `path_stops[]`: paradas programadas da viagem entre embarque e desembarque, **incluindo** as duas pontas, em ordem: `{stop_id, stop_name, lat, lon, arrival_time, departure_time}`. `lat`/`lon` são WGS84 de `stops.txt` e nullable quando ausentes; horários são GTFS programados (podem passar de 24:00). `path_stops[0].stop_id` é a plataforma de embarque e `path_stops[-1].stop_id` a de desembarque.
 
 Um client deve aceitar a resposta de um serviço anterior sem `agency_id` e, nas pernas, sem `direction_id`.
-- `path_stops[]`: paradas programadas da viagem entre embarque e desembarque, **incluindo** as duas pontas, em ordem: `{stop_id, stop_name, lat, lon, arrival_time, departure_time}`. `lat`/`lon` são WGS84 de `stops.txt` e nullable quando ausentes; horários são GTFS programados (podem passar de 24:00). `path_stops[0].stop_id` é a plataforma de embarque e `path_stops[-1].stop_id` a de desembarque.
 
 `path_stops` é a sequência programada de paradas, não o traçado (`shapes.txt` não é lido) nem posição observada; o mapa deve ligar as paradas como aproximação e manter o rótulo "programado". Nenhum desses campos implica `operation_confirmed=true`.
 

@@ -1275,6 +1275,30 @@ def test_journeys_name_the_agency_and_direction(tmp_path: Path) -> None:
     assert first["direction_id"] == 0
 
 
+def test_transfer_legs_name_their_agencies(tmp_path: Path) -> None:
+    fixture = tmp_path / "snapshot"
+    shutil.copytree(GTFS_DIRECTORY.parent, fixture)
+    routes_path = fixture / "GTFS" / "routes.txt"
+    with routes_path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    agencies = {"R1": "796", "R2": "1"}
+    for row in rows:
+        row["agency_id"] = agencies.get(row["route_id"], "")
+    _write_rows(routes_path, list(rows[0]), rows)
+    app = create_planner_app(fixture / "GTFS", fixture / "manifest.json")
+
+    response = _post(
+        app, "/api/planner/journeys", json={**JOURNEY_REQUEST, "origin_stop_id": "S5"}
+    )
+
+    assert response.status_code == 200
+    legs = response.json()["transfer_suggestion"]["legs"]
+    assert [(leg["route_id"], leg["agency_id"]) for leg in legs] == [
+        ("R1", "796"),
+        ("R2", "1"),
+    ]
+
+
 def test_journeys_accept_a_stop_on_one_side_and_a_station_on_the_other(
     tmp_path: Path,
 ) -> None:

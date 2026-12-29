@@ -215,7 +215,7 @@ def test_waits_between_reads(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("arguments", [("--interval", "59"), ("--reads", "0")])
-def test_rejects_a_short_interval(tmp_path: Path, arguments: tuple[str, str]) -> None:
+def test_rejects_a_short_interval_or_no_reads(tmp_path: Path, arguments: tuple[str, str]) -> None:
     source = _Source(_result())
 
     with pytest.raises(SystemExit):
@@ -259,8 +259,46 @@ def test_mismatched_timetable_exits_with_one(
     lines = output.splitlines()
     assert code == 1
     assert json.loads(lines[0])["matched_ratio"] == (0.5 if updates else 0.0)
-    assert json.loads(lines[1])["matched_ratio"] == 1.0
-    assert lines[2:] == [WARNING]
+    # Said at once: the remaining reads can take hours.
+    assert lines[1] == WARNING
+    assert json.loads(lines[2])["matched_ratio"] == 1.0
+    assert len(lines) == 3
+
+
+def test_mismatch_is_warned_once(tmp_path: Path) -> None:
+    source = _Source(_result(_update("missing")))
+
+    code, output, _ = _run(
+        _timetable(tmp_path, {"M1": ["a"]}), source, "--reads", "3"
+    )
+
+    assert code == 1
+    assert output.splitlines().count(WARNING) == 1
+
+
+def test_read_time_is_taken_before_the_timetable_is_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [float(NOW)]
+    load = calibration.load_planned_trips
+
+    def slow_load(directory, trip_ids):
+        now[0] += 120
+        return load(directory, trip_ids)
+
+    monkeypatch.setattr(calibration, "load_planned_trips", slow_load)
+    stdout = io.StringIO()
+
+    calibration.cli_main(
+        ["--gtfs-directory", str(_timetable(tmp_path, {"M1": ["a"]}))],
+        source=_Source(_result(_update("a"))),
+        clock=lambda: now[0],
+        stdout=stdout,
+    )
+
+    summary = json.loads(stdout.getvalue())
+    assert summary["read_at"] == "2026-12-29T08:05:00+01:00"
+    assert summary["feed_age_seconds"] == 30
 
 
 def test_refusal_stops_at_once(tmp_path: Path) -> None:

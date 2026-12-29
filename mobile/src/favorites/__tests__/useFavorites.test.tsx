@@ -80,6 +80,8 @@ describe('useFavorites', () => {
   it('stays null and never writes when storage cannot be read', async () => {
     getItem.mockRejectedValueOnce(new Error('blocked'));
     const { result } = renderHook(() => useFavorites());
+    // Let the failed read settle, so that update is not just called during loading.
+    await act(async () => {});
     let saved = true;
     await act(async () => {
       saved = await result.current.update(add('New'));

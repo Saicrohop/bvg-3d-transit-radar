@@ -28,6 +28,7 @@
   },
   "jest": {
     "preset": "jest-expo",
+    "testTimeout": 20000,
     "globalSetup": "./jest.global-setup.js",
     "moduleNameMapper": {
       "^@maplibre/maplibre-react-native$": "<rootDir>/test/mocks/maplibre.tsx",

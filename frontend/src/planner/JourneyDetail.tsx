@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { useI18n } from '../i18n'
 import { MapErrorBoundary } from '../ui/LazyRadarMap'
@@ -22,7 +22,12 @@ function MapLoadFailed({ onShown }: { onShown: () => void }) {
  * The chosen journey: its stops and, while the planner is shown, its map. Stays
  * mounted without a journey so that "Hide map" is remembered.
  */
-export function JourneyDetail({ item, active }: { item: JourneyItem | null; active: boolean }) {
+export function JourneyDetail({ item, active, children }: {
+  item: JourneyItem | null
+  active: boolean
+  /** The other actions on the journey, beside "Hide map". */
+  children?: ReactNode
+}) {
   const { t } = useI18n()
   const reducedMotion = usePrefersReducedMotion()
   const [mapHidden, setMapHidden] = useState(false)
@@ -36,8 +41,6 @@ export function JourneyDetail({ item, active }: { item: JourneyItem | null; acti
   // Another journey after a failed load gets another try.
   if (attempt.failedFor && attempt.failedFor !== item) retry()
 
-  if (!item) return <p className="planner-message">{t('chooseJourney')}</p>
-
   const hasRoute = routeBounds(legs) !== null
   const { JourneyMap } = attempt
 
@@ -48,11 +51,14 @@ export function JourneyDetail({ item, active }: { item: JourneyItem | null; acti
 
   return (
     <div className="planner-journey">
-      {hasRoute && (
-        <button type="button" className="planner-choice planner-map-toggle" onClick={toggle}>
-          {t(mapHidden ? 'showMap' : 'hideMap')}
-        </button>
-      )}
+      <div className="planner-journey-actions">
+        {children}
+        {hasRoute && (
+          <button type="button" className="planner-choice" onClick={toggle}>
+            {t(mapHidden ? 'showMap' : 'hideMap')}
+          </button>
+        )}
+      </div>
       {hasRoute && active && !mapHidden && (
         <MapErrorBoundary
           key={attempt.id}
@@ -67,7 +73,7 @@ export function JourneyDetail({ item, active }: { item: JourneyItem | null; acti
           </Suspense>
         </MapErrorBoundary>
       )}
-      <StopTimeline item={item} />
+      {item ? <StopTimeline item={item} /> : <p className="planner-message">{t('chooseJourney')}</p>}
     </div>
   )
 }

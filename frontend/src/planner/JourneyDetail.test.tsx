@@ -72,6 +72,21 @@ describe('JourneyDetail', () => {
     expect(runtime.construct).toHaveBeenCalledTimes(1)
   })
 
+  it('puts "Hide map" in one row with the other actions, which stay mounted without a journey', async () => {
+    const withAction = (chosen: JourneyItem | null) => (
+      <I18nProvider locale="en">
+        <JourneyDetail item={chosen} active><button type="button">Other</button></JourneyDetail>
+      </I18nProvider>
+    )
+    const { rerender } = render(withAction(null))
+    const other = screen.getByRole('button', { name: 'Other' })
+    rerender(withAction(first))
+    await settle()
+
+    expect(screen.getByRole('button', { name: 'Other' })).toBe(other)
+    expect(screen.getByRole('button', { name: 'Hide map' }).parentElement).toBe(other.parentElement)
+  })
+
   it('keeps the room of the map while its code loads, so that the stops do not move', async () => {
     const { container } = render(view(first))
 

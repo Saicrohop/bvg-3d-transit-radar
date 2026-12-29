@@ -80,16 +80,18 @@ Horários ilustrativos. Em telas estreitas, tudo vira uma coluna: formulário, r
   hora e minuto, sempre em 24 h. O campo de hora do navegador não é usado porque pode aparecer em
   AM/PM.
 - **Resultados:** mesmos dados e regras do app: linha, destino, plataforma, horários, duração,
-  contagem regressiva até 60 min e, no máximo, uma sugestão com troca.
+  contagem regressiva até 60 min. Sem viagem direta, as próximas 4 com troca; ao lado de
+  viagens diretas, só uma. (Mudado em 2026-12-29 a pedido do usuário; antes era sempre uma.)
 - **Detalhe:** o primeiro resultado já abre com a linha do tempo das paradas e o mapa; clicar em
   outro troca. "Hide map" desliga o mapa e mantém a linha do tempo. (Mudado em 2026-12-29, depois
   que o usuário viu a tela; antes, o mapa esperava um clique.)
 - **Tela larga:** o formulário ocupa uma coluna de no máximo 440 px e o resto é do detalhe. A
-  partir de 1300 px, o mapa fica ao lado das paradas.
+  partir de 1300 px, o mapa fica ao lado das paradas, desde o topo, e "Hide map" fica na mesma
+  linha de "Save journey".
 - **Mapa:** estilo Carto já usado no site, com segmentos retos entre paradas. Cores oficiais das
   linhas U e S que o site já tem, trocadas pela cor do modo quando ficariam escuras demais. A cor
   oficial só vale se o modo for U-Bahn ou S-Bahn, porque existe ônibus chamado "U2".
-- **Busca lenta:** depois de 5 s, avisa que destinos remotos podem levar mais de um minuto e
+- **Busca lenta:** depois de 5 s, avisa que destinos remotos podem demorar um pouco mais e
   oferece "Cancelar". Cancelar libera a tela; o servidor ainda termina o cálculo.
 - **Serviço desligado:** explica que o planejador precisa ser iniciado neste computador e leva
   cerca de um minuto para ficar pronto. A lista de estações tenta de novo sozinha.

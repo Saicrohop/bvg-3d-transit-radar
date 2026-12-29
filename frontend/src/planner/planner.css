@@ -163,21 +163,25 @@
 
 .planner-journey { display: flex; flex-direction: column; gap: 12px; }
 .planner-journey > * { flex-shrink: 0; }
-.planner-map-toggle { align-self: flex-start; }
+.planner-journey-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+/* The form to save a journey takes the whole row; "Hide map" goes below it. */
+.planner-journey-actions > .planner-save-area:has(form) { flex-basis: 100%; }
+/* Without buttons the row takes no room above the detail. */
+.planner-journey-actions:not(:has(button)) { margin-bottom: -12px; }
 /* MapLibre follows the size of its container, which therefore needs an explicit height. */
 .planner-map { height: 280px; overflow: hidden; border-radius: 10px; background: var(--panel); }
 @media (min-width: 900px) { .planner-map { height: 360px; } }
-/* On a wide screen the map stays beside the stops while they scroll. */
+/* On a wide screen the map fills the right side, from the top, while the stops scroll. */
 @media (min-width: 1300px) {
   .planner-journey:has(.planner-map) {
     display: grid;
-    grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
+    grid-template: auto 1fr / minmax(300px, 400px) minmax(0, 1fr);
     align-items: start;
     gap: 12px 24px;
   }
-  .planner-journey:has(.planner-map) > .planner-map-toggle { grid-column: 1 / -1; justify-self: start; }
+  .planner-journey:has(.planner-map) > .planner-journey-actions { grid-area: 1 / 1; }
   .planner-journey:has(.planner-map) > .planner-timeline { grid-area: 2 / 1; }
-  .planner-journey > .planner-map { position: sticky; top: 0; grid-area: 2 / 2; height: min(60dvh, 560px); }
+  .planner-journey > .planner-map { position: sticky; top: 0; grid-area: 1 / 2 / span 2; height: min(75dvh, 900px); }
 }
 /* The attribution box is light; the planner's light text would disappear on it. */
 .planner-map .maplibregl-ctrl-attrib { background: #fffc; color: #1a1a1a; font-size: 12px; }
@@ -189,8 +193,6 @@
 .planner-save,
 .planner-save-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .planner-save-area > .planner-choice { align-self: flex-start; }
-/* Empty, the area takes no room above the detail. */
-.planner-save-area:not(:has(button, form)) { margin-bottom: -16px; }
 .planner-save { gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
 .planner-save-route { margin: 0; overflow-wrap: anywhere; font-size: 15px; font-weight: 700; }
 .planner-save-lines { margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--muted); }

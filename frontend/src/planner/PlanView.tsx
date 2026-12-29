@@ -495,13 +495,14 @@ export function PlanView({ client, stations, active, ref }: {
           aria-label={t('journeyDetailRegion')}
           tabIndex={-1}
         >
-          <SaveJourney
-            source={chosenSource}
-            draft={draft}
-            allowReturn={returning === null}
-            onSave={saveJourney}
-          />
-          <JourneyDetail item={selected} active={active} />
+          <JourneyDetail item={selected} active={active}>
+            <SaveJourney
+              source={chosenSource}
+              draft={draft}
+              allowReturn={returning === null}
+              onSave={saveJourney}
+            />
+          </JourneyDetail>
         </div>
       </div>
 

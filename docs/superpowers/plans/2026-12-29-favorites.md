@@ -225,7 +225,10 @@ A estrela é um botão ao lado do nome da estação escolhida, não dentro da li
 - [ ] **Step 5: Rodar** o mesmo e `npm run typecheck`: tudo passa.
 - [ ] **Step 6: Commit** `feat(mobile): keep favourites on the device, out of cloud backup`.
 
-O `allowBackup` só vale no próximo APK gerado; gerar APK está fora desta etapa.
+O `allowBackup` do `app.json` só chega ao Android pelo prebuild: antes do próximo build,
+rodar `npx expo prebuild --platform android` em `mobile/`, e o
+`android/app/src/main/AndroidManifest.xml` precisa então mostrar `allowBackup="false"`. Só os
+APKs gerados assim ficam com o backup desligado. Gerar APK está fora desta etapa.
 
 ### Task 7: App — estrela e salvar trajeto
 

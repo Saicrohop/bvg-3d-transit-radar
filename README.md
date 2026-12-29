@@ -68,8 +68,13 @@ paradas preferidas.
 - **Paradas:** a estrela ao lado da estação escolhida faz essa estação aparecer
   primeiro na lista.
 - **Onde ficam:** só no aparelho, na chave `berlin-pulse-favorites` (no site, o
-  `localStorage`). Nada é enviado a um servidor além da busca de viagem, e o
-  app não os inclui no backup do Android.
+  `localStorage`). Nada é enviado a um servidor além da busca de viagem.
+- **Backup do Android:** o `app.json` desliga o backup, mas isso só chega ao
+  Android pelo prebuild. Antes do próximo build, rode em `mobile/`:
+  `npx expo prebuild --platform android`. Depois,
+  `android/app/src/main/AndroidManifest.xml` precisa mostrar
+  `allowBackup="false"`. Só os APKs gerados assim deixam os favoritos fora do
+  backup.
 - **Como se perdem:** limpar os dados do navegador ou do app, ou desinstalar o
   app, apaga os favoritos. Não há cópia.
 - **Sem sincronização:** site e app não trocam favoritos. No site, cada

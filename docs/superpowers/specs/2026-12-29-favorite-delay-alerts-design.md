@@ -58,7 +58,10 @@ O resto deste documento é proposta minha, salvo indicação em contrário.
   linha, nas viagens diretas e nos trechos com baldeação.
 - **Site e app.** Salvam trajetos e paradas só no aparelho, abrem, editam e apagam trajetos e
   criam a volta (etapa 2). Não têm alerta, pausa nem notificações. O site guarda o idioma e os
-  favoritos; no app, o backup automático do Android está desligado.
+  favoritos. No app, o backup automático do Android está desligado no `app.json`, mas isso só
+  chega ao Android pelo `expo prebuild`: o `AndroidManifest.xml` gerado que existe hoje, de
+  2026-12-11 e fora do git, ainda diz `allowBackup="true"`. Os favoritos ficam fora do backup
+  nos APKs gerados depois do prebuild.
 
 ### Etapa 2: construída, ainda não vista em uma tela
 
@@ -66,6 +69,8 @@ Os testes rodam sem tela. Ficam com o usuário:
 
 - ver as telas do site e do app;
 - revisar os textos em inglês, alemão e português;
+- antes do próximo build, rodar `npx expo prebuild --platform android` em `mobile/` e
+  conferir que `android/app/src/main/AndroidManifest.xml` mostra `allowBackup="false"`;
 - gerar o APK quando quiser retomar o app (há uma dependência nativa nova, então o APK
   anterior não serve);
 - no aparelho, conferir o teclado, as letras grandes, o TalkBack e se a tela rola até o aviso
@@ -146,6 +151,12 @@ linhas passariam do limite. Trago os números antes de fixá-lo.
 `agency_id` em todas as viagens e `direction_id` em cada trecho. Quando a tabela de horários
 muda, o site ou o app confere o trajeto na abertura seguinte. Se a linha não for mais
 encontrada, pede que a pessoa salve de novo e o serviço para de avisar.
+
+`direction_id` não separa os dois sentidos em todas as linhas. Na tabela instalada em
+2026-12-29, a S26 tem `direction_id` 0 em viagens dos dois sentidos: 46 de Teltow Stadt a
+Gesundbrunnen e 46 de Gesundbrunnen a Teltow Stadt. A etapa 3 precisa conferir também o
+sentido, por exemplo com o destino salvo (`headsign`), considerando que viagens encurtadas
+têm outro destino. O formato salvo já o guarda e não precisa mudar.
 
 **Favoritos.** Um formato igual no site e no app, com versão. O site usa `localStorage`; o
 app, `@react-native-async-storage/async-storage`. O backup automático do Android será

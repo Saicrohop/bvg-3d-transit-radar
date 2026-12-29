@@ -271,3 +271,73 @@ describe('Expo application entry', () => {
     expect(screen.getByText(t('directJourneys'))).toBeTruthy();
   });
 });
+
+describe('Expo application entry, the way back', () => {
+  const journey = directJourneyFixture.direct_journeys[0];
+  let responses: (typeof directJourneyFixture)[];
+  let fetchSpy: jest.SpyInstance;
+
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+    responses = [];
+    fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/planner/stations')) return jsonResponse(stationsResponse);
+      return jsonResponse(responses.shift() ?? directJourneyFixture);
+    });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  const press = (name: string | RegExp) =>
+    act(async () => {
+      fireEvent.press(screen.getByRole('button', { name }));
+    });
+
+  async function createReturn() {
+    render(<App />);
+    fireEvent.press(screen.getByRole('button', { name: t('from') }));
+    fireEvent.press(await screen.findByText('U Nollendorfplatz (Berlin)'));
+    fireEvent.press(screen.getByRole('button', { name: t('to') }));
+    fireEvent.press(await screen.findByText('S+U Alexanderplatz Bhf (Berlin)'));
+    fireEvent.press(screen.getByRole('button', { name: t('findJourneys') }));
+    fireEvent.press(await screen.findByRole('button', { name: /^U2, S\+U Alexanderplatz/ }));
+    await press(t('saveJourney'));
+    await press(t('saveWithReturn'));
+    return JSON.parse(String(fetchSpy.mock.calls[fetchSpy.mock.calls.length - 1][1].body));
+  }
+
+  it('searches it on the next chosen day when its time has passed', async () => {
+    // Friday 6 November, 19:00 in Berlin: 17:00 has gone, Monday is next.
+    jest.useFakeTimers({ now: new Date('2026-11-06T18:00:00Z') });
+    responses = [{ ...directJourneyFixture, direct_journeys: [{ ...journey, service_date: '2026-11-06' }] }];
+
+    expect(await createReturn()).toMatchObject({ service_date: '2026-11-09', departure_after: '17:00:00' });
+  });
+
+  it('moves the days one later when it departs after midnight', async () => {
+    jest.useFakeTimers({ now: new Date('2026-11-03T07:00:00Z') });
+    const late = { ...journey, departure_time: '24:10:00', arrival_time: '24:26:00' };
+    responses = [directJourneyFixture, { ...directJourneyFixture, direct_journeys: [late] }];
+    await createReturn();
+
+    await press(/^U2, /);
+    await press(t('saveJourney'));
+
+    const selected = [1, 2, 3, 4, 5, 6, 7].filter(
+      (day) => screen.getByRole('button', { name: weekdayName(day, 'long', locale) }).props.accessibilityState.selected,
+    );
+    expect(selected).toEqual([2, 3, 4, 5, 6]);
+  });
+
+  it('says that the saved list could not be read', async () => {
+    jest.useFakeTimers({ now: new Date('2026-11-03T07:00:00Z') });
+    jest.mocked(AsyncStorage.getItem).mockRejectedValueOnce(new Error('blocked'));
+    render(<App />);
+
+    expect(await screen.findByRole('alert', { name: t('notRead') })).toBeTruthy();
+  });
+});

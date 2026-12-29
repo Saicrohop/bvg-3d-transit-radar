@@ -5,6 +5,8 @@ import {
   draftOf,
   removeJourney,
   replaceJourney,
+  returnDateOf,
+  returnDaysOf,
   returnNameAfter,
   returnTimeOf,
   toggleStation,
@@ -17,6 +19,7 @@ import { ReturnHint } from '../favorites/ReturnHint'
 import { SaveJourney } from '../favorites/SaveJourney'
 import { useFavorites } from '../favorites/useFavorites'
 import { dateLocale, useI18n, type Locale, type MessageKey } from '../i18n'
+import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import { berlinNow } from './berlinTime'
 import { DepartureChooser, type DepartureChoice } from './DepartureChooser'
 import { JourneyDetail } from './JourneyDetail'
@@ -34,12 +37,19 @@ type SearchResult = { response: JourneySearchResponse; serviceDate: string; depa
 type SearchQuery = { origin: Station | undefined; destination: Station | undefined; departure: DepartureChoice }
 /** While the way back of a saved journey is chosen: what its form starts with. */
 type ReturnTrip = { name: string | null; days: number[] }
+/**
+ * A search whose outcome is to be brought into view. `focusFrom` is what had the focus when a
+ * saved journey was opened: the outcome takes it from there. The way back has none, its hint
+ * keeps the focus.
+ */
+type Reveal = { focusFrom: Element | null; settled: boolean }
 
 const DIRECT_LIMIT = 5
 /** After this long the search says that it may take a while and offers to cancel. */
 const SLOW_SEARCH_MS = 5_000
 /** Below this width the detail sits under the list (see planner.css). */
 const ONE_COLUMN_QUERY = '(max-width: 899px)'
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 
 function errorCode(error: unknown): string | null {
   return error instanceof PlannerApiError ? error.code : null
@@ -99,6 +109,9 @@ export function PlanView({ client, stations, active, ref }: {
   const request = useRef<AbortController | null>(null)
   const detailRef = useRef<HTMLDivElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
+  const outcomeRef = useRef<HTMLDivElement>(null)
+  const reveal = useRef<Reveal | null>(null)
+  const reducedMotion = usePrefersReducedMotion()
 
   const { list, reload } = stations
   const coverage = useMemo(
@@ -108,6 +121,7 @@ export function PlanView({ client, stations, active, ref }: {
 
   /** Stops the running search, if any; whatever it still answers is ignored. */
   const abortSearch = () => {
+    reveal.current = null
     requestSeq.current += 1
     request.current?.abort()
     setSearching(null)
@@ -153,6 +167,37 @@ export function PlanView({ client, stations, active, ref }: {
     detail.scrollIntoView?.({ block: 'start' })
   }, [selected])
 
+  // A person who is scrolling is not pulled away. Not the scroll event: our own call fires it.
+  useEffect(() => {
+    const drop = () => {
+      reveal.current = null
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (SCROLL_KEYS.has(event.key)) drop()
+    }
+    window.addEventListener('wheel', drop, { passive: true })
+    window.addEventListener('touchmove', drop, { passive: true })
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('wheel', drop)
+      window.removeEventListener('touchmove', drop)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [])
+
+  // Once the search has settled there is enough below to scroll to; a hidden planner waits.
+  useEffect(() => {
+    const mark = reveal.current
+    const outcome = outcomeRef.current
+    if (!active || !mark?.settled || !outcome) return
+    reveal.current = null
+    const focused = document.activeElement
+    if (mark.focusFrom && (focused === mark.focusFrom || focused === document.body)) {
+      outcome.focus({ preventScroll: true })
+    }
+    outcome.scrollIntoView?.({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' })
+  }, [result, error, active, reducedMotion])
+
   const today = berlinNow(now).serviceDate
   const todayOutOfCoverage = coverage !== null && (today < coverage.min || today > coverage.max)
   const nowOutOfCoverage = departure.kind === 'now' && todayOutOfCoverage
@@ -184,18 +229,27 @@ export function PlanView({ client, stations, active, ref }: {
     try {
       const response = await client.planStationJourneys(body, controller.signal)
       if (requestSeq.current !== sequence) return
+      if (reveal.current) reveal.current.settled = true
       setResult({ response, serviceDate, departureAfter })
       // The journey came from another schedule than the station list: refresh the list.
       if (response.snapshot.schedule_hash !== list?.snapshot.schedule_hash) reload()
     } catch (caught) {
       // A cancelled or superseded search also rejects; it is not an error.
       if (requestSeq.current !== sequence) return
+      if (reveal.current) reveal.current.settled = true
       setError(searchError(caught))
       // A station the server no longer knows means the station list is stale.
       if (errorCode(caught) === 'stop_not_found') reload()
     }
     setSearching(null)
     setSlow(false)
+  }
+
+  /** Searches and then brings the outcome into view. */
+  const searchAndReveal = (way: SearchQuery, focusFrom: Element | null) => {
+    void search(way)
+    // After `search`, which drops any earlier mark.
+    if (searchable(way)) reveal.current = { focusFrom, settled: false }
   }
 
   const onSubmit = (event: FormEvent) => {
@@ -221,13 +275,14 @@ export function PlanView({ client, stations, active, ref }: {
   /** Searches a saved journey again, leaving now. */
   const openFavorite = (from: Station, to: Station) => {
     const way: SearchQuery = { origin: from, destination: to, departure: { kind: 'now' } }
+    const pressed = document.activeElement
     // Also when no search can start, the old one and its results no longer match the form.
     invalidate()
     setReturning(null)
     setOrigin(way.origin)
     setDestination(way.destination)
     setDeparture(way.departure)
-    void search(way)
+    searchAndReveal(way, pressed)
   }
 
   // The list moves the focus to its title after a deletion; the last one takes the title with it.
@@ -248,7 +303,13 @@ export function PlanView({ client, stations, active, ref }: {
   let draft: JourneyDraft | null = null
   if (selected && origin && destination) {
     draft = draftOf(selected, origin, destination)
-    if (returning) draft = { ...draft, name: returning.name ?? draft.name, days: returning.days }
+    if (returning && result) {
+      draft = {
+        ...draft,
+        name: returning.name ?? draft.name,
+        days: returnDaysOf(returning.days, selected, result.serviceDate),
+      }
+    }
   }
 
   /** False when it could not be saved. */
@@ -258,16 +319,23 @@ export function PlanView({ client, stations, active, ref }: {
     if (!store((current) => addJourney(current, journey))) return false
     setReturning(withReturn ? { name: returnName, days: journey.days } : null)
     if (withReturn && result) {
+      const time = returnTimeOf(journey.time)
       const way: SearchQuery = {
         origin: destination,
         destination: origin,
-        // The day that was searched: a night journey may belong to the previous service date.
-        departure: { kind: 'at', serviceDate: result.serviceDate, time: returnTimeOf(journey.time) },
+        departure: {
+          kind: 'at',
+          // From the day that was searched: a night journey may belong to the previous service date.
+          serviceDate: returnDateOf(
+            result.serviceDate, time, journey.days, result.response.snapshot.calendar_max_date, new Date(),
+          ),
+          time,
+        },
       }
       setOrigin(way.origin)
       setDestination(way.destination)
       setDeparture(way.departure)
-      void search(way)
+      searchAndReveal(way, null)
     }
     return true
   }
@@ -364,40 +432,43 @@ export function PlanView({ client, stations, active, ref }: {
             </button>
           </form>
 
-          <ReturnHint returning={returning} />
+          {/* What a search leads to, from the return hint down; brought into view as one block. */}
+          <div ref={outcomeRef} className="planner-outcome" role="group" aria-label={t('findJourneys')} tabIndex={-1}>
+            <ReturnHint returning={returning} />
 
-          <div className="planner-progress">
-            <p className="planner-message" role="status">{slow ? t('slowSearch') : ''}</p>
-            {slow && (
-              <button type="button" className="planner-choice" onClick={abortSearch}>{t('cancel')}</button>
-            )}
-          </div>
-
-          {error && (
-            <div className="planner-problem">
-              <p role="alert">{t(error.key, error.withCoverageDate ? { date: coverageEnd } : undefined)}</p>
-              {error.retryable && (
-                <button
-                  type="button"
-                  className="planner-choice"
-                  onClick={() => void search({ origin, destination, departure })}
-                >
-                  {t('retry')}
-                </button>
+            <div className="planner-progress">
+              <p className="planner-message" role="status">{slow ? t('slowSearch') : ''}</p>
+              {slow && (
+                <button type="button" className="planner-choice" onClick={abortSearch}>{t('cancel')}</button>
               )}
             </div>
-          )}
 
-          {result && (
-            <JourneyList
-              response={result.response}
-              now={now}
-              searchedServiceDate={result.serviceDate}
-              searchedDepartureAfter={result.departureAfter}
-              selected={selected}
-              onSelect={setSelected}
-            />
-          )}
+            {error && (
+              <div className="planner-problem">
+                <p role="alert">{t(error.key, error.withCoverageDate ? { date: coverageEnd } : undefined)}</p>
+                {error.retryable && (
+                  <button
+                    type="button"
+                    className="planner-choice"
+                    onClick={() => void search({ origin, destination, departure })}
+                  >
+                    {t('retry')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {result && (
+              <JourneyList
+                response={result.response}
+                now={now}
+                searchedServiceDate={result.serviceDate}
+                searchedDepartureAfter={result.departureAfter}
+                selected={selected}
+                onSelect={setSelected}
+              />
+            )}
+          </div>
         </div>
 
         <div

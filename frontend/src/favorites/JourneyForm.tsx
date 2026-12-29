@@ -45,8 +45,8 @@ export function JourneyForm({ label, draft, allowReturn, onSave, onCancel }: {
       <p className="planner-save-route">{`${draft.origin.name} → ${draft.destination.name}`}</p>
       <ul className="planner-save-lines">
         {draft.lines.map((line, index) => {
-          const label = lineLabel(line.shortName, line.mode, t)
-          return <li key={index}>{line.headsign ? `${label} → ${line.headsign}` : label}</li>
+          const lineName = lineLabel(line.shortName, line.mode, t)
+          return <li key={index}>{line.headsign ? `${lineName} → ${line.headsign}` : lineName}</li>
         })}
       </ul>
       <label className="planner-label">

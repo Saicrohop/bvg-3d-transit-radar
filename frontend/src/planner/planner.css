@@ -189,7 +189,8 @@
 .planner-save-actions button:disabled { border: 1px dashed #7d6a92; background: var(--panel); color: var(--muted); }
 /* Status regions stay rendered to be announced; without text they take no room. */
 .planner-save-status:empty { margin-top: -8px; }
-.planner-column > .planner-return-hint:empty { margin-top: -16px; }
+.planner-outcome { display: flex; flex-direction: column; gap: 16px; }
+.planner-outcome > .planner-return-hint:empty { margin-bottom: -16px; }
 
 .planner-favorites,
 .planner-favorite,
@@ -215,6 +216,7 @@
 .planner-submit:focus-visible,
 .planner-detail:focus-visible,
 .planner-return-hint:focus-visible,
+.planner-outcome:focus-visible,
 .planner-favorites h2:focus-visible { outline: 2px solid #e7ff49; outline-offset: 2px; }
 /* Inset: the planner reaches the edges of the page. */
 .planner-view:focus-visible { outline: 2px solid #e7ff49; outline-offset: -2px; }

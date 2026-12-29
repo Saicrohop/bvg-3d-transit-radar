@@ -37,7 +37,13 @@ const stationsResponse: StationListResponse = {
   stations: [ALEXANDER, NOLLENDORF, ZOO],
 };
 
-const noFavorites = { favorites: null, updateFavorites: jest.fn(), returnPlan: null, onReturnEnd: jest.fn() };
+const noFavorites = {
+  favorites: null,
+  favoritesFailed: false,
+  updateFavorites: jest.fn(),
+  returnPlan: null,
+  onReturnEnd: jest.fn(),
+};
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -515,12 +521,13 @@ describe('PlanJourneyScreen saved stations', () => {
       planStationJourneys: jest.fn().mockResolvedValue(directJourneyFixture),
     };
     function Stored() {
-      const { favorites, update } = useFavorites();
+      const { favorites, failed, update } = useFavorites();
       return (
         <PlanJourneyScreen
           client={client}
           onOpenJourney={jest.fn()}
           favorites={favorites}
+          favoritesFailed={failed}
           updateFavorites={update}
           returnPlan={null}
           onReturnEnd={jest.fn()}
@@ -577,7 +584,7 @@ describe('PlanJourneyScreen saved stations', () => {
     const client = { getStations: jest.fn().mockResolvedValue(stationsResponse), planStationJourneys: jest.fn() };
     let store!: ReturnType<typeof useFavorites>['update'];
     function Stored() {
-      const { favorites, update } = useFavorites();
+      const { favorites, failed, update } = useFavorites();
       store = update;
       return (
         <PlanJourneyScreen
@@ -652,12 +659,13 @@ function renderPlanner({ returnPlan = null as ReturnPlan | null, locale = 'en' a
 } as Client } = {}) {
   const onReturnEnd = jest.fn();
   function Stored({ plan }: { plan: ReturnPlan | null }) {
-    const { favorites, update } = useFavorites();
+    const { favorites, failed, update } = useFavorites();
     return (
       <PlanJourneyScreen
         client={client}
         onOpenJourney={jest.fn()}
         favorites={favorites}
+        favoritesFailed={failed}
         updateFavorites={update}
         returnPlan={plan}
         onReturnEnd={onReturnEnd}
@@ -1015,5 +1023,38 @@ describe('PlanJourneyScreen bringing results into view', () => {
     layout(900);
 
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
+
+describe('PlanJourneyScreen when the saved list cannot be read', () => {
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+    jest.clearAllMocks();
+    jest.useFakeTimers({ now: IN_COVERAGE_NOW });
+  });
+
+  it.each<[Locale, string]>([
+    ['en', 'Your saved journeys could not be read. Close the app and open it again.'],
+    ['de', 'Deine gespeicherten Strecken konnten nicht gelesen werden. Schließe die App und öffne sie wieder.'],
+    ['pt', 'Não foi possível ler seus trajetos salvos. Feche o app e abra de novo.'],
+  ])('says and announces it in %s, instead of looking like it loads', async (locale, text) => {
+    jest.mocked(AsyncStorage.getItem).mockRejectedValueOnce(new Error('blocked'));
+    renderPlanner({ locale });
+
+    expect(await screen.findByRole('alert', { name: text })).toBeTruthy();
+    expect(announce.mock.calls).toEqual([[text]]);
+    expect(AsyncStorage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('says nothing while the list loads or once it is read', async () => {
+    await seed();
+    renderPlanner();
+
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    expect(await screen.findByRole('button', { name: OPEN })).toBeTruthy();
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    expect(announce).not.toHaveBeenCalled();
   });
 });

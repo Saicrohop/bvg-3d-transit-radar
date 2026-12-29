@@ -1,6 +1,6 @@
 // Saved journeys and stations: the format, a safe reader and the changes.
 // No React, DOM or storage here: the app keeps a copy of this module.
-import { berlinNow, gtfsTimeToEpochMs } from '../planner/berlinTime'
+import { addDays, berlinNow, gtfsTimeToEpochMs } from '../planner/berlinTime'
 import type { JourneyItem } from '../planner/journeyFormat'
 import type { ScheduledJourney, ScheduledLeg, Station, TransitMode } from '../planner/types'
 
@@ -111,13 +111,23 @@ function lineOf(leg: ScheduledJourney | ScheduledLeg): FavoriteLine {
   }
 }
 
+/** The Berlin date and time of the real departure: 24:40 of Monday's service is Tuesday 00:40. */
+function departureOf(item: JourneyItem) {
+  const source = item.kind === 'direct' ? item.journey : item.suggestion
+  return berlinNow(new Date(gtfsTimeToEpochMs(source.service_date, source.departure_time)))
+}
+
+/** 1 (Monday) to 7 (Sunday). */
+function weekdayOf(date: string): number {
+  const [y, m, d] = date.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay() || 7
+}
+
 /** What the save form starts with for a chosen journey. */
 export function draftOf(item: JourneyItem, origin: Station, destination: Station): JourneyDraft {
-  const source = item.kind === 'direct' ? item.journey : item.suggestion
-  // Time and weekday of the real departure: 24:40 of Monday's service is Tuesday 00:40.
-  const departure = berlinNow(new Date(gtfsTimeToEpochMs(source.service_date, source.departure_time)))
-  const [y, m, d] = departure.serviceDate.split('-').map(Number)
-  const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay() || 7
+  // Time and weekday of the real departure.
+  const departure = departureOf(item)
+  const weekday = weekdayOf(departure.serviceDate)
   const short = (name: string) => name.replace(/ \(Berlin\)$/, '')
   return {
     name: `${short(origin.name)}${SEPARATOR}${short(destination.name)}`,
@@ -146,6 +156,26 @@ export function returnNameAfter(name: string, suggested: string): string | null 
 
 export function returnTimeOf(time: string): string {
   return time < '12:00' ? '17:00' : '08:00'
+}
+
+/**
+ * The date to search the way back on: the searched one, unless its moment has passed in
+ * Berlin. Then the next chosen day up to `lastDate`, the end of the timetable.
+ */
+export function returnDateOf(searchedDate: string, time: string, days: number[], lastDate: string, now: Date): string {
+  const current = berlinNow(now)
+  const passed = (date: string) => `${date} ${time}` < `${current.serviceDate} ${current.time}`
+  if (!passed(searchedDate)) return searchedDate
+  for (let date = addDays(searchedDate, 1); date <= lastDate; date = addDays(date, 1)) {
+    if (!passed(date) && days.includes(weekdayOf(date))) return date
+  }
+  return searchedDate
+}
+
+/** The days of the way back: one later when it departs on the day after the one searched for it. */
+export function returnDaysOf(days: number[], item: JourneyItem, searchedDate: string): number[] {
+  if (departureOf(item).serviceDate !== addDays(searchedDate, 1)) return days
+  return days.map((day) => (day % 7) + 1).sort((a, b) => a - b)
 }
 
 export function addJourney(f: Favorites, draft: JourneyDraft): Favorites {

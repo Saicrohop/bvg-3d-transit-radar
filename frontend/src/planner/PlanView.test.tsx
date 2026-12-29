@@ -1043,3 +1043,262 @@ describe('PlanView: saved journeys', () => {
     expect(name().value).toBe(expected)
   })
 })
+
+describe('PlanView: bringing results into view', () => {
+  const HINT = 'Now choose the return journey. You can change the time.'
+  const OPEN = 'Find journeys for Work'
+  let scrolled: { element: Element; options: unknown }[]
+
+  beforeEach(() => {
+    scrolled = []
+    // The station list scrolls its options to the nearest edge; only the jumps to a top count.
+    Element.prototype.scrollIntoView = function (options) {
+      if ((options as ScrollIntoViewOptions).block === 'start') scrolled.push({ element: this, options })
+    }
+    items.set('berlin-pulse-favorites', JSON.stringify({
+      version: 1,
+      nextId: 10,
+      stations: [],
+      journeys: [{
+        id: 1,
+        name: 'Work',
+        origin: { stationId: NOLLENDORF.station_id, name: NOLLENDORF.name },
+        destination: { stationId: ALEX.station_id, name: ALEX.name },
+        lines: [{ agencyId: '796', mode: 'u_bahn', shortName: 'U2', directionId: 1, headsign: null }],
+        time: '08:02',
+        days: [1, 2, 3, 4, 5],
+      }],
+    }))
+  })
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).scrollIntoView
+  })
+
+  /** The block that starts with the return hint. */
+  const block = (container: HTMLElement) => container.querySelector('.planner-return-hint')!.parentElement!
+
+  function pending(options: Parameters<typeof setup>[0] = {}) {
+    const rendered = setup(options)
+    const answer = deferred<JourneySearchResponse>()
+    rendered.client.planStationJourneys.mockReturnValueOnce(answer.promise)
+    const open = () => {
+      button(OPEN).focus()
+      click(OPEN)
+    }
+    return {
+      ...rendered,
+      open,
+      answer: () => act(async () => answer.resolve(directJourneyFixture)),
+      fail: () => act(async () => answer.reject(new PlannerApiError('internal_error', 'x', 500))),
+    }
+  }
+
+  async function returnSearch() {
+    const rendered = setup()
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+    click('Save journey')
+    const answer = deferred<JourneySearchResponse>()
+    rendered.client.planStationJourneys.mockReturnValueOnce(answer.promise)
+    scrolled.length = 0
+    click('Save and create the return')
+    return { ...rendered, answer }
+  }
+
+  it('scrolls to an opened journey once, when its search has settled, and focuses it', async () => {
+    const { container, open, answer } = pending()
+    open()
+    expect(scrolled).toEqual([])
+
+    await answer()
+
+    expect(scrolled).toEqual([{ element: block(container), options: { block: 'start', behavior: 'smooth' } }])
+    expect(document.activeElement).toBe(block(container))
+    expect(block(container).tabIndex).toBe(-1)
+    fireEvent.click(card())
+    expect(scrolled).toHaveLength(1)
+  })
+
+  it('scrolls to the outcome also when the search of an opened journey fails', async () => {
+    const { container, open, fail } = pending()
+    open()
+
+    await fail()
+
+    expect(scrolled.map((call) => call.element)).toEqual([block(container)])
+    expect(block(container).textContent).toContain(FAILED)
+    expect(document.activeElement).toBe(block(container))
+  })
+
+  it('scrolls to the return once its search has settled, leaving the focus on the hint', async () => {
+    const { container, answer } = await returnSearch()
+    expect(scrolled).toEqual([])
+    expect(document.activeElement).toBe(screen.getByText(HINT))
+
+    await act(async () => answer.resolve(directJourneyFixture))
+
+    expect(scrolled.map((call) => call.element)).toEqual([block(container)])
+    expect(block(container).textContent).toContain(HINT)
+    expect(document.activeElement).toBe(screen.getByText(HINT))
+  })
+
+  it('scrolls to the return also when its search fails', async () => {
+    const { container, answer } = await returnSearch()
+
+    await act(async () => answer.reject(new PlannerApiError('internal_error', 'x', 500)))
+
+    expect(scrolled.map((call) => call.element)).toEqual([block(container)])
+  })
+
+  it('waits for the search that replaced another one', async () => {
+    const { client, open, answer } = pending()
+    const next = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(next.promise)
+    open()
+    open()
+
+    await answer()
+    expect(scrolled).toEqual([])
+    await act(async () => next.resolve(directJourneyFixture))
+
+    expect(scrolled).toHaveLength(1)
+  })
+
+  it.each([
+    ['with the button', async () => {
+      chooseRoute()
+      await search()
+    }],
+    ['with the button, one that replaced an opening', async (client: ReturnType<typeof setup>['client']) => {
+      client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
+      click(OPEN)
+      click('Swap origin and destination')
+      await search()
+    }],
+  ])('does not scroll for a search started %s', async (_, start) => {
+    const { client } = setup()
+
+    await start(client)
+
+    expect(cardOrNull()).toBeTruthy()
+    expect(scrolled).toEqual([])
+  })
+
+  it('does not scroll after the search was cancelled and repeated', async () => {
+    const { open } = pending()
+    open()
+    await wait(6_000)
+    click('Cancel')
+
+    await search()
+
+    expect(scrolled).toEqual([])
+  })
+
+  it.each([
+    ['the wheel', () => fireEvent.wheel(document.body)],
+    ['a finger', () => fireEvent.touchMove(document.body)],
+    ['the page key', () => fireEvent.keyDown(document.body, { key: 'PageDown' })],
+    ['an arrow key', () => fireEvent.keyDown(document.body, { key: 'ArrowDown' })],
+  ])('leaves a person who scrolls with %s where they are', async (_, scroll) => {
+    const { open, answer } = pending()
+    open()
+
+    scroll()
+    await answer()
+
+    expect(scrolled).toEqual([])
+    expect(document.activeElement).toBe(button(OPEN))
+  })
+
+  it('still scrolls after a key that does not scroll', async () => {
+    const { open, answer } = pending()
+    open()
+
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    await answer()
+
+    expect(scrolled).toHaveLength(1)
+  })
+
+  it('does not take the focus from where the person moved it', async () => {
+    const { open, answer } = pending()
+    open()
+    const elsewhere = screen.getByRole('combobox', { name: 'From' })
+    elsewhere.focus()
+
+    await answer()
+
+    expect(document.activeElement).toBe(elsewhere)
+    expect(scrolled).toHaveLength(1)
+  })
+
+  it('waits until the planner is shown again', async () => {
+    const { open, answer, update } = pending()
+    open()
+    update({}, false)
+
+    await answer()
+    expect(scrolled).toEqual([])
+    update({}, true)
+
+    expect(scrolled).toHaveLength(1)
+  })
+
+  it('jumps without animation when less motion is preferred', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    const { open, answer } = pending()
+    open()
+
+    await answer()
+
+    expect(scrolled.map((call) => call.options)).toEqual([{ block: 'start', behavior: 'auto' }])
+  })
+})
+
+describe('PlanView: the date and days of the way back', () => {
+  const journey = directJourneyFixture.direct_journeys[0]
+
+  async function createReturn(client: ReturnType<typeof setup>['client']) {
+    chooseRoute()
+    await search()
+    fireEvent.click(card())
+    click('Save journey')
+    click('Save and create the return')
+    await settle()
+    return client.planStationJourneys.mock.calls[1][0]
+  }
+
+  it('searches the way back on the next chosen day when its time has passed', async () => {
+    // Friday 6 November, 19:00 in Berlin: 17:00 has gone, Monday is next.
+    vi.setSystemTime(new Date('2026-11-06T18:00:00Z'))
+    const { client } = setup()
+    client.planStationJourneys.mockResolvedValue({
+      ...directJourneyFixture,
+      direct_journeys: [{ ...journey, service_date: '2026-11-06', departure_time: '08:02:00' }],
+    })
+
+    // The morning departure gives 17:00 as the time of the way back.
+    expect(await createReturn(client)).toMatchObject({ service_date: '2026-11-09', departure_after: '17:00:00' })
+  })
+
+  it('moves the days one later for a way back that departs after midnight', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockResolvedValueOnce(directJourneyFixture).mockResolvedValue({
+      ...directJourneyFixture,
+      direct_journeys: [{ ...journey, departure_time: '24:10:00', arrival_time: '24:26:00' }],
+    })
+    await createReturn(client)
+
+    fireEvent.click(card())
+    click('Save journey')
+
+    expect(button('Saturday').getAttribute('aria-pressed')).toBe('true')
+    expect(button('Monday').getAttribute('aria-pressed')).toBe('false')
+  })
+})

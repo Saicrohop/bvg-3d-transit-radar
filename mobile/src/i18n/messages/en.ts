@@ -55,6 +55,7 @@ export const en = {
   cancel: 'Cancel',
   journeySaved: 'Journey saved on this device.',
   notSaved: 'This could not be saved on this device.',
+  notRead: 'Your saved journeys could not be read. Close the app and open it again.',
   starStation: 'Show {station} first in the list',
   savedStation: 'saved station',
   favorites: 'Saved journeys',

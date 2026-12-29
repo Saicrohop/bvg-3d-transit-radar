@@ -5,6 +5,8 @@ import type { JourneyItem } from './src/components/JourneyList';
 import {
   addJourney,
   draftOf,
+  returnDateOf,
+  returnDaysOf,
   returnNameAfter,
   returnTimeOf,
   type JourneyDraft,
@@ -32,13 +34,16 @@ export default function App() {
   const [current, setCurrent] = useState<AppScreen>({ screen: 'plan' });
   const onDetail = current.screen === 'detail';
   // The one copy of the saved list: both screens read and change it.
-  const { favorites, update } = useFavorites();
+  const { favorites, failed, update } = useFavorites();
   const [returnPlan, setReturnPlan] = useState<ReturnPlan | null>(null);
 
   let draft: JourneyDraft | null = null;
   if (current.screen === 'detail') {
     draft = draftOf(current.item, current.route.origin, current.route.destination);
-    if (returnPlan) draft = { ...draft, name: returnPlan.name ?? draft.name, days: returnPlan.days };
+    if (returnPlan) {
+      const days = returnDaysOf(returnPlan.days, current.item, current.route.serviceDate);
+      draft = { ...draft, name: returnPlan.name ?? draft.name, days };
+    }
   }
 
   /** False when it could not be saved. */
@@ -52,9 +57,11 @@ export default function App() {
       setReturnPlan(null);
       return true;
     }
-    // The day that was searched: a night journey may belong to the previous service date.
     const time = returnTimeOf(journey.time);
-    setReturnPlan({ origin: destination, destination: origin, serviceDate, time, name, days: journey.days });
+    const lastDate = current.snapshot.calendar_max_date;
+    // From the day that was searched: a night journey may belong to the previous service date.
+    const date = returnDateOf(serviceDate, time, journey.days, lastDate, new Date());
+    setReturnPlan({ origin: destination, destination: origin, serviceDate: date, time, name, days: journey.days });
     setCurrent({ screen: 'plan' });
     return true;
   };
@@ -81,6 +88,7 @@ export default function App() {
             client={plannerClient}
             onOpenJourney={(item, snapshot, route) => setCurrent({ screen: 'detail', item, snapshot, route })}
             favorites={favorites}
+            favoritesFailed={failed}
             updateFavorites={update}
             returnPlan={returnPlan}
             onReturnEnd={() => setReturnPlan(null)}

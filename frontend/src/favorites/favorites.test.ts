@@ -11,6 +11,8 @@ import {
   parseFavorites,
   removeJourney,
   replaceJourney,
+  returnDateOf,
+  returnDaysOf,
   returnNameOf,
   returnTimeOf,
   toggleStation,
@@ -240,5 +242,78 @@ describe('parseFavorites', () => {
     expect(next('9')).toBe(5)
     expect(next(undefined)).toBe(5)
     expect(next(9)).toBe(9)
+  })
+})
+
+describe('returnDateOf', () => {
+  const WORKDAYS = [1, 2, 3, 4, 5]
+  const END = '2027-06-12'
+  const at = (iso: string) => new Date(iso)
+
+  it('keeps the searched date while the moment has not passed, also in that very minute', () => {
+    expect(returnDateOf('2026-11-03', '17:00', WORKDAYS, END, at('2026-11-03T07:00:00Z'))).toBe('2026-11-03')
+    expect(returnDateOf('2026-11-03', '17:00', WORKDAYS, END, at('2026-11-03T16:00:59Z'))).toBe('2026-11-03')
+    expect(returnDateOf('2026-11-03', '17:00', WORKDAYS, END, at('2026-11-03T16:01:00Z'))).toBe('2026-11-04')
+  })
+
+  it('moves the evening search "Now" at 19:00 to the next morning', () => {
+    // 19:00 in Berlin: the way back of a 19:02 departure is at 08:00, which was this morning.
+    const time = returnTimeOf('19:02')
+    expect(time).toBe('08:00')
+    expect(returnDateOf('2026-11-03', time, WORKDAYS, END, at('2026-11-03T18:00:00Z'))).toBe('2026-11-04')
+  })
+
+  it('takes the next later chosen day, across a month end and from Sunday to Monday', () => {
+    // Friday 30 October: Monday is 2 November.
+    expect(returnDateOf('2026-10-30', '08:00', WORKDAYS, END, at('2026-10-30T18:00:00Z'))).toBe('2026-11-02')
+    // Monday 30 November, only Tuesdays.
+    expect(returnDateOf('2026-11-30', '08:00', [2], END, at('2026-11-30T18:00:00Z'))).toBe('2026-12-01')
+    // Sunday 1 November.
+    expect(returnDateOf('2026-11-01', '08:00', WORKDAYS, END, at('2026-11-01T18:00:00Z'))).toBe('2026-11-02')
+  })
+
+  it('skips a later date that has passed too', () => {
+    expect(returnDateOf('2026-11-02', '08:00', WORKDAYS, END, at('2026-11-04T12:00:00Z'))).toBe('2026-11-05')
+  })
+
+  it('reads the clock of Berlin across a clock change', () => {
+    // Sunday 25 October 2026, after the change: 17:00 in Berlin is 16:00 UTC.
+    expect(returnDateOf('2026-10-25', '17:00', [1, 7], END, at('2026-10-25T16:00:00Z'))).toBe('2026-10-25')
+    expect(returnDateOf('2026-10-25', '17:00', [1, 7], END, at('2026-10-25T16:01:00Z'))).toBe('2026-10-26')
+    // Sunday 28 March 2027, after the change: 17:00 in Berlin is 15:00 UTC.
+    expect(returnDateOf('2027-03-28', '17:00', [1, 7], END, at('2027-03-28T15:00:00Z'))).toBe('2027-03-28')
+    expect(returnDateOf('2027-03-28', '17:00', [1, 7], END, at('2027-03-28T15:01:00Z'))).toBe('2027-03-29')
+  })
+
+  it('keeps the searched date when the timetable has no later chosen day', () => {
+    const evening = at('2026-11-03T18:00:00Z')
+    expect(returnDateOf('2026-11-03', '08:00', WORKDAYS, '2026-11-03', evening)).toBe('2026-11-03')
+    // Only Sundays, and the timetable ends the Saturday before.
+    expect(returnDateOf('2026-11-03', '08:00', [7], '2026-11-07', evening)).toBe('2026-11-03')
+    expect(returnDateOf('2026-11-03', '08:00', [7], '2026-11-08', evening)).toBe('2026-11-08')
+  })
+})
+
+describe('returnDaysOf', () => {
+  it('keeps the days when the way back departs on the searched date', () => {
+    expect(returnDaysOf([1, 2, 7], directAt('2026-11-03', '17:02:00'), '2026-11-03')).toEqual([1, 2, 7])
+  })
+
+  it.each([
+    ['of the searched service day', '2026-11-03', '24:10:00', '2026-11-03'],
+    ['of the next date', '2026-11-04', '00:10:00', '2026-11-03'],
+    ['at a month end', '2026-11-30', '24:10:00', '2026-11-30'],
+    ['from Sunday to Monday', '2026-11-01', '24:10:00', '2026-11-01'],
+    ['over a clock change', '2026-10-24', '24:30:00', '2026-10-24'],
+  ])('moves the days one later after midnight %s', (_, serviceDate, departure, searched) => {
+    expect(returnDaysOf([5, 6, 7], directAt(serviceDate, departure), searched)).toEqual([1, 6, 7])
+  })
+
+  it('takes the departure of a transfer suggestion', () => {
+    const item: JourneyItem = {
+      kind: 'transfer',
+      suggestion: { ...twoLegSuggestionFixture, departure_time: '24:10:00' },
+    }
+    expect(returnDaysOf([1], item, twoLegSuggestionFixture.service_date)).toEqual([2])
   })
 })

@@ -10,10 +10,13 @@ import { FAVORITES_KEY, parseFavorites, type Favorites } from './favorites';
 export function useFavorites(): {
   /** Null while loading, and for good when storage could not be read. */
   favorites: Favorites | null;
+  /** True once reading has failed, to tell that apart from loading. */
+  failed: boolean;
   /** Applies the change after the ones still being written; false when it could not be saved. */
   update(change: (current: Favorites) => Favorites): Promise<boolean>;
 } {
   const [favorites, setFavorites] = useState<Favorites | null>(null);
+  const [failed, setFailed] = useState(false);
   /** What is really stored; null means nothing may be written over it. */
   const stored = useRef<Favorites | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -28,7 +31,9 @@ export function useFavorites(): {
         setFavorites(stored.current);
       },
       // Unread stays null, so that the list on the device is not replaced.
-      () => {},
+      () => {
+        if (mounted.current) setFailed(true);
+      },
     );
     return () => {
       mounted.current = false;
@@ -53,5 +58,5 @@ export function useFavorites(): {
     return result;
   }, []);
 
-  return { favorites, update };
+  return { favorites, failed, update };
 }

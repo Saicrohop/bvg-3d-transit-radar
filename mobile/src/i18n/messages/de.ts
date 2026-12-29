@@ -58,6 +58,7 @@ export const de: Partial<Record<MessageKey, string>> = {
   cancel: 'Abbrechen',
   journeySaved: 'Strecke auf diesem Gerät gespeichert.',
   notSaved: 'Das konnte auf diesem Gerät nicht gespeichert werden.',
+  notRead: 'Deine gespeicherten Strecken konnten nicht gelesen werden. Schließe die App und öffne sie wieder.',
   starStation: '{station} zuerst in der Liste zeigen',
   savedStation: 'gespeicherte Haltestelle',
   favorites: 'Gespeicherte Strecken',

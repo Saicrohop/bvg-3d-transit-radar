@@ -36,7 +36,9 @@ describe('useFavorites', () => {
     await store(JSON.stringify(add('Stored')(EMPTY_FAVORITES)));
     const { result } = renderHook(() => useFavorites());
     expect(result.current.favorites).toBeNull();
+    expect(result.current.failed).toBe(false);
     await waitFor(() => expect(names(result.current.favorites)).toEqual(['Stored']));
+    expect(result.current.failed).toBe(false);
   });
 
   it('keeps the good items of damaged text', async () => {
@@ -88,6 +90,7 @@ describe('useFavorites', () => {
     });
     expect(saved).toBe(false);
     expect(result.current.favorites).toBeNull();
+    expect(result.current.failed).toBe(true);
     expect(setItem).not.toHaveBeenCalled();
   });
 

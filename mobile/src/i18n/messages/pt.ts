@@ -57,6 +57,7 @@ export const pt: Partial<Record<MessageKey, string>> = {
   cancel: 'Cancelar',
   journeySaved: 'Trajeto salvo neste aparelho.',
   notSaved: 'Não foi possível salvar neste aparelho.',
+  notRead: 'Não foi possível ler seus trajetos salvos. Feche o app e abra de novo.',
   starStation: 'Mostrar {station} primeiro na lista',
   savedStation: 'parada salva',
   favorites: 'Trajetos salvos',

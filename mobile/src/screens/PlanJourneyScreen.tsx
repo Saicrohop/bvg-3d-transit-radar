@@ -18,6 +18,7 @@ import { ScheduleNotice } from '../components/ScheduleNotice';
 import { StationPicker } from '../components/StationPicker';
 import { removeJourney, replaceJourney, toggleStation, type Favorites } from '../favorites/favorites';
 import { FavoriteList } from '../favorites/FavoriteList';
+import { NotRead } from '../favorites/NotRead';
 import { NotSaved } from '../favorites/NotSaved';
 import { ReturnHint } from '../favorites/ReturnHint';
 import { useI18n, type MessageKey } from '../i18n';
@@ -51,6 +52,8 @@ export type PlanJourneyScreenProps = {
   ): void;
   /** Null while they are not loaded. */
   favorites: Favorites | null;
+  /** True when they could not be read. */
+  favoritesFailed: boolean;
   /** False when the change could not be saved. */
   updateFavorites(change: (current: Favorites) => Favorites): Promise<boolean>;
   /** Set while the way back of a saved journey is chosen; each new object is searched once. */
@@ -117,6 +120,7 @@ export function PlanJourneyScreen({
   client,
   onOpenJourney,
   favorites,
+  favoritesFailed,
   updateFavorites,
   returnPlan,
   onReturnEnd,
@@ -358,6 +362,7 @@ export function PlanJourneyScreen({
           </View>
         ) : null}
 
+        {favoritesFailed ? <NotRead /> : null}
         <FavoriteList
           journeys={favorites?.journeys ?? NO_JOURNEYS}
           stations={stations}

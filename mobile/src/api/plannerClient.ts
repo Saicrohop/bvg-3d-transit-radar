@@ -326,5 +326,11 @@ function parseJourneySearchResponse(payload: unknown): JourneySearchResponse {
   if (response.transfer_suggestion !== null) {
     validateTransferSuggestion(response.transfer_suggestion);
   }
+  if (response.later_transfer_suggestions !== undefined) {
+    if (!Array.isArray(response.later_transfer_suggestions)) {
+      throw new TypeError('Expected later transfer suggestions');
+    }
+    response.later_transfer_suggestions.forEach(validateTransferSuggestion);
+  }
   return response as unknown as JourneySearchResponse;
 }

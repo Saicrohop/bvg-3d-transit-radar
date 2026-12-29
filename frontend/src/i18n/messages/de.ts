@@ -50,7 +50,7 @@ export const de: Record<MessageKey, string> = {
 
   // Search progress and errors
   searching: 'Suche läuft…',
-  slowSearch: 'Die Suche läuft noch. Bei abgelegenen Haltestellen kann sie länger als eine Minute dauern.',
+  slowSearch: 'Die Suche läuft noch. Bei abgelegenen Haltestellen kann sie etwas länger dauern.',
   cancel: 'Abbrechen',
   retry: 'Erneut versuchen',
   plannerUnavailable: 'Der Verbindungsplaner läuft nicht. Starte ihn auf diesem Computer; nach etwa einer Minute ist er bereit.',
@@ -67,7 +67,7 @@ export const de: Record<MessageKey, string> = {
   departsNowA11y: 'Abfahrt jetzt, laut Fahrplan',
   directJourneys: 'Direkte Verbindungen',
   transferSuggestion: 'Ein Vorschlag mit Umstieg, keine vollständige Liste',
-  noDirectButTransfer: 'Keine direkte Verbindung. Ein Vorschlag mit Umstieg:',
+  noDirectButTransfer: 'Keine direkte Verbindung. Mit Umstieg (keine vollständige Liste):',
   noJourneys:
     'Keine direkte Verbindung nach {time} und kein Vorschlag mit Umstieg, der innerhalb von 4 Stunden ankommt. Das bedeutet weder, dass es keine Verbindung gibt, noch, dass eine Fahrt ausfällt.',
 

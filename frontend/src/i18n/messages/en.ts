@@ -48,7 +48,7 @@ export const en = {
 
   // Search progress and errors
   searching: 'Searching…',
-  slowSearch: 'Still searching. Remote stops can take more than a minute.',
+  slowSearch: 'Still searching. Remote stops can take a little longer.',
   cancel: 'Cancel',
   retry: 'Try again',
   plannerUnavailable:
@@ -66,7 +66,7 @@ export const en = {
   departsNowA11y: 'departs now, scheduled time',
   directJourneys: 'Direct journeys',
   transferSuggestion: 'One suggestion with a transfer, not a complete list',
-  noDirectButTransfer: 'No direct journey. One suggestion with a transfer:',
+  noDirectButTransfer: 'No direct journey. With a transfer (not a complete list):',
   noJourneys:
     'No direct journey after {time}, and no transfer suggestion arriving within 4 hours. This does not mean there is no route or that a service is cancelled.',
 

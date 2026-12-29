@@ -23,7 +23,7 @@ export const de: Partial<Record<MessageKey, string>> = {
   departsInA11y: 'Abfahrt in {minutes} Minuten, laut Fahrplan',
   directJourneys: 'Direkte Verbindungen',
   transferSuggestion: 'Ein Vorschlag mit Umstieg, keine vollständige Liste',
-  noDirectButTransfer: 'Keine direkte Verbindung. Ein Vorschlag mit Umstieg:',
+  noDirectButTransfer: 'Keine direkte Verbindung. Mit Umstieg (keine vollständige Liste):',
   noJourneys:
     'Keine direkte Verbindung nach {time} und kein Vorschlag mit Umstieg, der innerhalb von 4 Stunden ankommt. Das heißt nicht, dass es keine Verbindung gibt oder eine Fahrt ausfällt.',
   outOfCoverage: 'Der verfügbare Fahrplan reicht bis {date}. Aktualisiere den Stand, um dieses Datum abzufragen.',

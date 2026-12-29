@@ -49,7 +49,7 @@ export const pt: Record<MessageKey, string> = {
 
   // Search progress and errors
   searching: 'Buscando…',
-  slowSearch: 'Ainda buscando. Paradas afastadas podem levar mais de um minuto.',
+  slowSearch: 'Ainda buscando. Paradas afastadas podem demorar um pouco mais.',
   cancel: 'Cancelar',
   retry: 'Tentar de novo',
   plannerUnavailable:
@@ -67,7 +67,7 @@ export const pt: Record<MessageKey, string> = {
   departsNowA11y: 'parte agora, horário programado',
   directJourneys: 'Viagens diretas',
   transferSuggestion: 'Uma sugestão com baldeação, não uma lista completa',
-  noDirectButTransfer: 'Sem viagem direta. Uma sugestão com baldeação:',
+  noDirectButTransfer: 'Sem viagem direta. Com baldeação (não é uma lista completa):',
   noJourneys:
     'Nenhuma viagem direta após {time} e nenhuma sugestão com baldeação que chegue em até 4 horas. Isso não significa que não exista rota nem que haja cancelamento.',
 

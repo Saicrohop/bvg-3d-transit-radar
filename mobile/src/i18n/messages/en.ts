@@ -21,7 +21,7 @@ export const en = {
   departsInA11y: 'departs in {minutes} minutes, scheduled time',
   directJourneys: 'Direct journeys',
   transferSuggestion: 'One suggestion with a transfer, not a complete list',
-  noDirectButTransfer: 'No direct journey. One suggestion with a transfer:',
+  noDirectButTransfer: 'No direct journey. With a transfer (not a complete list):',
   noJourneys:
     'No direct journey after {time}, and no transfer suggestion arriving within 4 hours. This does not mean there is no route or that a service is cancelled.',
   outOfCoverage: 'The schedule available runs until {date}. Update the snapshot to search this date.',

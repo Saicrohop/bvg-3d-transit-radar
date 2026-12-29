@@ -18,7 +18,7 @@ const NOTICE = 'A departure is scheduled, but we cannot confirm the service is r
 const SCHEDULE_DATE = 'Schedule from 18 October 2026'
 const UNAVAILABLE = 'The journey planner is not running. Start it on this computer; it takes about a minute to get ready.'
 const FAILED = 'The planner could not answer this search. Try again.'
-const SLOW = 'Still searching. Remote stops can take more than a minute.'
+const SLOW = 'Still searching. Remote stops can take a little longer.'
 
 const station = (station_id: string, name: string): Station => ({
   station_id, name, child_stop_ids: [], lines: [{ short_name: 'U2', mode: 'u_bahn', color: null }],

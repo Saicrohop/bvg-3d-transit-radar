@@ -168,8 +168,20 @@ describe('JourneyList', () => {
 
   it('empty with a transfer suggestion shows noDirectButTransfer', () => {
     renderList(response({ direct_journeys: [], transfer_suggestion: suggestion(['U2', 'U6']) }));
-    expect(screen.getByText('No direct journey. One suggestion with a transfer:')).toBeTruthy();
+    expect(screen.getByText('No direct journey. With a transfer (not a complete list):')).toBeTruthy();
     expect(screen.getByText('U6')).toBeTruthy();
+  });
+
+  it('lists the next journeys with a transfer and opens the one pressed', () => {
+    const second = { ...suggestion(['U2', 'S1']), departure_time: '21:58:00', arrival_time: '22:14:00' };
+    const onOpen = renderList(response({
+      direct_journeys: [],
+      transfer_suggestion: suggestion(['U2', 'U6']),
+      later_transfer_suggestions: [second, suggestion(['U2'])],
+    }));
+    expect(screen.getAllByRole('button')).toHaveLength(2);
+    fireEvent.press(screen.getByRole('button', { name: /U2, S1, 21:58 → 22:14/ }));
+    expect(onOpen).toHaveBeenCalledWith({ kind: 'transfer', suggestion: second, searchedServiceDate: '2026-12-11' });
   });
 
   it('empty with nothing names the 4-hour transfer window without claiming there is no route', () => {

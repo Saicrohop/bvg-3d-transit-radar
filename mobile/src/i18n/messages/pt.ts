@@ -23,7 +23,7 @@ export const pt: Partial<Record<MessageKey, string>> = {
   departsInA11y: 'parte em {minutes} minutos, horário programado',
   directJourneys: 'Viagens diretas',
   transferSuggestion: 'Uma sugestão com troca, não uma lista completa',
-  noDirectButTransfer: 'Sem viagem direta. Uma sugestão com troca:',
+  noDirectButTransfer: 'Sem viagem direta. Com troca (não é uma lista completa):',
   noJourneys:
     'Nenhuma viagem direta após {time} e nenhuma sugestão com troca chegando em até 4 horas. Isso não significa que não exista rota nem que haja cancelamento.',
   outOfCoverage: 'O horário disponível vai até {date}. Atualize o snapshot para consultar esta data.',

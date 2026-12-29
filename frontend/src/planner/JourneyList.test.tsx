@@ -224,8 +224,24 @@ describe('JourneyList', () => {
   it('says so when there is only a suggestion with a transfer', () => {
     renderList(response({ direct_journeys: [], transfer_suggestion: suggestion(['U2', 'U6']) }))
 
-    expect(screen.getByRole('heading').textContent).toBe('No direct journey. One suggestion with a transfer:')
+    expect(screen.getByRole('heading').textContent).toBe('No direct journey. With a transfer (not a complete list):')
     expect(cards()).toHaveLength(1)
+  })
+
+  it('lists the next journeys with a transfer, and selects the one clicked', () => {
+    const first = suggestion(['U2', 'U6'])
+    const second = { ...suggestion(['U2', 'S1']), departure_time: '21:58:00', arrival_time: '22:14:00' }
+    const { onSelect } = renderList(
+      response({ direct_journeys: [], transfer_suggestion: first, later_transfer_suggestions: [second, suggestion(['U2'])] }),
+      { selected: { kind: 'transfer', suggestion: first } },
+    )
+
+    expect(cards().map((card) => card.getAttribute('aria-pressed'))).toEqual(['true', 'false'])
+    expect(cards()[1].textContent).toContain('21:58 → 22:14')
+    fireEvent.click(cards()[1])
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'transfer', suggestion: second, searchedServiceDate: '2026-12-11' },
+    )
   })
 
   it('names the searched time when there is nothing, without claiming there is no route', () => {

@@ -195,9 +195,10 @@ de navegação fica com o builder, preferindo o mínimo de dependências nativas
   - partida já passada (o card ficou na tela): "partiu (programado)" em cor apagada;
   - atualiza a cada 30 s enquanto a tela está visível; para quando o app vai ao fundo;
   - texto acessível: "parte em 5 minutos, horário programado".
-- Sugestão com troca (no máximo uma, como hoje): card com a sequência de linhas
-  (`U2 → U6 → S5`), horários extremos e número de trocas; continua rotulada como
-  "uma sugestão, não lista completa".
+- Viagens com troca: card com a sequência de linhas (`U2 → U6 → S5`) e horários extremos.
+  Sem viagem direta, as próximas 4; ao lado de viagens diretas, só a de chegada mais cedo.
+  Continuam rotuladas como lista não completa. (Mudado em 2026-12-29 a pedido do usuário;
+  antes era sempre uma só.)
 - Rodapé fixo com o aviso de operação não confirmada e snapshot (hash abreviado para 8
   caracteres + data; hash completo no detalhe).
 
@@ -269,7 +270,7 @@ Qualquer que seja a fonte, exibir a atribuição exigida (© OpenStreetMap contr
 
 | Situação | Mensagem (ideia) |
 |---|---|
-| Sem viagem direta, mas há sugestão com troca | "Sem viagem direta. Uma sugestão com troca:" |
+| Sem viagem direta, mas há sugestão com troca | "Sem viagem direta. Com troca (não é uma lista completa):" |
 | Nada encontrado na data/hora dentro da cobertura | "Nenhuma viagem programada entre estas estações após HH:MM. Isso não indica cancelamento." |
 | Data fora da cobertura | "O horário disponível vai até DD/MM. Atualize o snapshot para consultar esta data." |
 | "Agora" fora da cobertura | idem, com destaque, já na tela inicial |

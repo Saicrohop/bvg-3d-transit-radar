@@ -167,13 +167,14 @@ export function JourneyList({ response, origin, now, searchedServiceDate, search
   });
   // Before 06:00 the list may mix the previous service date's night trips with today's.
   const direct = [...response.direct_journeys].sort((a, b) => absoluteDeparture(a) - absoluteDeparture(b));
-  const suggestion =
-    response.transfer_suggestion && response.transfer_suggestion.legs.length > 1
-      ? response.transfer_suggestion
-      : null;
+  // By arrival. A "suggestion" of a single leg is not a transfer, so it is not shown.
+  const suggestions = [response.transfer_suggestion, ...(response.later_transfer_suggestions ?? [])]
+    .filter((suggestion) => suggestion !== null)
+    .filter((suggestion) => suggestion.legs.length > 1);
 
-  const suggestionCard = suggestion ? (
+  const suggestionCard = (suggestion: TransferSuggestion) => (
     <Card
+      key={suggestion.legs.map((l) => `${l.trip_id}-${l.departure_time}`).join()}
       chips={suggestion.legs.map((l) => chip(l.route_short_name, l.route_mode, l.route_color))}
       headsign={null}
       platform={suggestion.legs[0].from_platform_code}
@@ -187,15 +188,15 @@ export function JourneyList({ response, origin, now, searchedServiceDate, search
       countdown={departureCountdown(now, suggestion.service_date, suggestion.departure_time)}
       onPress={() => onOpen({ kind: 'transfer', suggestion, searchedServiceDate })}
     />
-  ) : null;
+  );
 
   if (direct.length === 0) {
     return (
       <View style={styles.list}>
-        {suggestion ? (
+        {suggestions.length > 0 ? (
           <>
             <Text style={styles.heading}>{t('noDirectButTransfer')}</Text>
-            {suggestionCard}
+            {suggestions.map(suggestionCard)}
           </>
         ) : (
           <Text style={styles.message}>{t('noJourneys', { time: searchedDepartureAfter.slice(0, 5) })}</Text>
@@ -225,10 +226,10 @@ export function JourneyList({ response, origin, now, searchedServiceDate, search
         />
       ))}
       {/* Without a multi-leg suggestion nothing is said: a null suggestion only covers 4 hours. */}
-      {suggestion ? (
+      {suggestions.length > 0 ? (
         <>
           <Text style={styles.heading}>{t('transferSuggestion')}</Text>
-          {suggestionCard}
+          {suggestionCard(suggestions[0])}
         </>
       ) : null}
     </View>

@@ -1,11 +1,11 @@
 import { useI18n } from '../i18n'
 import { departureCountdown } from './berlinTime'
-import { displayedMinutes, formatGtfsTime, sortDirect, type JourneyItem } from './journeyFormat'
+import { displayedMinutes, formatGtfsTime, sortDirect, transferSuggestions, type JourneyItem } from './journeyFormat'
 import { countdownLabel, countdownText, lineLabel, platformLabel } from './journeyText'
 import { LineChip } from './LineChip'
 import './planner.css'
 import { otherStopName } from './searchStations'
-import type { JourneySearchResponse, Station, TransitMode } from './types'
+import type { JourneySearchResponse, Station, TransferSuggestion, TransitMode } from './types'
 
 type CardLine = { name: string | null; mode: TransitMode; color: string | null }
 
@@ -73,13 +73,9 @@ export function JourneyList({ response, origin, now, searchedServiceDate, search
 }) {
   const { t } = useI18n()
   const direct = sortDirect(response.direct_journeys)
-  // A "suggestion" of a single leg is not a transfer, so it is not shown.
-  const suggestion =
-    response.transfer_suggestion && response.transfer_suggestion.legs.length > 1
-      ? response.transfer_suggestion
-      : null
+  const suggestions = transferSuggestions(response)
 
-  const suggestionCard = suggestion && (
+  const suggestionCard = (suggestion: TransferSuggestion) => (
     <JourneyCard
       lines={suggestion.legs.map((leg) => ({ name: leg.route_short_name, mode: leg.route_mode, color: leg.route_color }))}
       headsign={null}
@@ -99,11 +95,17 @@ export function JourneyList({ response, origin, now, searchedServiceDate, search
   if (direct.length === 0) {
     return (
       <div className="planner-results">
-        {suggestion ? (
+        {suggestions.length > 0 ? (
           <>
             <p className="planner-message">{t('scheduledTimes')}</p>
             <h2 className="planner-heading">{t('noDirectButTransfer')}</h2>
-            {suggestionCard}
+            <ul className="planner-cards">
+              {suggestions.map((suggestion) => (
+                <li key={suggestion.legs.map((leg) => `${leg.trip_id}-${leg.departure_time}`).join()}>
+                  {suggestionCard(suggestion)}
+                </li>
+              ))}
+            </ul>
           </>
         ) : (
           <p className="planner-message" role="status">
@@ -139,10 +141,10 @@ export function JourneyList({ response, origin, now, searchedServiceDate, search
         ))}
       </ul>
       {/* Without a multi-leg suggestion nothing is said: a null suggestion only covers 4 hours. */}
-      {suggestion && (
+      {suggestions.length > 0 && (
         <>
           <h2 className="planner-heading">{t('transferSuggestion')}</h2>
-          {suggestionCard}
+          {suggestionCard(suggestions[0])}
         </>
       )}
     </div>

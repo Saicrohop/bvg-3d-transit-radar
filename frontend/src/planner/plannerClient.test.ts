@@ -98,6 +98,24 @@ describe('PlannerClient', () => {
 
     await expect(client.planStationJourneys(STATION_REQUEST)).resolves.toEqual(payload)
   })
+  it('checks the later transfer suggestions like the first one', async () => {
+    const [leg] = twoLegSuggestionFixture.legs
+    const search = (later: unknown) => new PlannerClient({
+      transport: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ ...directJourneyFixture, later_transfer_suggestions: later }),
+      } as Response),
+    }).planStationJourneys(STATION_REQUEST)
+
+    await expect(search([twoLegSuggestionFixture])).resolves.toMatchObject({
+      later_transfer_suggestions: [twoLegSuggestionFixture],
+    })
+    for (const bad of [null, {}, [{ ...twoLegSuggestionFixture, legs: [{ ...leg, trip_id: 5 }] }]]) {
+      await expect(search(bad)).rejects.toMatchObject({ code: 'invalid_response' })
+    }
+  })
+
   describe('agency and direction of a line', () => {
     const journey = directJourneyFixture.direct_journeys[0]
     const leg = twoLegSuggestionFixture.legs[0]

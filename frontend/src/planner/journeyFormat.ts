@@ -56,12 +56,19 @@ export function sortDirect(journeys: ScheduledJourney[]): ScheduledJourney[] {
   return [...journeys].sort((a, b) => absoluteDeparture(a) - absoluteDeparture(b))
 }
 
-/** The first card of the results; null without a journey. A "suggestion" of one leg is no card. */
+/** The journeys with a transfer, by arrival. A "suggestion" of one leg is not one. */
+export function transferSuggestions(response: JourneySearchResponse): TransferSuggestion[] {
+  return [response.transfer_suggestion, ...(response.later_transfer_suggestions ?? [])]
+    .filter((suggestion) => suggestion !== null)
+    .filter((suggestion) => suggestion.legs.length > 1)
+}
+
+/** The first card of the results; null without a journey. */
 export function firstJourney(response: JourneySearchResponse, searchedServiceDate: string): JourneyItem | null {
   const [journey] = sortDirect(response.direct_journeys)
   if (journey) return { kind: 'direct', journey, searchedServiceDate }
-  const suggestion = response.transfer_suggestion
-  return suggestion && suggestion.legs.length > 1 ? { kind: 'transfer', suggestion, searchedServiceDate } : null
+  const [suggestion] = transferSuggestions(response)
+  return suggestion ? { kind: 'transfer', suggestion, searchedServiceDate } : null
 }
 
 export type TimelineStop = { key: string; name: string; time: string; platform: string | null }

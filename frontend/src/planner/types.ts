@@ -126,6 +126,8 @@ export interface JourneySearchResponse {
   operation_message: string
   direct_journeys: ScheduledJourney[]
   transfer_suggestion: TransferSuggestion | null
+  /** The next ones after it, when there is no direct journey. Absent from an older service. */
+  later_transfer_suggestions?: TransferSuggestion[]
 }
 
 export interface PlannerErrorEnvelope {

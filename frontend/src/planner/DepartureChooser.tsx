@@ -3,12 +3,11 @@ import { useMemo, type KeyboardEvent } from 'react'
 import { dateLocale, useI18n } from '../i18n'
 import { addDays, berlinNow } from './berlinTime'
 import './planner.css'
+import { TimeSelect } from './TimeSelect'
 
 export type DepartureChoice = { kind: 'now' } | { kind: 'at'; serviceDate: string; time: string }
 
 const pad = (n: number) => String(n).padStart(2, '0')
-const HOURS = Array.from({ length: 24 }, (_, hour) => pad(hour))
-const MINUTES = Array.from({ length: 12 }, (_, index) => pad(index * 5))
 
 /** Days from max(today, min) through max; empty once the schedule has ended. */
 function coveredDays(today: string, min: string, max: string): string[] {
@@ -62,9 +61,6 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
   const otherTime = () => {
     if (value.kind !== 'at') return null
     const { serviceDate, time } = value
-    const [hour, minute] = time.split(':')
-    // A minute off the 5-minute grid stays offered, so it is never altered silently.
-    const minutes = MINUTES.includes(minute) ? MINUTES : [...MINUTES, minute].sort()
     const checkedIndex = shownDays.indexOf(serviceDate)
 
     const chooseDay = (date: string) => onChange({ kind: 'at', serviceDate: date, time })
@@ -100,28 +96,7 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
             </button>
           ))}
         </div>
-        <div className="planner-time">
-          <label className="planner-label">
-            {t('hour')}
-            <select
-              className="planner-select"
-              value={hour}
-              onChange={(event) => onChange({ kind: 'at', serviceDate, time: `${event.target.value}:${minute}` })}
-            >
-              {HOURS.map((option) => <option key={option} value={option}>{option}</option>)}
-            </select>
-          </label>
-          <label className="planner-label">
-            {t('minute')}
-            <select
-              className="planner-select"
-              value={minute}
-              onChange={(event) => onChange({ kind: 'at', serviceDate, time: `${hour}:${event.target.value}` })}
-            >
-              {minutes.map((option) => <option key={option} value={option}>{option}</option>)}
-            </select>
-          </label>
-        </div>
+        <TimeSelect value={time} onChange={(next) => onChange({ kind: 'at', serviceDate, time: next })} />
       </>
     )
   }

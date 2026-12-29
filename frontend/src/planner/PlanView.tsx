@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from 'react'
 
-import { toggleStation } from '../favorites/favorites'
+import {
+  addJourney,
+  draftOf,
+  returnNameOf,
+  returnTimeOf,
+  toggleStation,
+  type JourneyDraft,
+} from '../favorites/favorites'
+import { ReturnHint } from '../favorites/ReturnHint'
+import { SaveJourney } from '../favorites/SaveJourney'
 import { useFavorites } from '../favorites/useFavorites'
 import { dateLocale, useI18n, type Locale, type MessageKey } from '../i18n'
 import { berlinNow } from './berlinTime'
@@ -17,6 +26,9 @@ import type { useStations } from './useStations'
 
 type SearchError = { key: MessageKey; withCoverageDate: boolean; retryable: boolean }
 type SearchResult = { response: JourneySearchResponse; serviceDate: string; departureAfter: string }
+type SearchQuery = { origin: Station | undefined; destination: Station | undefined; departure: DepartureChoice }
+/** While the way back of a saved journey is chosen: what its form starts with. */
+type ReturnTrip = { name: string | null; days: number[] }
 
 const DIRECT_LIMIT = 5
 /** After this long the search says that it may take a while and offers to cancel. */
@@ -76,6 +88,7 @@ export function PlanView({ client, stations, active, ref }: {
   const [result, setResult] = useState<SearchResult | null>(null)
   const [error, setError] = useState<SearchError | null>(null)
   const [selected, setSelected] = useState<JourneyItem | null>(null)
+  const [returning, setReturning] = useState<ReturnTrip | null>(null)
   const requestSeq = useRef(0)
   const request = useRef<AbortController | null>(null)
   const detailRef = useRef<HTMLDivElement>(null)
@@ -134,15 +147,20 @@ export function PlanView({ client, stations, active, ref }: {
   }, [selected])
 
   const today = berlinNow(now).serviceDate
-  const nowOutOfCoverage =
-    departure.kind === 'now' && coverage !== null && (today < coverage.min || today > coverage.max)
+  const todayOutOfCoverage = coverage !== null && (today < coverage.min || today > coverage.max)
+  const nowOutOfCoverage = departure.kind === 'now' && todayOutOfCoverage
   const sameStation = origin !== undefined && origin.station_id === destination?.station_id
-  const canSearch =
-    !searching && !nowOutOfCoverage && !sameStation
-    && coverage !== null && origin !== undefined && destination !== undefined
+  const searchable = (query: SearchQuery): query is SearchQuery & { origin: Station; destination: Station } =>
+    !searching && coverage !== null
+    && query.origin !== undefined && query.destination !== undefined
+    && query.origin.station_id !== query.destination.station_id
+    && !(query.departure.kind === 'now' && todayOutOfCoverage)
+  const canSearch = searchable({ origin, destination, departure })
 
-  const search = async () => {
-    if (!canSearch) return
+  /** Takes what to search for, so that it does not depend on state that has not changed yet. */
+  const search = async (query: SearchQuery) => {
+    if (!searchable(query)) return
+    const { origin, destination, departure } = query
     const { serviceDate, departureAfter } = resolveDeparture(departure)
     const body: StationJourneySearchRequest = {
       origin_station_id: origin.station_id,
@@ -175,13 +193,41 @@ export function PlanView({ client, stations, active, ref }: {
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
-    void search()
+    void search({ origin, destination, departure })
   }
 
   const swap = () => {
     invalidate()
+    setReturning(null)
     setOrigin(destination)
     setDestination(origin)
+  }
+
+  const chosenSource = selected && (selected.kind === 'direct' ? selected.journey : selected.suggestion)
+  let draft: JourneyDraft | null = null
+  if (selected && origin && destination) {
+    draft = draftOf(selected, origin, destination)
+    if (returning) draft = { ...draft, name: returning.name ?? draft.name, days: returning.days }
+  }
+
+  /** False when it could not be saved. */
+  const saveJourney = (journey: JourneyDraft, withReturn: boolean) => {
+    if (!update((current) => addJourney(current, journey))) return false
+    setSaveFailed(false)
+    setReturning(withReturn ? { name: returnNameOf(journey.name), days: journey.days } : null)
+    if (withReturn && result) {
+      const way: SearchQuery = {
+        origin: destination,
+        destination: origin,
+        // The day that was searched: a night journey may belong to the previous service date.
+        departure: { kind: 'at', serviceDate: result.serviceDate, time: returnTimeOf(journey.time) },
+      }
+      setOrigin(way.origin)
+      setDestination(way.destination)
+      setDeparture(way.departure)
+      void search(way)
+    }
+    return true
   }
 
   const snapshot = result?.response.snapshot ?? list?.snapshot
@@ -219,6 +265,7 @@ export function PlanView({ client, stations, active, ref }: {
                   selected={origin}
                   onSelect={(station) => {
                     invalidate()
+                    setReturning(null)
                     setOrigin(station)
                   }}
                 />
@@ -228,6 +275,7 @@ export function PlanView({ client, stations, active, ref }: {
                   selected={destination}
                   onSelect={(station) => {
                     invalidate()
+                    setReturning(null)
                     setDestination(station)
                   }}
                 />
@@ -268,6 +316,8 @@ export function PlanView({ client, stations, active, ref }: {
             </button>
           </form>
 
+          <ReturnHint returning={returning} />
+
           <div className="planner-progress">
             <p className="planner-message" role="status">{slow ? t('slowSearch') : ''}</p>
             {slow && (
@@ -279,7 +329,13 @@ export function PlanView({ client, stations, active, ref }: {
             <div className="planner-problem">
               <p role="alert">{t(error.key, error.withCoverageDate ? { date: coverageEnd } : undefined)}</p>
               {error.retryable && (
-                <button type="button" className="planner-choice" onClick={() => void search()}>{t('retry')}</button>
+                <button
+                  type="button"
+                  className="planner-choice"
+                  onClick={() => void search({ origin, destination, departure })}
+                >
+                  {t('retry')}
+                </button>
               )}
             </div>
           )}
@@ -303,6 +359,12 @@ export function PlanView({ client, stations, active, ref }: {
           aria-label={t('journeyDetailRegion')}
           tabIndex={-1}
         >
+          <SaveJourney
+            source={chosenSource}
+            draft={draft}
+            allowReturn={returning === null}
+            onSave={saveJourney}
+          />
           <JourneyDetail item={selected} active={active} />
         </div>
       </div>

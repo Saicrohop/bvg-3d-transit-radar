@@ -172,12 +172,32 @@
 .planner-map .maplibregl-canvas:focus-visible { outline: 2px solid #e7ff49; outline-offset: -2px; }
 .planner-map .maplibregl-ctrl-attrib a:focus-visible { outline: 2px solid #1a1a1a; outline-offset: -2px; }
 
+.planner-save-area,
+.planner-save,
+.planner-save-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.planner-save-area > .planner-choice { align-self: flex-start; }
+/* Empty, the area takes no room above the detail. */
+.planner-save-area:not(:has(button, form)) { margin-bottom: -16px; }
+.planner-save { gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.planner-save-route { margin: 0; overflow-wrap: anywhere; font-size: 15px; font-weight: 700; }
+.planner-save-lines { margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--muted); }
+.planner-weekdays,
+.planner-save-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.planner-weekday { min-width: 48px; padding: 0 8px; }
+.planner-save-actions button { min-height: 44px; white-space: normal; }
+.planner-save-actions .planner-submit { padding: 0 24px; }
+.planner-save-actions button:disabled { border: 1px dashed #7d6a92; background: var(--panel); color: var(--muted); }
+/* Status regions stay rendered to be announced; without text they take no room. */
+.planner-save-status:empty { margin-top: -8px; }
+.planner-column > .planner-return-hint:empty { margin-top: -16px; }
+
 .planner-footer { padding: 8px 16px 12px; border-top: 1px solid var(--line); }
 .planner-footer p { margin: 0; font-size: 14px; }
 .planner-footer .planner-footer-date { font-size: 12px; color: var(--muted); }
 
 .planner-card:focus-visible,
 .planner-submit:focus-visible,
-.planner-detail:focus-visible { outline: 2px solid #e7ff49; outline-offset: 2px; }
+.planner-detail:focus-visible,
+.planner-return-hint:focus-visible { outline: 2px solid #e7ff49; outline-offset: 2px; }
 /* Inset: the planner reaches the edges of the page. */
 .planner-view:focus-visible { outline: 2px solid #e7ff49; outline-offset: -2px; }

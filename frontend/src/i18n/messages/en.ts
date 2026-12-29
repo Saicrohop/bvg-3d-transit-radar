@@ -29,6 +29,15 @@ export const en = {
   starStation: 'Show {station} first in the list',
   savedStation: 'saved station',
   notSaved: 'This could not be saved on this device.',
+  saveJourney: 'Save journey',
+  journeyName: 'Name',
+  leaveAt: 'I leave at',
+  travelDays: 'Days',
+  chooseDay: 'Choose at least one day.',
+  save: 'Save',
+  saveWithReturn: 'Save and create the return',
+  chooseReturn: 'Now choose the return journey. You can change the time.',
+  journeySaved: 'Journey saved on this device.',
 
   // Search progress and errors
   searching: 'Searching…',

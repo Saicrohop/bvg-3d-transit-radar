@@ -31,6 +31,15 @@ export const de: Record<MessageKey, string> = {
   starStation: '{station} zuerst in der Liste zeigen',
   savedStation: 'gespeicherte Haltestelle',
   notSaved: 'Das konnte auf diesem Gerät nicht gespeichert werden.',
+  saveJourney: 'Strecke speichern',
+  journeyName: 'Name',
+  leaveAt: 'Ich fahre los um',
+  travelDays: 'Tage',
+  chooseDay: 'Wähle mindestens einen Tag.',
+  save: 'Speichern',
+  saveWithReturn: 'Speichern und Rückweg anlegen',
+  chooseReturn: 'Wähle jetzt den Rückweg. Du kannst die Uhrzeit ändern.',
+  journeySaved: 'Strecke auf diesem Gerät gespeichert.',
 
   // Search progress and errors
   searching: 'Suche läuft…',

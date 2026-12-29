@@ -30,6 +30,15 @@ export const pt: Record<MessageKey, string> = {
   starStation: 'Mostrar {station} primeiro na lista',
   savedStation: 'parada salva',
   notSaved: 'Não foi possível salvar neste aparelho.',
+  saveJourney: 'Salvar trajeto',
+  journeyName: 'Nome',
+  leaveAt: 'Saio às',
+  travelDays: 'Dias',
+  chooseDay: 'Escolha pelo menos um dia.',
+  save: 'Salvar',
+  saveWithReturn: 'Salvar e criar a volta',
+  chooseReturn: 'Agora escolha a viagem de volta. Você pode mudar o horário.',
+  journeySaved: 'Trajeto salvo neste aparelho.',
 
   // Search progress and errors
   searching: 'Buscando…',

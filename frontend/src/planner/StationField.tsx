@@ -9,6 +9,7 @@ import {
 } from 'react'
 
 import { useI18n } from '../i18n'
+import { Icon } from '../ui/Icon'
 import { LineChip } from './LineChip'
 import { MODE_ORDER } from './modes'
 import { normalizeStationName, searchStations } from './searchStations'
@@ -181,7 +182,7 @@ export function StationField({ label, stations, failed = false, selected, onSele
                 onClick={() => choose(station)}
               >
                 <span className="planner-option-name">
-                  {starred.has(station.station_id) && <span aria-hidden="true">★ </span>}
+                  {starred.has(station.station_id) && <Icon name="star-filled" />}
                   {station.name}
                 </span>
                 <LineChips lines={station.lines} />
@@ -205,7 +206,7 @@ export function StationField({ label, stations, failed = false, selected, onSele
               aria-pressed={starred.has(selected.station_id)}
               onClick={() => onToggleStar(selected.station_id)}
             >
-              <span aria-hidden="true">{starred.has(selected.station_id) ? '★' : '☆'}</span>
+              <Icon name={starred.has(selected.station_id) ? 'star-filled' : 'star'} />
             </button>
           </div>
           {/* The chips have no separators and stop at six, so the description is its own text. */}

@@ -15,11 +15,8 @@ export function SiteHeader({ area: current, onAreaChange }: {
   const { t } = useI18n()
 
   return (
-    <header className="site-header">
-      <div className="site-brand">
-        <span className="brand-emblem" aria-hidden="true">B/P</span>
-        <h1>BERLIN <span>/</span> PULSE</h1>
-      </div>
+    <header className="site-header" data-area={current}>
+      <h1 className="site-brand">Berlin Pulse</h1>
       <nav className="site-nav" aria-label={t('siteAreas')}>
         {AREAS.map(({ area, label }) => (
           <button

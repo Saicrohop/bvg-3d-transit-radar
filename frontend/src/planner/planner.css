@@ -1,32 +1,23 @@
-/* The planner lives outside .orbital-shell, so it defines the same colours on its own root. */
-.planner {
-  --bg: #070510;
-  --panel: #110d20;
-  --line: #413151;
-  --text: #f5f1ff;
-  --muted: #b7a9ca;
-  --cyan: #35f3ff;
-  color: var(--text);
-  background: var(--bg);
-}
+/* Colours come from theme.css. */
+.planner { color: var(--ink); background: var(--ground); }
 
 .planner-station,
 .planner-departure { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.planner-label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.planner-label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--soft); }
 
-/* Borders of controls use a lighter tone than --line to reach 3:1 against the background. */
+/* Borders of controls use --soft: --rule does not reach 3:1 against the background. */
 .planner-input,
 .planner-select,
 .planner-choice {
   min-height: 44px;
-  border: 1px solid #7d6a92;
+  border: 1px solid var(--soft);
   border-radius: 8px;
   background: var(--panel);
-  color: var(--text);
+  color: var(--ink);
   font-size: 16px;
 }
 .planner-input { box-sizing: border-box; width: 100%; padding: 0 12px; text-overflow: ellipsis; }
-.planner-input::placeholder { color: var(--muted); opacity: 1; }
+.planner-input::placeholder { color: var(--soft); opacity: 1; }
 
 .planner-combobox { position: relative; }
 .planner-popup {
@@ -38,10 +29,10 @@
   max-height: min(360px, 50dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 1px solid #7d6a92;
+  border: 1px solid var(--soft);
   border-radius: 8px;
   background: var(--panel);
-  box-shadow: 0 12px 30px #000a;
+  box-shadow: 0 12px 30px #0003;
 }
 /* Closed, the popup is empty; it stays rendered so the status region is announced. */
 .planner-popup:not([data-open]) { border: 0; box-shadow: none; }
@@ -57,15 +48,17 @@
   border-radius: 6px;
   cursor: pointer;
 }
-.planner-option:hover { background: #26132c; }
-.planner-option[aria-selected='true'] { border-color: var(--cyan); background: #26132c; }
+.planner-option:hover { background: var(--action-soft); }
+.planner-option[aria-selected='true'] { border-color: var(--action); background: var(--action-soft); }
 .planner-option-name { overflow-wrap: anywhere; font-size: 15px; }
-.planner-popup-status { margin: 0; padding: 12px; font-size: 14px; color: var(--muted); }
+.planner-popup-status { margin: 0; padding: 12px; font-size: 14px; color: var(--soft); }
 .planner-popup-status:empty { padding: 0; }
 
 .planner-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.planner-chip { min-width: 28px; padding: 2px 6px; border-radius: 6px; font-size: 12px; font-weight: 700; text-align: center; }
-.planner-chip-more { background: var(--line); color: var(--text); }
+.planner-chip { min-width: 28px; padding: 2px 6px; border-radius: 5px; font-size: 12px; font-weight: 700; text-align: center; }
+/* Square for the U-Bahn, round for the S-Bahn, as on the signs. */
+.planner-chip[data-shape='round'] { border-radius: 999px; }
+.planner-chip-more { background: var(--inset); color: var(--ink); }
 
 .planner-kinds,
 .planner-time { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -73,14 +66,18 @@
 .planner-days { display: flex; gap: 8px; min-width: 0; overflow-x: auto; padding: 5px; }
 .planner-choice { flex: 0 0 auto; min-width: 64px; padding: 0 16px; white-space: nowrap; }
 .planner-choice[aria-pressed='true'],
-.planner-choice[aria-checked='true'] { border-color: var(--cyan); background: var(--cyan); color: var(--bg); font-weight: 700; }
+.planner-choice[aria-checked='true'] { border-color: var(--action); background: var(--action); color: var(--action-ink); font-weight: 700; }
 .planner-select { min-width: 88px; padding: 0 12px; }
+.planner-option-name .icon { margin-right: 4px; vertical-align: -0.25em; }
 .planner-station-chosen { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.planner-star { min-width: 44px; padding: 0; font-size: 20px; }
+.planner-star { display: grid; place-items: center; min-width: 44px; padding: 0; }
+
+/* Instead of the site's half-transparent style, which would take the text below 4.5:1. */
+.planner button:disabled { border: 1px dashed var(--soft); background: var(--inset); color: var(--soft); opacity: 1; }
 
 .planner-input:focus-visible,
 .planner-select:focus-visible,
-.planner-choice:focus-visible { outline: 2px solid #e7ff49; outline-offset: 2px; }
+.planner-choice:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 
 /* The site body does not scroll on desktop, so the planner scrolls inside its parent. */
 .planner-view { display: flex; flex: 1; flex-direction: column; min-height: 0; }
@@ -106,21 +103,21 @@
 .planner-form { display: flex; flex-direction: column; gap: 16px; }
 .planner-route { display: flex; align-items: center; gap: 8px; }
 .planner-route-fields { display: flex; flex: 1; flex-direction: column; gap: 8px; min-width: 0; }
-.planner-swap { min-width: 48px; min-height: 48px; padding: 0; font-size: 20px; }
+.planner-swap { display: grid; place-items: center; min-width: 48px; min-height: 48px; padding: 0; }
 .planner-submit {
   min-height: 48px;
   border: 0;
   border-radius: 8px;
-  background: var(--cyan);
-  color: var(--bg);
+  background: var(--action);
+  color: var(--action-ink);
   font-size: 16px;
   font-weight: 700;
 }
 
-.planner-message { margin: 0; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.planner-message { margin: 0; font-size: 14px; line-height: 1.5; color: var(--soft); }
 .planner-progress,
 .planner-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.planner-problem p { margin: 0; font-size: 14px; line-height: 1.5; color: #ffb4ab; }
+.planner-problem p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink); }
 /* The status region stays rendered to be announced; without text it takes no room. */
 .planner-progress:has(.planner-message:empty) { margin-top: -16px; }
 
@@ -134,36 +131,36 @@
   width: 100%;
   min-height: 56px;
   padding: 10px 12px;
-  border: 2px solid #7d6a92;
+  border: 2px solid var(--soft);
   border-radius: 10px;
   background: var(--panel);
   text-align: left;
 }
-.planner-card[aria-pressed='true'] { border-color: var(--cyan); background: #26132c; }
+.planner-card[aria-pressed='true'] { border-color: var(--action); background: var(--action-soft); }
 /* Dimmed with a muted colour and a dashed edge: transparency would lose contrast. */
-.planner-card-departed { border-style: dashed; color: var(--muted); }
+.planner-card-departed { border-style: dashed; color: var(--soft); }
 .planner-card-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .planner-card-headsign { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; font-size: 16px; }
 .planner-card-countdown { margin-left: auto; font-size: 14px; font-weight: 700; }
-.planner-card-meta { font-size: 13px; color: var(--muted); }
+.planner-card-meta { font-size: 13px; color: var(--soft); }
 
 .planner-journey-stops,
 .planner-timeline,
 .planner-leg { display: flex; flex-direction: column; gap: 8px; }
 .planner-leg-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; overflow-wrap: anywhere; font-size: 15px; }
 .planner-stops { margin: 0; padding: 0 0 0 10px; border-left: 3px solid; list-style: none; }
-.planner-stop { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 14px; color: var(--muted); }
-.planner-stop-end { font-weight: 700; color: var(--text); }
+.planner-stop { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 14px; color: var(--soft); }
+.planner-stop-end { font-weight: 700; color: var(--ink); }
 .planner-stop-time { flex: 0 0 4.5em; font-variant-numeric: tabular-nums; }
 .planner-stop-dot { flex: 0 0 12px; height: 12px; border: 2px solid; border-radius: 50%; }
 .planner-stop-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
-.planner-stop-platform { font-size: 12px; font-weight: 400; color: var(--muted); }
-.planner-transfer { padding: 10px 12px; border-radius: 10px; background: var(--panel); font-size: 13px; color: var(--muted); }
+.planner-stop-platform { font-size: 12px; font-weight: 400; color: var(--soft); }
+.planner-transfer { padding: 10px 12px; border-radius: 10px; background: var(--panel); font-size: 13px; color: var(--soft); }
 .planner-transfer p,
 .planner-missed { margin: 0; }
 .planner-missed { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
-.planner-transfer .planner-missed-connection { margin-top: 4px; color: var(--text); overflow-wrap: anywhere; }
-.planner-transfer p:first-child { font-size: 14px; font-weight: 700; color: var(--text); }
+.planner-transfer .planner-missed-connection { margin-top: 4px; color: var(--ink); overflow-wrap: anywhere; }
+.planner-transfer p:first-child { font-size: 14px; font-weight: 700; color: var(--ink); }
 
 .planner-journey { display: flex; flex-direction: column; gap: 12px; }
 .planner-journey > * { flex-shrink: 0; }
@@ -197,15 +194,14 @@
 .planner-save,
 .planner-save-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .planner-save-area > .planner-choice { align-self: flex-start; }
-.planner-save { gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.planner-save { gap: 12px; padding: 12px; border: 1px solid var(--rule); border-radius: 10px; }
 .planner-save-route { margin: 0; overflow-wrap: anywhere; font-size: 15px; font-weight: 700; }
-.planner-save-lines { margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--muted); }
+.planner-save-lines { margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--soft); }
 .planner-weekdays,
 .planner-save-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .planner-weekday { min-width: 48px; padding: 0 8px; }
 .planner-save-actions button { min-height: 44px; white-space: normal; }
 .planner-save-actions .planner-submit { padding: 0 24px; }
-.planner-save-actions button:disabled { border: 1px dashed #7d6a92; background: var(--panel); color: var(--muted); }
 /* Status regions stay rendered to be announced; without text they take no room. */
 .planner-save-status:empty { margin-top: -8px; }
 .planner-outcome { display: flex; flex-direction: column; gap: 16px; }
@@ -216,26 +212,25 @@
 .planner-favorite-confirm { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .planner-favorites .planner-heading { margin: 0; }
 .planner-favorites .planner-cards > li { min-width: 0; }
-.planner-favorite { position: relative; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.planner-favorite { position: relative; padding: 12px; border: 1px solid var(--rule); border-radius: 10px; }
 .planner-favorite h3,
 .planner-favorite p { margin: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
 .planner-favorite h3 { font-size: 15px; }
 .planner-favorite .planner-chips { margin: 0; padding: 0; list-style: none; }
 /* Names make the buttons long, so their text may wrap. */
 .planner-favorite .planner-choice { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.planner-favorite .planner-choice:disabled { border-style: dashed; color: var(--muted); }
 /* Read by a screen reader, not shown. */
 .planner-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.planner-footer { padding: 8px 16px 12px; border-top: 1px solid var(--line); }
+.planner-footer { padding: 8px 16px 12px; border-top: 1px solid var(--rule); }
 .planner-footer p { margin: 0; font-size: 14px; }
-.planner-footer .planner-footer-date { font-size: 12px; color: var(--muted); }
+.planner-footer .planner-footer-date { font-size: 12px; color: var(--soft); }
 
 .planner-card:focus-visible,
 .planner-submit:focus-visible,
 .planner-detail:focus-visible,
 .planner-return-hint:focus-visible,
 .planner-outcome:focus-visible,
-.planner-favorites h2:focus-visible { outline: 2px solid #e7ff49; outline-offset: 2px; }
+.planner-favorites h2:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 /* Inset: the planner reaches the edges of the page. */
-.planner-view:focus-visible { outline: 2px solid #e7ff49; outline-offset: -2px; }
+.planner-view:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }

@@ -19,6 +19,7 @@ import { ReturnHint } from '../favorites/ReturnHint'
 import { SaveJourney } from '../favorites/SaveJourney'
 import { useFavorites } from '../favorites/useFavorites'
 import { dateLocale, useI18n, type Locale, type MessageKey } from '../i18n'
+import { Icon } from '../ui/Icon'
 import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import { berlinNow } from './berlinTime'
 import { DepartureChooser, type DepartureChoice } from './DepartureChooser'
@@ -430,7 +431,7 @@ export function PlanView({ client, stations, active, ref }: {
                 <NotSaved attempt={starFailures} />
               </div>
               <button type="button" className="planner-choice planner-swap" aria-label={t('swap')} title={t('swap')} onClick={swap}>
-                ⇅
+                <Icon name="swap" />
               </button>
             </div>
 

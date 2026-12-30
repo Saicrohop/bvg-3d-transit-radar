@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { BERLIN_TRANSIT_LINE_COLORS } from '../ui/berlinTransitColors'
 import {
-  APP_BACKGROUND,
   MAP_BACKGROUND,
   MODE_COLORS,
   MODE_ORDER,
   contrastRatio,
+  darkenForWhite,
   lineColor,
+  lineOutline,
   mapLineColor,
   readableTextColor,
 } from './modes'
@@ -24,14 +25,12 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
+const FILLS = [...Object.values(MODE_COLORS), ...Object.values(BERLIN_TRANSIT_LINE_COLORS)]
+
 describe('mode colours', () => {
   it('covers every mode in MODE_ORDER', () => {
     expect(MODE_ORDER).toEqual(['u_bahn', 's_bahn', 'tram', 'bus', 'regional', 'ferry', 'other'])
     expect(Object.keys(MODE_COLORS).sort()).toEqual([...MODE_ORDER].sort())
-  })
-
-  it.each(MODE_ORDER)('%s meets WCAG AA (4.5:1) on the app background', (mode) => {
-    expect(contrast(MODE_COLORS[mode], APP_BACKGROUND)).toBeGreaterThanOrEqual(4.5)
   })
 
   it('lineColor prefers a valid route colour', () => {
@@ -64,9 +63,45 @@ describe('readableTextColor', () => {
   })
 
   it('reaches AA contrast for every mode and official line colour', () => {
-    for (const color of [...Object.values(MODE_COLORS), ...Object.values(BERLIN_TRANSIT_LINE_COLORS)]) {
-      expect(contrast(color, readableTextColor(color))).toBeGreaterThanOrEqual(4.5)
+    for (const color of FILLS) {
+      expect(contrast(readableTextColor(color), color)).toBeGreaterThanOrEqual(4.5)
     }
+  })
+})
+
+describe('lineOutline', () => {
+  it('is white where white shows on the line, else dark', () => {
+    expect(lineOutline('#f0d722')).toBe('#17181c')
+    expect(lineOutline('#007734')).toBe('#ffffff')
+  })
+
+  it('reaches 3:1 against every mode and official line colour', () => {
+    for (const color of FILLS) {
+      expect(contrast(color, lineOutline(color)), color).toBeGreaterThanOrEqual(3)
+    }
+  })
+})
+
+describe('darkenForWhite', () => {
+  it('gives every mode and official line colour 6:1 with white', () => {
+    for (const color of FILLS) {
+      const dark = darkenForWhite(color)
+      expect(dark).toMatch(/^#[0-9a-fA-F]{6}$/)
+      expect(contrast(dark, '#ffffff'), color).toBeGreaterThanOrEqual(6)
+    }
+  })
+
+  it('returns a colour that already has it unchanged', () => {
+    expect(darkenForWhite('#224F86')).toBe('#224F86')
+  })
+
+  it('only darkens, keeping the hue', () => {
+    const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+    const [r, g, b] = channels(darkenForWhite('#f0d722'))
+    const share = r / 0xf0
+    expect(share).toBeLessThan(1)
+    expect(Math.abs(g - 0xd7 * share)).toBeLessThanOrEqual(1)
+    expect(Math.abs(b - 0x22 * share)).toBeLessThanOrEqual(1)
   })
 })
 

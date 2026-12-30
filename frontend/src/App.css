@@ -7,27 +7,30 @@
   .site[data-area='radar'] .site-main { flex: 1 0 auto; overflow: visible; }
 }
 
-/* The header is outside .orbital-shell and .planner, so it does not use their colour variables. */
-.site-header { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 8px 16px; border-bottom: 1px solid #284752; background: #071119; color: #f3f7fa; }
-.site-brand { display: flex; align-items: center; gap: 12px; }
-.brand-emblem { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid #56e8d7; border-radius: 10px; background: #10232a; color: #56e8d7; font: bold 18px Consolas,monospace; }
-.site-brand h1 { margin: 0; font-size: 20px; line-height: 1.1; letter-spacing: .07em; font-weight: 750; white-space: nowrap; }
-.site-brand h1 span { color: #56e8d7; }
-.site-nav { display: flex; gap: 8px; }
-.site-language { display: flex; gap: 4px; margin-left: auto; }
-.site-nav button, .site-language__option { min-width: 44px; min-height: 44px; border: 1px solid #5f7f8c; border-radius: 8px; background: #0c1720; color: #d5e1e5; font-size: 14px; }
-.site-nav button { padding: 4px 16px; }
-.site-language__option { padding: 4px 8px; }
-.site-nav button:hover, .site-language__option:hover { background: #12242e; }
-/* Bold and underlined as well, so that the current choice does not depend on colour. */
-.site-nav button[aria-current='page'], .site-language__option[aria-pressed='true'] { border-color: #56e8d7; background: #10262b; color: #8ff5e5; font-weight: 700; text-decoration: underline 2px; text-underline-offset: 5px; }
+/* The header is outside .orbital-shell and .planner; its colours come from theme.css. */
+.site-header { --thumb: var(--panel); flex-shrink: 0; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px 16px; padding: 8px 20px; border-bottom: 1px solid var(--rule); background: var(--panel); color: var(--ink); }
+.site-brand { justify-self: start; margin: 0; font-size: 18px; line-height: 1.2; font-weight: 650; letter-spacing: -.022em; white-space: nowrap; }
+.site-nav { display: flex; padding: 3px; border-radius: 13px; background: var(--inset); }
+.site-language { display: flex; justify-self: end; gap: 2px; }
+.site-nav button, .site-language__option { min-width: 44px; min-height: 44px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--soft); font-size: 15px; }
+.site-nav button { padding: 4px 18px; white-space: nowrap; }
+.site-language__option { padding: 4px 8px; font-size: 14px; }
+.site-nav button:hover, .site-language__option:hover { color: var(--ink); }
+/* Bold and filled, so the current choice does not depend on colour. */
+.site-nav button[aria-current='page'], .site-language__option[aria-pressed='true'] { color: var(--ink); font-weight: 700; }
+.site-nav button[aria-current='page'] { background: var(--thumb); box-shadow: 0 1px 3px #0002; }
+.site-language__option[aria-pressed='true'] { background: var(--inset); }
+/* Forced colours drop the fill, so the choice is underlined there. */
+@media (forced-colors: active) { .site-nav button[aria-current='page'], .site-language__option[aria-pressed='true'] { text-decoration: underline 2px; text-underline-offset: 5px; } }
+/* The panel colour is darker than the track in the dark scheme, so the chosen part gets its own. */
+@media (prefers-color-scheme: dark) { .site-header { --thumb: #4a4e57; } }
+.site-header[data-area='radar'] { --thumb: #4a4e57; }
 @media (max-width: 760px) {
   /* Two rows: brand and language, then the areas side by side. */
-  .site-header { gap: 8px; padding: 8px 12px; }
-  .site-nav { order: 1; flex: 1 0 100%; }
+  .site-header { grid-template-columns: 1fr auto; padding: 8px 12px; }
+  .site-nav { grid-column: 1 / -1; grid-row: 2; }
   .site-nav button { flex: 1 1 0; min-width: 0; padding: 4px 8px; }
 }
-@media (max-width: 560px) { .brand-emblem { display: none; } .site-brand h1 { font-size: 18px; } }
 
 .orbital-shell {
   --bg: #070510;
@@ -38,6 +41,10 @@
   --cyan: #35f3ff;
   --pink: #ff70ce;
   --yellow: #e7ff49;
+  /* The radar keeps its own look; index.css now follows the system for the rest of the site. */
+  color-scheme: dark;
+  font-family: 'Bahnschrift', 'Segoe UI', sans-serif;
+  font-variant-numeric: normal;
   flex: 1;
   min-height: 440px;
   display: flex;
@@ -46,6 +53,8 @@
   background: var(--bg);
   color: var(--text);
 }
+.orbital-shell :is(button, input, summary, a):focus-visible { outline-color: #e7ff49; }
+.orbital-shell ::selection { background: #35f3ff; color: #070510; }
 .orbital-header { position: relative; z-index: 5; display: flex; align-items: center; gap: 24px; padding: 18px 24px; border-bottom: 1px solid #68335e; background: linear-gradient(110deg,#160e26,#090711 70%); box-shadow: 0 1px #ff39c326,0 10px 35px #0008; }
 .eyebrow { margin: 0; font: 12px/1.5 Consolas,monospace; letter-spacing: .13em; color: var(--muted); }
 .connection-status { margin-left: auto; display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 8px 12px; border: 1px solid #71552c; background: #171020; color: #ffe2a6; font: 12px/1.4 Consolas,monospace; }

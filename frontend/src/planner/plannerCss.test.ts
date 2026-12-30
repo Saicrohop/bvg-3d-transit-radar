@@ -35,6 +35,25 @@ describe('planner.css', () => {
     expect(rule.getPropertyValue('outline-offset')).toBe('-2px')
   })
 
+  // The site's half-transparent disabled style would take the text below 4.5:1.
+  it('draws disabled buttons with a readable pair instead of transparency', () => {
+    const rule = declarations('.planner button:disabled')
+    expect(rule.getPropertyValue('opacity')).toBe('1')
+    expect(rule.getPropertyValue('color')).toBe('var(--soft)')
+    expect(rule.getPropertyValue('background')).toBe('var(--inset)')
+  })
+
+  it('writes errors and placeholders in colours of the current scheme', () => {
+    expect(declarations('.planner-problem p').getPropertyValue('color')).toBe('var(--ink)')
+    expect(declarations('.planner-input::placeholder').getPropertyValue('color')).toBe('var(--soft)')
+  })
+
+  // Every other colour comes from theme.css; these rings sit on the dark map and its light attribution.
+  it('has no colour of its own apart from the map', () => {
+    const own = css.match(/#[0-9a-f]{3,8}\b/gi)!.filter((color) => !color.startsWith('#000'))
+    expect([...new Set(own)].sort()).toEqual(['#1a1a1a', '#e7ff49', '#fffc'])
+  })
+
   // Otherwise the hidden text is placed against the page, far from its card.
   it('keeps the hidden weekdays inside their saved journey', () => {
     expect(declarations('.planner-favorite').getPropertyValue('position')).toBe('relative')

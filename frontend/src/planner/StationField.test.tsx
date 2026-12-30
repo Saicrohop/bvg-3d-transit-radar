@@ -241,9 +241,9 @@ describe('StationField', () => {
       'U Nollendorfplatz (Berlin), U1',
     ])
     expect(activeOption()).toContain('Zoologischer')
-    const star = screen.getByText('★', { selector: '.planner-option span' })
-    expect(star.getAttribute('aria-hidden')).toBe('true')
-    expect(options()[1].textContent).not.toContain('★')
+    const star = '[data-icon="star-filled"]'
+    expect(options()[0].querySelector(star)?.getAttribute('aria-hidden')).toBe('true')
+    expect(options()[1].querySelector(star)).toBeNull()
   })
 
   it.each([

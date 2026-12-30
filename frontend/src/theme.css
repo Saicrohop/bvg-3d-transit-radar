@@ -1,0 +1,43 @@
+/* The colours of the site: light, or dark when the system asks for it. */
+:root {
+  --ground: #f2f3f6;
+  --panel: #ffffff;
+  --inset: #eceef2;
+  --ink: #17181c;
+  --soft: #5c5f69;
+  --rule: #dcdee4;
+  --action: #0062d6;
+  --action-ink: #ffffff;
+  --action-soft: #e4effc;
+  --lift: 0 1px 2px #1a203014, 0 6px 18px #1a20300f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #121316;
+    --panel: #1e2024;
+    --inset: #2b2e34;
+    --ink: #f4f5f7;
+    --soft: #a9adb8;
+    --rule: #363a42;
+    --action: #6cb0ff;
+    --action-ink: #07182c;
+    --action-soft: #1d3048;
+    --lift: none;
+  }
+}
+
+/* The radar stays dark whatever the system uses, and so does the header above it. */
+.site-header[data-area='radar'] {
+  color-scheme: dark;
+  --ground: #121316;
+  --panel: #1e2024;
+  --inset: #2b2e34;
+  --ink: #f4f5f7;
+  --soft: #a9adb8;
+  --rule: #363a42;
+  --action: #6cb0ff;
+  --action-ink: #07182c;
+  --action-soft: #1d3048;
+  --lift: none;
+}

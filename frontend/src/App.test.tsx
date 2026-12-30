@@ -257,7 +257,7 @@ describe('Site areas', () => {
     const expectStructure = () => {
       expect(document.querySelectorAll('main')).toHaveLength(1)
       expect(document.querySelectorAll('h1')).toHaveLength(1)
-      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('BERLIN / PULSE')
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Berlin Pulse')
       expect(navigation().contains(plan) && navigation().contains(live)).toBe(true)
     }
     expectStructure()
@@ -278,6 +278,17 @@ describe('Site areas', () => {
     expect(shell?.hidden).toBe(true)
     expect(screen.getAllByRole('status').some(status => shell?.contains(status))).toBe(false)
     expect(shell?.contains(document.activeElement)).toBe(false)
+  })
+
+  // The radar stays dark in the first stage, and the header above it with it.
+  it('marks the header while the radar is open', () => {
+    render(<App />)
+    const header = () => document.querySelector('.site-header')?.getAttribute('data-area')
+    expect(header()).toBe('plan')
+    openArea('Live radar')
+    expect(header()).toBe('radar')
+    openArea('Plan a journey')
+    expect(header()).toBe('plan')
   })
 
   it('offers the planner when there is no live data, and moves the focus there', () => {
@@ -442,7 +453,7 @@ describe('Orbital production radar', () => {
   })
   it('renders the approved Orbital shell with accepted snapshot totals and real map data', () => {
     renderRadar()
-    expect(screen.getByRole('heading', { name: 'BERLIN / PULSE' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Berlin Pulse' })).toBeTruthy()
     expect(screen.getByText('Connected')).toBeTruthy()
     expect(screen.getByTestId('snapshot-count').textContent).toBe('1')
     expect(screen.getByTestId('map-trips').textContent).toBe('trip-42')

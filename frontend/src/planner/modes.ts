@@ -81,3 +81,22 @@ export function readableTextColor(fill: string): string {
   if (Math.max(onDark, onLight) < 4.5) return BLACK_TEXT
   return onDark >= onLight ? DARK_TEXT : LIGHT_TEXT
 }
+
+/** Dark ink of the light scheme (theme.css). */
+const DARK_OUTLINE = '#17181c'
+
+/** Casing around a line or mark of this colour: white, unless white would not show on it. */
+export function lineOutline(fill: string): '#ffffff' | '#17181c' {
+  return contrastRatio(fill, '#ffffff') >= 3 ? '#ffffff' : DARK_OUTLINE
+}
+
+/** The same hue, scaled towards black until white text on it has 6:1. */
+export function darkenForWhite(fill: string): string {
+  let color = fill
+  for (let percent = 99; contrastRatio(color, LIGHT_TEXT) < 6; percent -= 1) {
+    color = `#${[1, 3, 5]
+      .map((i) => Math.round((parseInt(fill.slice(i, i + 2), 16) * percent) / 100).toString(16).padStart(2, '0'))
+      .join('')}`
+  }
+  return color
+}

@@ -145,6 +145,42 @@ describe('FavoriteList', () => {
     expect(button('Delete Work').disabled).toBe(false)
   })
 
+  it('names the stop to board at when it is another stop of the station, also to a screen reader', () => {
+    const joined = { ...NOLLENDORF, other_station_ids: ['de:tram'] }
+    const item: JourneyItem = {
+      kind: 'direct',
+      journey: {
+        ...directJourneyFixture.direct_journeys[0], origin_stop_id: 'de:tram::1', origin_stop_name: 'Nollendorfplatz Tram (Berlin)',
+      },
+    }
+    setup({
+      journeys: [WORK], stations: [joined, ALEX],
+      upcoming: new Map([[WORK.id, item]]), now: new Date('2026-11-03T06:56:00Z'),
+    })
+    const card = screen.getByRole('article', { name: 'Work' })
+
+    expect(within(card).getByText('from Nollendorfplatz Tram').getAttribute('aria-hidden')).toBe('true')
+    const described = button('Find journeys for Work').getAttribute('aria-describedby')!
+    expect(document.getElementById(described)!.textContent)
+      .toContain('Platform 4, from Nollendorfplatz Tram, departs in 6 minutes')
+  })
+
+  it.each([
+    // Asked before midnight for a departure of the next day, and shown after midnight.
+    ['of the day that has begun', '2026-11-04', '00:10:00', '2026-11-03', '2026-11-03T23:05:00Z', /^00:10 – /],
+    ['still of tomorrow', '2026-11-03', '24:10:00', '2026-11-03', '2026-11-03T22:50:00Z', /^00:10 \+1 – /],
+    ['of a night trip of yesterday', '2026-11-03', '24:10:00', '2026-11-03', '2026-11-03T23:05:00Z', /^00:10 – /],
+  ])('marks the day of a departure %s against today in Berlin', (_, service_date, departure_time, asked, now, times) => {
+    const item: JourneyItem = {
+      kind: 'direct',
+      journey: { ...directJourneyFixture.direct_journeys[0], service_date, departure_time, arrival_time: departure_time },
+      searchedServiceDate: asked,
+    }
+    setup({ journeys: [WORK], upcoming: new Map([[WORK.id, item]]), now: new Date(now) })
+
+    expect(within(screen.getByRole('article', { name: 'Work' })).getByText(times)).toBeTruthy()
+  })
+
   it('has one button that opens a journey, and draws edit and delete as icons', () => {
     setup({ journeys: [WORK] })
     const buttons = within(screen.getByRole('article', { name: 'Work' })).getAllByRole('button')

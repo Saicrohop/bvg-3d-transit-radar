@@ -1,9 +1,8 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 
 import { useI18n } from '../i18n'
-import { departureCountdown } from './berlinTime'
-import { formatGtfsTime, timelineOf, timesOf, type JourneyItem } from './journeyFormat'
-import { countdownLabel, countdownText, journeyFacts, lineLabel } from './journeyText'
+import type { JourneyItem } from './journeyFormat'
+import { cardText } from './journeyText'
 import { JourneyRibbon } from './JourneyRibbon'
 import './planner.css'
 
@@ -28,24 +27,14 @@ export function JourneyCard({ item, stop, now, open, onClick, children }: {
     pressed.current = false
   }, [open])
 
-  const { service_date, departure_time, arrival_time } = timesOf(item)
-  const countdown = departureCountdown(now, service_date, departure_time)
-  const soon = countdownText(countdown, t, locale)
-  const time = (value: string) => formatGtfsTime(value, service_date, item.searchedServiceDate)
-  const times = `${time(departure_time)} – ${time(arrival_time)}`
-  const facts = journeyFacts(item, t, locale)
-  const stopText = stop && t('leavesFrom', { stop })
-  const lines = timelineOf(item).legs.map((leg) => lineLabel(leg.lineName, leg.mode, t))
-  const label = [lines.join(', '), times, facts, stopText, countdownLabel(countdown, t, locale)]
-    .filter(Boolean)
-    .join(', ')
+  const { departed, soon, times, facts, stopText, label } = cardText(item, stop, now, t, locale)
 
   return (
     <div className="planner-journey" data-open={open || undefined}>
       <button
         ref={buttonRef}
         type="button"
-        className={countdown.kind === 'departed' ? 'planner-card planner-card-departed' : 'planner-card'}
+        className={departed ? 'planner-card planner-card-departed' : 'planner-card'}
         aria-expanded={open}
         aria-controls={open ? detailId : undefined}
         // Not `disabled`, which would take the focus away.

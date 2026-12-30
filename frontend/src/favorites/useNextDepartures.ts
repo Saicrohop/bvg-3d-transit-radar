@@ -14,6 +14,11 @@ const LIMIT = 4
 const SLOW_MS = 5_000
 /** After a failure, or an answer with nothing to show, before the same is asked again. */
 const PAUSE_MS = 5 * 60_000
+/**
+ * The planner goes on computing an aborted search. So soon after coming back, a slow answer
+ * may only be waiting behind that one.
+ */
+const BUSY_AFTER_RETURN_MS = 30_000
 
 type Wanted = { id: number; key: string; origin: Station; destination: Station }
 type Answer = {
@@ -52,7 +57,10 @@ export function useNextDepartures({ client, journeys, stations, enabled, now }: 
   const visible = usePageVisibility()
   const running = useRef<{ id: number; key: string; controller: AbortController } | null>(null)
   const tooSlow = useRef(false)
-  const unreachableUntil = useRef(0)
+  const pausedUntil = useRef(0)
+  const wasEnabled = useRef(false)
+  const hasBeenEnabled = useRef(false)
+  const returnedAt = useRef(-Infinity)
 
   const wanted = wantedOf(journeys, stations)
   const upcoming = new Map<number, JourneyItem>()
@@ -80,9 +88,12 @@ export function useNextDepartures({ client, journeys, stations, enabled, now }: 
     if (signal.aborted) return
     const body = searchRequest(origin, destination, { kind: 'now' })
     const askedAt = Date.now()
+    const soonAfterReturn = askedAt - returnedAt.current < BUSY_AFTER_RETURN_MS
     const timer = setTimeout(() => {
-      tooSlow.current = true
+      if (soonAfterReturn) pausedUntil.current = Date.now() + PAUSE_MS
+      else tooSlow.current = true
       controller.abort()
+      running.current = null
     }, SLOW_MS)
     signal.addEventListener('abort', () => clearTimeout(timer))
     let response: JourneySearchResponse | null = null
@@ -90,7 +101,7 @@ export function useNextDepartures({ client, journeys, stations, enabled, now }: 
       response = await client.planStationJourneys(body, signal)
     } catch (error) {
       if (!signal.aborted && error instanceof PlannerApiError && error.code === 'network_unavailable') {
-        unreachableUntil.current = Date.now() + PAUSE_MS
+        pausedUntil.current = Date.now() + PAUSE_MS
       }
     }
     clearTimeout(timer)
@@ -103,13 +114,16 @@ export function useNextDepartures({ client, journeys, stations, enabled, now }: 
 
   // After every render, and before the person's own search is sent: a layout effect.
   useLayoutEffect(() => {
+    if (enabled && !wasEnabled.current && hasBeenEnabled.current) returnedAt.current = Date.now()
+    wasEnabled.current = enabled
+    hasBeenEnabled.current ||= enabled
     const on = enabled && visible
     const current = running.current
     if (current && !(on && wanted.some((one) => one.id === current.id && one.key === current.key))) {
       current.controller.abort()
       running.current = null
     }
-    if (!on || running.current || tooSlow.current || now.getTime() < unreachableUntil.current) return
+    if (!on || running.current || tooSlow.current || now.getTime() < pausedUntil.current) return
     const next = wanted.find(isDue)
     if (next) void ask(next)
   })

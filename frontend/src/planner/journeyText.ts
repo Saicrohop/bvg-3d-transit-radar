@@ -1,6 +1,6 @@
 // Translated wording for journey cards and the stop timeline (no React).
 import { countText, type Locale, type MessageKey, type Translator } from '../i18n'
-import { gtfsTimeToEpochMs, type Countdown } from './berlinTime'
+import { departureCountdown, gtfsTimeToEpochMs, type Countdown } from './berlinTime'
 import { displayedMinutes, formatGtfsTime, timesOf, timelineOf, type JourneyItem } from './journeyFormat'
 import { shortStopName } from './stopName'
 import type { AfterMissedConnection, ScheduledTransfer, TransitMode } from './types'
@@ -68,6 +68,27 @@ export function journeyFacts(item: JourneyItem, t: Translator, locale: Locale): 
     walks.length > 0 ? t('walkMinutes', { minutes: walks.reduce((sum, minutes) => sum + minutes) }) : null,
     platformLabel(legs[0].stops[0].platform, legs[0].mode, t),
   ].filter(Boolean).join(', ')
+}
+
+/** What the card of a journey says, in the results and on a saved journey. */
+export function cardText(item: JourneyItem, stop: string | null, now: Date, t: Translator, locale: Locale) {
+  const { service_date, departure_time, arrival_time } = timesOf(item)
+  const countdown = departureCountdown(now, service_date, departure_time)
+  const time = (value: string) => formatGtfsTime(value, service_date, item.searchedServiceDate)
+  const times = `${time(departure_time)} – ${time(arrival_time)}`
+  const facts = journeyFacts(item, t, locale)
+  const stopText = stop && t('leavesFrom', { stop })
+  const lines = timelineOf(item).legs.map((leg) => lineLabel(leg.lineName, leg.mode, t))
+  return {
+    departed: countdown.kind === 'departed',
+    /** The countdown; without one the times are the headline. */
+    soon: countdownText(countdown, t, locale),
+    times,
+    facts,
+    stopText,
+    /** All of it in one spoken sentence. */
+    label: [lines.join(', '), times, facts, stopText, countdownLabel(countdown, t, locale)].filter(Boolean).join(', '),
+  }
 }
 
 /** "If you miss it: U2 + S2 at 20:02, arrives 20:15 (5 min later)", in scheduled times. */

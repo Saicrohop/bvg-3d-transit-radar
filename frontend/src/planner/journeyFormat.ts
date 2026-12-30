@@ -1,6 +1,9 @@
 // Pure rules for journey cards and the stop timeline (no React, no translated text).
 import { departureCountdown, epochMsToGtfsTime, gtfsTimeToEpochMs } from './berlinTime'
-import type { JourneySearchResponse, ScheduledJourney, ScheduledTransfer, TransferSuggestion, TransitMode } from './types'
+import { otherStopName } from './searchStations'
+import type {
+  JourneySearchResponse, ScheduledJourney, ScheduledTransfer, Station, TransferSuggestion, TransitMode,
+} from './types'
 
 export type JourneyItem = (
   | { kind: 'direct'; journey: ScheduledJourney }
@@ -98,6 +101,14 @@ export function mainJourneys(response: JourneySearchResponse, searchedServiceDat
 /** The first card of the results; null without a journey. */
 export function firstJourney(response: JourneySearchResponse, searchedServiceDate: string): JourneyItem | null {
   return mainJourneys(response, searchedServiceDate)[0] ?? null
+}
+
+/** The stop to board at, when it is not the main one of the station searched from. */
+export function boardingStopName(origin: Station, item: JourneyItem): string | null {
+  const first = item.kind === 'direct' ? item.journey : item.suggestion.legs[0]
+  return 'from_stop_id' in first
+    ? otherStopName(origin, first.from_stop_id, first.from_stop_name)
+    : otherStopName(origin, first.origin_stop_id, first.origin_stop_name)
 }
 
 /** The first journey of the results that has not departed by `now`; null without one. */

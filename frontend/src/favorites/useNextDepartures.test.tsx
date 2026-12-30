@@ -37,6 +37,7 @@ const answer = (...departures: string[]): JourneySearchResponse => ({
 const NONE = answer()
 
 type Plan = PlannerClient['planStationJourneys']
+type Deferred = { resolve(response: JourneySearchResponse): void; reject(error: unknown): void }
 type Props = Parameters<typeof useNextDepartures>[0]
 
 const never = () => new Promise<JourneySearchResponse>(() => {})
@@ -159,6 +160,63 @@ describe('useNextDepartures', () => {
 
     expect(plan).toHaveBeenCalledOnce()
     expect(shown()).toEqual([])
+  })
+
+  it.each([
+    ['only pauses for 5 minutes after a request sent within 30 s of coming back', 29_999, 2],
+    ['gives up for good after a request sent 30 s after coming back', 30_000, 1],
+  ])('%s is too slow', async (_, sentAfter, sent) => {
+    const plan = vi.fn<Plan>(never)
+    const { update, tick } = await setup({ journeys: [FIVE[0]], enabled: false }, plan)
+    await update({ enabled: true })
+    await update({ enabled: false })
+    plan.mockClear()
+    // Back, with the journey's station known only later: the request is sent then.
+    await update({ enabled: true, stations: null })
+    await wait(sentAfter)
+    await update({ stations: STATIONS })
+    await wait(5_000)
+    expect(plan.mock.calls[0][1]?.aborted).toBe(true)
+
+    await tick(new Date(Date.now() + 5 * 60_000 - 1))
+    expect(plan).toHaveBeenCalledOnce()
+    await tick(new Date(Date.now() + 1))
+
+    expect(plan).toHaveBeenCalledTimes(sent)
+  })
+
+  it('gives up for good after a slow request when it was enabled for the first time only later', async () => {
+    const plan = vi.fn<Plan>(never)
+    const { update, tick } = await setup({ enabled: false }, plan)
+
+    await update({ enabled: true })
+    await wait(5_000)
+    await tick(at('08:30:00'))
+
+    expect(plan).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['answer', (old: Deferred) => old.resolve(answer('08:06:00'))],
+    ['failure', (old: Deferred) => old.reject(new PlannerApiError('network_unavailable', 'no', 0))],
+  ])('ignores the late %s of an aborted request and keeps to one at a time', async (_, settleOld) => {
+    const pending: Deferred[] = []
+    const plan = vi.fn<Plan>(() => new Promise((resolve, reject) => pending.push({ resolve, reject })))
+    const { update, tick, shown } = await setup({ journeys: FIVE.slice(0, 2) }, plan)
+
+    await update({ journeys: [journey(1, 'de:a', 'de:f'), FIVE[1]] })
+    expect(destinations(plan)).toEqual(['de:b', 'de:f'])
+    expect(plan.mock.calls[0][1]?.aborted).toBe(true)
+    await act(async () => settleOld(pending[0]))
+    await tick(at('08:01:00'))
+
+    expect(plan).toHaveBeenCalledTimes(2)
+    expect(plan.mock.calls[1][1]?.aborted).toBe(false)
+    expect(shown()).toEqual([])
+    await act(async () => pending[1].resolve(answer('08:20:00')))
+    await settle()
+    expect(shown()).toEqual([[1, '08:20:00']])
+    expect(destinations(plan)).toEqual(['de:b', 'de:f', 'de:c'])
   })
 
   it('goes on after a failure, and asks for the failed one only 5 minutes later', async () => {

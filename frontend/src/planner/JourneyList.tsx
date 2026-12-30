@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from '
 import { countText, useI18n } from '../i18n'
 import { JourneyCard } from './JourneyCard'
 import {
+  boardingStopName,
   journeyKey,
   mainJourneys,
   otherWays,
@@ -11,7 +12,6 @@ import {
   type JourneyItem,
 } from './journeyFormat'
 import './planner.css'
-import { otherStopName } from './searchStations'
 import type { JourneySearchResponse, Station, TransferSuggestion } from './types'
 import type { LaterState } from './useJourneySearch'
 
@@ -99,14 +99,10 @@ export function JourneyList({ response, alternatives = null, later, origin, now,
   const suggestion = hasDirect ? transferSuggestions(response).at(0) : undefined
 
   const journeyCard = (item: JourneyItem) => {
-    const first = item.kind === 'direct' ? item.journey : item.suggestion.legs[0]
-    const stop = 'from_stop_id' in first
-      ? otherStopName(origin, first.from_stop_id, first.from_stop_name)
-      : otherStopName(origin, first.origin_stop_id, first.origin_stop_name)
     // Not the object: a later page may bring the open journey as another one.
     const open = selected !== null && sameJourney(selected, item)
     return (
-      <JourneyCard item={item} stop={stop} now={now} open={open} onClick={() => onSelect(item)}>
+      <JourneyCard item={item} stop={boardingStopName(origin, item)} now={now} open={open} onClick={() => onSelect(item)}>
         {children}
       </JourneyCard>
     )

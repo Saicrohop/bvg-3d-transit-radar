@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 
 import { useI18n } from '../i18n'
-import { departureCountdown } from '../planner/berlinTime'
-import { formatGtfsTime, timelineOf, timesOf, type JourneyItem } from '../planner/journeyFormat'
+import { berlinNow } from '../planner/berlinTime'
+import { boardingStopName, type JourneyItem } from '../planner/journeyFormat'
 import { JourneyRibbon } from '../planner/JourneyRibbon'
-import { countdownLabel, countdownText, journeyFacts, lineLabel } from '../planner/journeyText'
+import { cardText, lineLabel } from '../planner/journeyText'
 import { LineChip } from '../planner/LineChip'
 import '../planner/planner.css'
 import { findStation } from '../planner/searchStations'
@@ -19,16 +19,11 @@ import { weekdayName } from './weekdays'
 type Mode = 'view' | 'edit' | 'confirm'
 
 /** The next departure of a card: drawn for the eye, said in one sentence to a screen reader. */
-function NextDeparture({ id, item, now }: { id: string; item: JourneyItem; now: Date }) {
+function NextDeparture({ id, item, stop, now }: { id: string; item: JourneyItem; stop: string | null; now: Date }) {
   const { t, locale } = useI18n()
-  const { service_date, departure_time, arrival_time } = timesOf(item)
-  const countdown = departureCountdown(now, service_date, departure_time)
-  const soon = countdownText(countdown, t, locale)
-  const time = (value: string) => formatGtfsTime(value, service_date, item.searchedServiceDate)
-  const times = `${time(departure_time)} – ${time(arrival_time)}`
-  const facts = journeyFacts(item, t, locale)
-  const lines = timelineOf(item).legs.map((leg) => lineLabel(leg.lineName, leg.mode, t))
-  const spoken = [lines.join(', '), times, facts, countdownLabel(countdown, t, locale)].filter(Boolean).join(', ')
+  // Day markers count from today, not from the day the answer was asked for.
+  const today = { ...item, searchedServiceDate: berlinNow(now).serviceDate }
+  const { soon, times, facts, stopText, label } = cardText(today, stop, now, t, locale)
 
   return (
     <div className="planner-favorite-departure">
@@ -36,8 +31,9 @@ function NextDeparture({ id, item, now }: { id: string; item: JourneyItem; now: 
       <span className="planner-card-headline" aria-hidden="true">{soon ?? times}</span>
       <JourneyRibbon item={item} />
       <span className="planner-card-facts" aria-hidden="true">{soon ? `${times}, ${facts}` : facts}</span>
+      {stopText && <span className="planner-card-facts" aria-hidden="true">{stopText}</span>}
       {/* Not a live region: the passing minutes are not announced. */}
-      <span id={id} className="planner-sr-only">{spoken}</span>
+      <span id={id} className="planner-sr-only">{label}</span>
     </div>
   )
 }
@@ -139,7 +135,13 @@ function FavoriteCard({ journey, stations, departure, now, mode, failures, onOpe
         <>
           <p>{shown.join(' → ')}</p>
           {departure ? (
-            <NextDeparture id={`${id}-departure`} item={departure} now={now} />
+            <NextDeparture
+              id={`${id}-departure`}
+              item={departure}
+              // A departure is only known for a journey whose stations are.
+              stop={origin ? boardingStopName(origin, departure) : null}
+              now={now}
+            />
           ) : (
             <ul className="planner-chips">
               {journey.lines.map((line, index) => (

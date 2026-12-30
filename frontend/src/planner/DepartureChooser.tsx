@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
 import { dateLocale, useI18n } from '../i18n'
 import { Icon } from '../ui/Icon'
@@ -10,6 +10,7 @@ export type DepartureChoice = { kind: 'now' } | { kind: 'at'; serviceDate: strin
 
 /** What takes the focus itself when it is clicked. */
 const CONTROLS = 'button, input, select, summary, a, label'
+const isControl = (target: EventTarget | null) => target instanceof Element && target.closest(CONTROLS) !== null
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -38,29 +39,47 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
   const id = useId()
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
+  const choiceRef = useRef<HTMLDivElement>(null)
+  /** Whether the last input was a press, and not a key. */
+  const pressed = useRef(false)
   const [open, setOpen] = useState(false)
+
+  const close = () => {
+    setOpen(false)
+    buttonRef.current?.focus({ preventScroll: true })
+  }
 
   useEffect(() => {
     if (!open) return
-    const close = (refocus: boolean) => {
-      setOpen(false)
-      if (refocus) buttonRef.current?.focus({ preventScroll: true })
+    pressed.current = false
+    const onPress = () => {
+      pressed.current = true
     }
     const onClick = (event: MouseEvent) => {
-      const target = event.target as Element
-      if (!rootRef.current?.contains(target)) close(target.closest(CONTROLS) === null)
+      if (rootRef.current?.contains(event.target as Node)) return
+      // A control that was clicked keeps the focus.
+      if (isControl(event.target)) setOpen(false)
+      else close()
     }
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') close(true)
+      pressed.current = false
+      if (event.key === 'Escape') close()
     }
     // Capturing: a click may remove what was clicked before it gets here.
+    document.addEventListener('pointerdown', onPress, true)
     document.addEventListener('click', onClick, true)
-    document.addEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey, true)
     return () => {
+      document.removeEventListener('pointerdown', onPress, true)
       document.removeEventListener('click', onClick, true)
-      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKey, true)
     }
   }, [open])
+
+  // In a low window it may end below what is in sight, also once the days are added.
+  useLayoutEffect(() => {
+    if (open) choiceRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [open, value.kind])
 
   const { serviceDate: today, time: currentTime } = berlinNow(now)
   const { min, max } = coverage
@@ -138,8 +157,10 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
       ref={rootRef}
       className="planner-departure"
       onBlur={(event) => {
-        // Reached by Tab, the next control would lie under the open choice.
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+        // Reached by Tab, a control may lie under the open choice. A press waits for its click:
+        // closing before would move what is pressed, and the click would miss it.
+        if (pressed.current || event.currentTarget.contains(event.relatedTarget)) return
+        if (isControl(event.relatedTarget)) setOpen(false)
       }}
     >
       <button
@@ -157,13 +178,17 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
         <Icon name="down" />
       </button>
       {open && (
-        <div id={id} className="planner-when-choice">
+        <div ref={choiceRef} id={id} className="planner-when-choice">
           <div className="planner-kinds">
             <button
               type="button"
               className="planner-choice"
               aria-pressed={value.kind === 'now'}
-              onClick={() => onChange({ kind: 'now' })}
+              onClick={() => {
+                // Nothing changes, so the journeys that were found stay.
+                if (value.kind === 'now') close()
+                else onChange({ kind: 'now' })
+              }}
             >
               {t('now')}
             </button>

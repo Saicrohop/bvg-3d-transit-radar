@@ -66,20 +66,36 @@ describe('planner.css', () => {
     const results = declarations(".planner-view[data-screen='results']")
     expect(results.getPropertyValue('grid-template-columns')).toBe('minmax(360px, 430px) 1fr')
     // Without a bound on the row the panel would grow with its journeys instead of scrolling.
-    expect(results.getPropertyValue('grid-template-rows')).toBe('minmax(0, 1fr)')
-    expect(declarations('.planner-side').getPropertyValue('min-height')).toBe('0px')
+    expect(results.getPropertyValue('grid-template-rows')).toBe('minmax(0, 1fr) auto')
+    expect(declarations('.planner-scroll').getPropertyValue('min-height')).toBe('0px')
     expect(declarations('.planner-scroll').getPropertyValue('overflow-y')).toBe('auto')
     expect(declarations('.planner-column').getPropertyValue('max-width')).toBe('860px')
   })
 
-  it('puts the map above the panel on a phone, where the screen scrolls and the notice stays', () => {
+  it('puts the map above the panel on a phone, where both scroll together above the notice', () => {
     const rules = oneColumn()
-    expect(rules.get(".planner-view[data-screen='results']")?.getPropertyValue('overflow-y')).toBe('auto')
+    const body = rules.get(".planner-view[data-screen='results'] .planner-body")
+    expect(body?.getPropertyValue('overflow-y')).toBe('auto')
+    expect(body?.getPropertyValue('min-height')).toBe('0px')
     expect(rules.get('.planner-map-pane')?.getPropertyValue('height')).toBe('36dvh')
     expect(css).toMatch(/height: 36vh;\s*height: 36dvh;/)
-    const footer = rules.get(".planner-view[data-screen='results'] .planner-footer")
-    expect(footer?.getPropertyValue('position')).toBe('sticky')
-    expect(footer?.getPropertyValue('bottom')).toBe('0px')
+  })
+
+  // Laid over what scrolls, the notice would cover an open list that no scrolling can free.
+  it('never lays the notice over the content', () => {
+    expect(css).not.toMatch(/position: (sticky|fixed)/)
+    expect(declarations('.planner-footer').getPropertyValue('position')).toBe('')
+  })
+
+  it('opens the choice of when below the whole row, also when its buttons wrap', () => {
+    expect(declarations('.planner-form-row').getPropertyValue('position')).toBe('relative')
+    expect(declarations('.planner-when-choice').getPropertyValue('top')).toBe('calc(100% + 8px)')
+  })
+
+  it('gives the buttons of a departed journey an edge, because its card has their colour', () => {
+    const rule = declarations(".planner-journey:has(> .planner-card-departed) .planner-choice:enabled:not([aria-pressed='true'])")
+    expect(rule.getPropertyValue('background')).toBe('var(--panel)')
+    expect(rule.getPropertyValue('box-shadow')).toContain('var(--soft)')
   })
 
   it('writes nothing smaller than 12px', () => {

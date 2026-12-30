@@ -64,8 +64,9 @@
 /* ---- Screens ---- */
 /* The page itself does not scroll: the planner is as high as what the header leaves. */
 .planner-view { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.planner-side { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-.planner-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(28px, 8vh, 88px) 20px 40px; }
+/* Panel and map; a box of its own only on a phone, where both scroll together. */
+.planner-body { display: contents; }
+.planner-scroll { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: clamp(28px, 8vh, 88px) 20px 40px; }
 /* One column of a grid, so that no child is squeezed and long words cannot widen it. */
 .planner-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; max-width: 860px; margin: 0 auto; }
 .planner-footer { padding: 10px 16px 12px; border-top: 1px solid var(--rule); background: var(--panel); }
@@ -75,9 +76,9 @@
 .planner-view[data-screen='results'] {
   display: grid;
   grid-template-columns: minmax(360px, 430px) 1fr;
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
 }
-.planner-view[data-screen='results'] .planner-side { border-right: 1px solid var(--rule); }
+.planner-view[data-screen='results'] :is(.planner-scroll, .planner-footer) { grid-column: 1; border-right: 1px solid var(--rule); }
 .planner-view[data-screen='results'] .planner-scroll { padding: 12px 16px 24px; }
 .planner-view[data-screen='results'] .planner-column { gap: 12px; }
 .planner-home {
@@ -177,11 +178,11 @@
 
 .planner-form-row { position: relative; display: flex; flex-wrap: wrap; gap: 10px; }
 .planner-when { min-height: 48px; padding: 0 14px; font-size: 16px; white-space: nowrap; }
-/* Placed against the row, whose first item is the button of 48px: so it is as wide as it may be. */
+/* Placed against the row: as wide as it may be, and below both buttons also when they wrap. */
 .planner-when-choice {
   position: absolute;
   z-index: 20;
-  top: 56px;
+  top: calc(100% + 8px);
   left: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -237,6 +238,8 @@
   scroll-margin: 8px;
 }
 .planner-card-departed { color: var(--soft); }
+.planner-journey:has(> .planner-card-departed) .planner-choice:enabled:not([aria-pressed='true']) { background: var(--panel); box-shadow: inset 0 0 0 1px var(--soft); }
+.planner-card[aria-disabled] { cursor: default; }
 .planner-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
 .planner-card-headline { font-size: 24px; line-height: 1.1; }
 .planner-card-times { font-size: 17px; font-weight: 600; }
@@ -323,7 +326,7 @@
 
 /* ---- Map ---- */
 /* Isolated: the controls of the map stay below the sheet. */
-.planner-map-pane { position: relative; isolation: isolate; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
+.planner-map-pane { position: relative; isolation: isolate; grid-area: 1 / 2 / 3; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
 /* MapLibre follows the size of its container, which therefore needs an explicit height. */
 .planner-map { width: 100%; height: 100%; overflow: hidden; background: var(--inset); }
 .planner-map-pane > .planner-message { place-self: center; max-width: 420px; padding: 64px 24px 24px; text-align: center; }
@@ -381,17 +384,16 @@
 
 /* ---- Phone: the map above, the panel as a sheet over its lower edge ---- */
 @media (max-width: 859px) {
-  /* Here the whole screen scrolls, so the map does not take the room of the journeys for good. */
-  .planner-view[data-screen='results'] { display: flex; overflow-y: auto; scroll-padding-bottom: 100px; }
-  .planner-view[data-screen='results'] .planner-side { position: relative; z-index: 1; flex: 1 0 auto; border-right: 0; background: var(--ground); }
-  .planner-view[data-screen='results'] .planner-scroll { flex: 1 0 auto; overflow: visible; }
-  /* Above the open lists too: the notice is never covered. */
-  .planner-view[data-screen='results'] .planner-footer { position: sticky; z-index: 30; bottom: 0; }
+  /* Here the map scrolls with the panel, so it does not take the room of the journeys for good. */
+  .planner-view[data-screen='results'] { display: flex; }
+  .planner-view[data-screen='results'] .planner-body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; }
+  .planner-view[data-screen='results'] .planner-scroll { position: relative; z-index: 1; flex: 1 0 auto; overflow: visible; border-right: 0; background: var(--ground); }
+  .planner-view[data-screen='results'] .planner-footer { border-right: 0; }
 
   .planner-map-pane { order: -1; flex: none; height: 36vh; height: 36dvh; min-height: 160px; }
   .planner-map-pane[data-hidden] { height: auto; min-height: 0; padding: 12px 16px 0; }
   .planner-map-pane[data-hidden] .planner-map-toggle { position: static; justify-self: end; }
-  .planner-view:has(> .planner-map-pane:not([data-hidden])) .planner-side { margin-top: -18px; border-radius: 20px 20px 0 0; }
+  .planner-body:has(> .planner-map-pane:not([data-hidden])) .planner-scroll { margin-top: -18px; border-radius: 20px 20px 0 0; }
   /* Above the edge of the sheet. */
   .planner-map .maplibregl-ctrl-bottom-right { bottom: 18px; }
 

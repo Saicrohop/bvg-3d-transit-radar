@@ -238,6 +238,23 @@ describe('StationField', () => {
     }
   })
 
+  it('brings the opened list into view, which may end below a low window', () => {
+    const scrolled: Element[] = []
+    Element.prototype.scrollIntoView = function (options) {
+      expect(options).toEqual({ block: 'nearest' })
+      scrolled.push(this)
+    }
+    try {
+      const { container } = render(<Harness />)
+      expect(scrolled).toEqual([])
+      fireEvent.click(input())
+
+      expect(scrolled).toEqual([container.querySelector('.planner-popup')])
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
+  })
+
   it('still shows the chosen station after the list is replaced', () => {
     const { rerender } = render(<StationField {...NO_STARS} label="From" stations={STATIONS} selected={ALEX} onSelect={() => {}} />)
     rerender(<StationField {...NO_STARS} label="From" stations={[ZOO]} selected={ALEX} onSelect={() => {}} />)

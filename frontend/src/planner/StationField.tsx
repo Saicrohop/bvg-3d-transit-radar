@@ -62,6 +62,7 @@ export function StationField({ label, stations, failed = false, selected, onSele
   const listId = `${id}-list`
   const linesId = `${id}-lines`
   const inputRef = useRef<HTMLInputElement>(null)
+  const popupRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   /** Typed text; null while the field shows the chosen station. */
   const [query, setQuery] = useState<string | null>(null)
@@ -91,6 +92,11 @@ export function StationField({ label, stations, failed = false, selected, onSele
   useLayoutEffect(() => {
     if (!open && document.activeElement === inputRef.current) inputRef.current?.select()
   }, [open, selected])
+
+  // In a low window it may end below what is in sight, also once the list has arrived.
+  useEffect(() => {
+    if (open) popupRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [open, expanded])
 
   useEffect(() => {
     if (activeOptionId) document.getElementById(activeOptionId)?.scrollIntoView?.({ block: 'nearest' })
@@ -172,7 +178,7 @@ export function StationField({ label, stations, failed = false, selected, onSele
           onBlur={close}
         />
         {/* Pressing inside the popup must not blur the input, or the click would be lost. */}
-        <div className="planner-popup" data-open={open || undefined} onMouseDown={(event) => event.preventDefault()}>
+        <div ref={popupRef} className="planner-popup" data-open={open || undefined} onMouseDown={(event) => event.preventDefault()}>
           <ul id={listId} className="planner-options" role="listbox" aria-label={label} hidden={!expanded}>
             {results.map((station, index) => (
               <li

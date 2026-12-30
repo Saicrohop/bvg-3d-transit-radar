@@ -37,6 +37,7 @@ type ReturnTrip = { name: string | null; days: number[] }
 
 /** Below this width the map is above the panel (see planner.css). */
 const ONE_COLUMN_QUERY = '(max-width: 859px)'
+const isOneColumn = () => window.matchMedia?.(ONE_COLUMN_QUERY).matches ?? false
 
 function formatDay(instant: Date, locale: Locale, timeZone: string): string {
   return new Intl.DateTimeFormat(dateLocale(locale), { timeZone, day: 'numeric', month: 'long', year: 'numeric' })
@@ -95,15 +96,15 @@ export function PlanView({ client, stations, active, ref }: {
   }
 
   /** Searches and then brings the outcome into view. */
-  const searchAndReveal = (way: SearchQuery, focusFrom: Element | null) => {
+  const searchAndReveal = (way: SearchQuery, focusFrom: Element | null, scroll: boolean) => {
     search(way)
     // After `search`, which drops any earlier mark.
-    if (searchable(way)) reveal(focusFrom)
+    if (searchable(way)) reveal(focusFrom, scroll)
   }
 
   const onSubmit = () => {
     // In one column the map and the form push the outcome out of sight.
-    if (window.matchMedia?.(ONE_COLUMN_QUERY).matches) searchAndReveal(query, document.activeElement)
+    if (isOneColumn()) searchAndReveal(query, document.activeElement, true)
     else search(query)
   }
 
@@ -157,7 +158,8 @@ export function PlanView({ client, stations, active, ref }: {
     invalidate()
     setReturning(null)
     setQuery(way)
-    searchAndReveal(way, pressed)
+    // Beside the map the journeys are in sight, and so are the form and the way home.
+    searchAndReveal(way, pressed, isOneColumn())
   }
 
   // The list moves the focus to its title after a deletion; the last one takes the title with it.
@@ -207,7 +209,7 @@ export function PlanView({ client, stations, active, ref }: {
         },
       }
       setQuery(way)
-      searchAndReveal(way, null)
+      searchAndReveal(way, null, true)
     }
     return true
   }
@@ -229,7 +231,7 @@ export function PlanView({ client, stations, active, ref }: {
       tabIndex={-1}
       hidden={!active}
     >
-      <div className="planner-side">
+      <div className="planner-body">
         <div className="planner-scroll">
           <div className="planner-column">
             {screen === 'home' ? (
@@ -303,14 +305,14 @@ export function PlanView({ client, stations, active, ref }: {
           </div>
         </div>
 
-        {/* Outside of what scrolls, so the warning stays visible however long the results are. */}
-        <footer className="planner-footer">
-          <p>{t('scheduleNotice')}</p>
-          {snapshot && <p>{t('snapshotLine', { date: scheduleDate ?? '' })}</p>}
-        </footer>
+        <JourneyMapPane item={selected} active={active} />
       </div>
 
-      <JourneyMapPane item={selected} active={active} />
+      {/* Outside of all that scrolls: always visible, and never over an open list. */}
+      <footer className="planner-footer">
+        <p>{t('scheduleNotice')}</p>
+        {snapshot && <p>{t('snapshotLine', { date: scheduleDate ?? '' })}</p>}
+      </footer>
     </section>
   )
 }

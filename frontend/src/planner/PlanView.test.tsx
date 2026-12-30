@@ -692,6 +692,29 @@ describe('PlanView: home and results', () => {
   const located = (client: ReturnType<typeof setup>['client']) =>
     client.planStationJourneys.mockResolvedValue(locatedJourneyFixture)
 
+  it('keeps the notice outside of all that scrolls, on both screens', async () => {
+    setup()
+    const footer = () => screen.getByText(NOTICE).closest('footer')!
+    expect(footer().parentElement).toBe(document.querySelector('.planner-view'))
+    chooseRoute()
+    await search()
+
+    expect(footer().parentElement).toBe(document.querySelector('.planner-view'))
+    expect(document.querySelector('.planner-body')?.contains(card())).toBe(true)
+  })
+
+  it('keeps the journeys when "Now" is chosen again', async () => {
+    setup()
+    chooseRoute()
+    await search()
+    openWhen()
+
+    click('Now')
+
+    expect(card()).toBeTruthy()
+    expect(when().getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('starts at home with the title, the form and the saved journeys, without a map', () => {
     saveWork()
     setup()
@@ -1436,6 +1459,7 @@ describe('PlanView: bringing results into view', () => {
   }
 
   it('scrolls to an opened journey once, when its search has settled, and focuses it', async () => {
+    oneColumn()
     const { container, open, answer } = pending()
     open()
     expect(scrolled).toEqual([])
@@ -1450,6 +1474,7 @@ describe('PlanView: bringing results into view', () => {
   })
 
   it('scrolls to the outcome also when the search of an opened journey fails', async () => {
+    oneColumn()
     const { container, open, fail } = pending()
     open()
 
@@ -1481,6 +1506,7 @@ describe('PlanView: bringing results into view', () => {
   })
 
   it('waits for the search that replaced another one', async () => {
+    oneColumn()
     const { client, open, answer } = pending()
     const next = deferred<JourneySearchResponse>()
     client.planStationJourneys.mockReturnValueOnce(next.promise)
@@ -1557,7 +1583,8 @@ describe('PlanView: bringing results into view', () => {
     ['a finger', () => fireEvent.touchMove(document.body)],
     ['the page key', () => fireEvent.keyDown(document.body, { key: 'PageDown' })],
     ['an arrow key', () => fireEvent.keyDown(document.body, { key: 'ArrowDown' })],
-  ])('leaves a person who scrolls with %s where they are', async (_, scroll) => {
+  ])('leaves a person who scrolls with %s where they are, and gives them the focus that got lost', async (_, scroll) => {
+    oneColumn()
     const { open, answer } = pending()
     open()
 
@@ -1565,10 +1592,53 @@ describe('PlanView: bringing results into view', () => {
     await answer()
 
     expect(scrolled).toEqual([])
-    expect(document.activeElement).not.toBe(outcome())
+    expect(document.activeElement).toBe(outcome())
+  })
+
+  it('leaves the focus on the field a search started from when the person goes on there', async () => {
+    oneColumn()
+    const { client } = setup()
+    const response = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(response.promise)
+    chooseRoute()
+    const field = screen.getByRole('combobox', { name: 'From' })
+    field.focus()
+    fireEvent.submit(field.closest('form')!)
+
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    await act(async () => response.resolve(directJourneyFixture))
+
+    expect(card()).toBeTruthy()
+    expect(scrolled.filter((call) => call.element.matches('.planner-outcome'))).toEqual([])
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('does not take the focus from where a person who scrolled moved it', async () => {
+    oneColumn()
+    const { open, answer } = pending()
+    open()
+    const elsewhere = screen.getByRole('combobox', { name: 'From' })
+    elsewhere.focus()
+
+    fireEvent.wheel(document.body)
+    await answer()
+
+    expect(scrolled).toEqual([])
+    expect(document.activeElement).toBe(elsewhere)
+  })
+
+  it('only moves the focus to an opened journey with the map beside it, where all is in sight', async () => {
+    const { container, open, answer } = pending()
+    open()
+
+    await answer()
+
+    expect(document.activeElement).toBe(block(container))
+    expect(scrolled).toEqual([])
   })
 
   it('still scrolls after a key that does not scroll', async () => {
+    oneColumn()
     const { open, answer } = pending()
     open()
 
@@ -1579,6 +1649,7 @@ describe('PlanView: bringing results into view', () => {
   })
 
   it('does not take the focus from where the person moved it', async () => {
+    oneColumn()
     const { open, answer } = pending()
     open()
     const elsewhere = screen.getByRole('combobox', { name: 'From' })
@@ -1591,6 +1662,7 @@ describe('PlanView: bringing results into view', () => {
   })
 
   it('waits until the planner is shown again', async () => {
+    oneColumn()
     const { open, answer, update } = pending()
     open()
     update({}, false)
@@ -1604,7 +1676,7 @@ describe('PlanView: bringing results into view', () => {
 
   it('jumps without animation when less motion is preferred', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
+      matches: ['(prefers-reduced-motion: reduce)', '(max-width: 859px)'].includes(query),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }))

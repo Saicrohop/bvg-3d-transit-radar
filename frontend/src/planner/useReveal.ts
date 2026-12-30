@@ -8,7 +8,7 @@ import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
  * screen. The way back has none, its hint keeps the focus. `since` is the count of ended
  * searches at that moment.
  */
-type Reveal = { focusFrom: Element | null; since: number }
+type Reveal = { focusFrom: Element | null; scroll: boolean; since: number }
 
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 
@@ -22,8 +22,8 @@ export function useReveal({ active, searching, settled }: {
 }): {
   /** For the element to bring into view. */
   outcomeRef: RefObject<HTMLDivElement | null>
-  /** Asks for it; call it when the search starts. */
-  reveal(focusFrom: Element | null): void
+  /** Asks for it; call it when the search starts. Without `scroll` only the focus moves. */
+  reveal(focusFrom: Element | null, scroll: boolean): void
   /** The search was stopped or replaced. */
   forget(): void
 } {
@@ -36,18 +36,21 @@ export function useReveal({ active, searching, settled }: {
 
   // A person who is scrolling is not pulled away. Not the scroll event: our own call fires it.
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (SCROLL_KEYS.has(event.key)) forget()
+    const stay = () => {
+      if (pending.current) pending.current.scroll = false
     }
-    window.addEventListener('wheel', forget, { passive: true })
-    window.addEventListener('touchmove', forget, { passive: true })
+    const onKey = (event: KeyboardEvent) => {
+      if (SCROLL_KEYS.has(event.key)) stay()
+    }
+    window.addEventListener('wheel', stay, { passive: true })
+    window.addEventListener('touchmove', stay, { passive: true })
     window.addEventListener('keydown', onKey)
     return () => {
-      window.removeEventListener('wheel', forget)
-      window.removeEventListener('touchmove', forget)
+      window.removeEventListener('wheel', stay)
+      window.removeEventListener('touchmove', stay)
       window.removeEventListener('keydown', onKey)
     }
-  }, [forget])
+  }, [])
 
   // Once the search has settled there is enough below to scroll to.
   useEffect(() => {
@@ -56,16 +59,17 @@ export function useReveal({ active, searching, settled }: {
     if (!active || searching || !mark || settled === mark.since || !outcome) return
     pending.current = null
     const focused = document.activeElement
-    if (mark.focusFrom && (focused === mark.focusFrom || focused === document.body)) {
+    // Who scrolled or typed there goes on from there; a focus that got lost is given back anyway.
+    if (mark.focusFrom && (focused === document.body || (mark.scroll && focused === mark.focusFrom))) {
       outcome.focus({ preventScroll: true })
     }
-    outcome.scrollIntoView?.({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' })
+    if (mark.scroll) outcome.scrollIntoView?.({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' })
   }, [settled, searching, active, reducedMotion])
 
   return {
     outcomeRef,
-    reveal: (focusFrom) => {
-      pending.current = { focusFrom, since: settled }
+    reveal: (focusFrom, scroll) => {
+      pending.current = { focusFrom, scroll, since: settled }
     },
     forget,
   }

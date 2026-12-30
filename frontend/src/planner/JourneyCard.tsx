@@ -48,6 +48,8 @@ export function JourneyCard({ item, stop, now, open, onClick, children }: {
         className={countdown.kind === 'departed' ? 'planner-card planner-card-departed' : 'planner-card'}
         aria-expanded={open}
         aria-controls={open ? detailId : undefined}
+        // Not `disabled`, which would take the focus away.
+        aria-disabled={open || undefined}
         aria-label={label}
         onClick={() => {
           // One card is always open, so the open one does not close.

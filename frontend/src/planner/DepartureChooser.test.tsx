@@ -94,6 +94,63 @@ describe('DepartureChooser', () => {
     expect(document.activeElement).toBe(toggle())
   })
 
+  it('gives the focus back after a press on ground that can take the focus itself', () => {
+    render(<div tabIndex={-1} data-testid="ground"><Harness /></div>)
+    fireEvent.click(toggle())
+    act(() => button('Now').focus())
+    const ground = screen.getByTestId('ground')
+
+    // As a browser does it: the press moves the focus before the click arrives.
+    fireEvent.pointerDown(ground)
+    act(() => ground.focus())
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(ground)
+
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(toggle())
+  })
+
+  it('waits for the click before it closes, so that a pressed control does not move away', () => {
+    renderOpen(<><Harness /><button type="button">Search</button></>)
+    act(() => button('Now').focus())
+
+    fireEvent.pointerDown(button('Search'))
+    act(() => button('Search').focus())
+    expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(button('Search'))
+
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(button('Search'))
+  })
+
+  it('only closes when "Now" is chosen again', () => {
+    const onChange = vi.fn()
+    renderOpen(<Harness onChange={onChange} />)
+
+    fireEvent.click(button('Now'))
+
+    expect(onChange).not.toHaveBeenCalled()
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(toggle())
+  })
+
+  it('brings the choice into view when it opens and when it grows', () => {
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    try {
+      render(<Harness />)
+      expect(scrolled).not.toHaveBeenCalled()
+      fireEvent.click(toggle())
+      expect(scrolled.mock.calls).toEqual([[{ block: 'nearest' }]])
+      expect(scrolled.mock.contexts).toEqual([document.querySelector('.planner-when-choice')])
+
+      fireEvent.click(button('Other time'))
+      expect(scrolled).toHaveBeenCalledTimes(2)
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
+  })
+
   it('leaves the focus on another control that was clicked or reached by Tab', () => {
     renderOpen(<><Harness /><input aria-label="Other" /></>)
     const other = screen.getByRole('textbox', { name: 'Other' })
@@ -104,6 +161,7 @@ describe('DepartureChooser', () => {
 
     fireEvent.click(toggle())
     act(() => button('Now').focus())
+    fireEvent.keyDown(button('Now'), { key: 'Tab' })
     act(() => other.focus())
     // It would cover what has the focus now.
     expect(toggle().getAttribute('aria-expanded')).toBe('false')

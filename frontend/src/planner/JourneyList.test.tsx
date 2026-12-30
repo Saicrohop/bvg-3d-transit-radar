@@ -318,7 +318,11 @@ describe('JourneyList', () => {
     expect(open.contains(detail)).toBe(false)
     expect(open.parentElement).toBe(detail.parentElement)
     expect(closed.hasAttribute('aria-controls')).toBe(false)
-    // The open card stays open: choosing it again would move the map for nothing.
+    // The open card stays open: choosing it again would move the map for nothing. It says so, and keeps the focus.
+    expect(open.getAttribute('aria-disabled')).toBe('true')
+    expect(closed.hasAttribute('aria-disabled')).toBe(false)
+    open.focus()
+    expect(document.activeElement).toBe(open)
     fireEvent.click(open)
     expect(onSelect).not.toHaveBeenCalled()
   })

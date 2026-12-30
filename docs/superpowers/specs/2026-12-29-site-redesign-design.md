@@ -3,6 +3,8 @@
 - **Data:** 2026-12-29
 - **Estado:** direção e maquete **aprovadas pelo usuário em 2026-12-29**; este desenho foi
   **aprovado pelo usuário em 2026-12-29**. Plano: `docs/superpowers/plans/2026-12-29-site-redesign.md`.
+  **Construído** e verificado em CPU em 2026-12-30 (§11 e §12). **Inspeção visual pendente:
+  ninguém viu as telas num navegador durante a construção.**
 - **Branch:** `feat/site-redesign`, criada a partir de `feat/favorite-delay-alerts` (PR 3).
 - **Base:** `2026-12-28-web-planner-design.md`. O que este documento não muda continua valendo.
 - **Referência visual:** `.superpowers/brainstorm/2026-12-29-site-redesign/maquete.html`, só neste
@@ -208,3 +210,45 @@ dos ícones e campos técnicos do `.ics` (horários em UTC). O nome do site cont
 5. "Baldeação" vira "troca" em português.
 6. O modo viagem diz "Pelo horário, faltam 4 paradas", mais claro que a maquete.
 7. O `AGENTS.md` não precisa mudar por causa desta etapa.
+
+## 11. Construção e verificação (2026-12-30)
+
+**Resultados em CPU** (`frontend/`, mapa simulado):
+- `npm test`: 1385 testes em 74 arquivos, todos passaram.
+- `npm run lint`: sem avisos.
+- `npm run build`: passou, com `"isolation": "passed"` na separação dos renderizadores. O Vite
+  avisa que há arquivos acima de 500 kB (`mapStyle` e `RadarMap`).
+
+**Um pedido real por HTTP** ao planejador local que já estava ligado em `127.0.0.1:8012`, a partir
+do Node, com `plannerClient.ts`. Nada foi ligado ou desligado e nenhuma resposta foi guardada.
+- Lista: 13 114 estações em 242 ms; tabela de 2026-12-23 a 2027-12-11, baixada em 2026-12-29.
+- Busca Nollendorfplatz → Brandenburger Tor, 2026-12-30 a partir de 12:00: 128 ms, nenhuma direta e
+  uma sugestão com uma troca (U2 12:02, S2 12:14, chegada 12:15).
+- Da resposta saíram a faixa (390 s na linha, 236 s a pé, 112 s de espera, 96 s na linha), o texto
+  de copiar e o `.ics`, nos três idiomas, com início e fim e linhas de no máximo 75 bytes.
+- **Não verificado:** com `include_alternatives` o processo respondeu 422 (`invalid_request`),
+  porque é anterior ao código atual. Outros caminhos e "se perder a conexão" ficaram sem pedido real.
+
+**Pendente para o usuário**
+- [ ] Ver as telas no tema claro e no escuro.
+- [ ] Ver em inglês, alemão e português.
+- [ ] Ver na largura de um celular (abaixo de 860 px).
+- [ ] Seguir uma viagem no modo viagem, do embarque à chegada.
+- [ ] Abrir o arquivo do calendário no calendário que usa.
+- [ ] Reiniciar o planejador e conferir outros caminhos e "se perder a conexão".
+
+## 12. Mudanças feitas depois da aprovação
+- Com viagens diretas e com troca no mesmo grupo, o título é neutro: "Viagens. As com troca não são
+  uma lista completa:".
+- Os minutos a pé ficam fora do cartão quando não se sabe a caminhada de alguma das trocas.
+- Os destinos das linhas e os nomes sugeridos para trajetos novos também aparecem curtos.
+- Trajetos salvos dizem quando a saída é de outra parada da estação.
+- Se uma busca automática demorar logo depois de voltar à página, pode ser por trabalho que sobrou
+  no planejador: a pausa é de 5 minutos, e não até recarregar.
+- Limite conhecido de "Mais tarde": no fim da noite o planejador não olha as primeiras viagens do
+  dia seguinte.
+- Limite conhecido de "Mais tarde": nas duas noites em que o relógio muda, o planejador erra em uma
+  hora as viagens noturnas do dia anterior.
+- Limite conhecido de "Mais tarde": no último dia da tabela, ele não acha as viagens depois da
+  meia-noite.
+

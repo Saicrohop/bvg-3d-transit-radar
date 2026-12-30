@@ -1,5 +1,8 @@
 # Planejador de viagem no site e linguagem para passageiros
 
+> **Nota de 2026-12-30:** as telas descritas aqui foram substituídas pelo novo desenho, em
+> `2026-12-29-site-redesign-design.md`. O que ele não muda continua valendo.
+
 - **Data:** 2026-12-28
 - **Estado:** desenho **aprovado pelo usuário em 2026-12-28**; **implementado** e verificado em CPU e por HTTP local em 2026-12-29 (§11). **Inspeção visual pendente: ninguém viu as telas.** Plano: `docs/superpowers/plans/2026-12-28-web-planner.md`.
 - **Branch:** `feat/web-planner`, criada a partir de `feat/mobile-usable-planner` (PR 1, ainda sem merge).

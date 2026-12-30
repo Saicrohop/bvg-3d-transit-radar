@@ -54,8 +54,25 @@ import { MapErrorBoundary } from './LazyRadarMap'
 const LOCALES: Locale[] = ['en', 'de', 'pt']
 
 const JARGON = /snapshot|tripupdate|websocket|\bglbs?\b|\bdeck\b|gtfs|\butc\b|rollup|wgs84|json|telemetr/i
+/** Ids of the schedule data, as the fixtures have them. */
+const GTFS_ID = /\bde:\w|\b(u2-1|s1-2|308887037|17514_400)\b/
 const PORTUGUESE = /Carregando|Linha|Parada|Viagem|Ônibus|Atraso|Mapa|Dados/
-const ENGLISH = /\b(Loading|Lines?|Stops?|Trips?|Delay|Map|Data|Journeys?|Estimated|Selected|Vehicles?|Connected|Punctuality)\b/i
+const ENGLISH = /\b(Loading|Lines?|Stops?|Trips?|Delay|Map|Data|Journeys?|Estimated|Selected|Vehicles?|Connected|Punctuality|Copy|Calendar|Later|Leaves|Platform|Save|Walk|End|Take|Get off|Where to|Start journey|Hide|Show)\b/i
+
+const savedJourney = JSON.stringify({
+  version: 1,
+  nextId: 2,
+  stations: [],
+  journeys: [{
+    id: 1,
+    name: 'Nollendorfplatz → Alexanderplatz',
+    origin: { stationId: 'de:nollen', name: 'Nollendorfplatz' },
+    destination: { stationId: 'de:alex', name: 'Alexanderplatz' },
+    lines: [{ agencyId: null, mode: 'u_bahn', shortName: 'U2', directionId: 1, headsign: null }],
+    time: '08:02',
+    days: [1, 2, 3, 4, 5],
+  }],
+})
 
 /** Everything a passenger can read or hear, without the technical details. */
 function readable(root: Element = document.body): string[] {
@@ -77,6 +94,7 @@ function expectPlainLanguage(locale: Locale, root?: Element) {
   const texts = readable(root)
   expect(texts.length).toBeGreaterThan(0)
   expect(texts.filter(text => JARGON.test(text))).toEqual([])
+  expect(texts.filter(text => GTFS_ID.test(text))).toEqual([])
   expect(texts.filter(text => /\{\w+\}/.test(text))).toEqual([])
   if (locale !== 'pt') expect(texts.filter(text => PORTUGUESE.test(text))).toEqual([])
   if (locale !== 'en') expect(texts.filter(text => ENGLISH.test(text))).toEqual([])
@@ -180,8 +198,10 @@ afterEach(() => {
 })
 
 const settle = () => act(async () => { await vi.dynamicImportSettled() })
-async function renderSite(locale: Locale) {
-  vi.stubGlobal('localStorage', { getItem: () => locale, setItem: vi.fn() })
+async function renderSite(locale: Locale, favorites: string | null = null) {
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => (key === 'berlin-pulse-locale' ? locale : favorites), setItem: vi.fn(),
+  })
   render(<App />)
   await settle()
   expect(document.documentElement.lang).toBe(locale)
@@ -189,11 +209,21 @@ async function renderSite(locale: Locale) {
 const radar = () => document.querySelector<HTMLElement>('.orbital-shell')!
 
 describe.each(LOCALES)('the whole site in %s', locale => {
-  it('speaks plainly while planning, with a result and its details', async () => {
-    await renderSite(locale)
+  it('speaks plainly at home, with a result and its details, and during a trip', async () => {
+    const say = (words: Record<Locale, string>) => words[locale]
+    const press = (words: Record<Locale, string>) => fireEvent.click(screen.getByRole('button', { name: say(words) }))
+    const startTrip = { en: 'Start journey', de: 'Fahrt starten', pt: 'Iniciar viagem' }
+    const endTrip = { en: 'End', de: 'Beenden', pt: 'Encerrar' }
+
+    await renderSite(locale, savedJourney)
+    // The next departure of the saved journey, which the site asks for by itself.
+    await waitFor(() => expect(document.querySelector('.planner-favorite .planner-ribbon')).not.toBeNull())
+    expectPlainLanguage(locale)
+
     for (const [index, name] of ['Nollendorfplatz', 'Alexanderplatz'].entries()) {
       const input = screen.getAllByRole('combobox')[index]
       fireEvent.click(input)
+      expectPlainLanguage(locale)
       fireEvent.change(input, { target: { value: name } })
       fireEvent.keyDown(input, { key: 'Enter' })
     }
@@ -210,6 +240,31 @@ describe.each(LOCALES)('the whole site in %s', locale => {
     expect(screen.getByText(transfer[locale])).toBeTruthy()
     const scheduled = { en: 'Scheduled times', de: 'Fahrplanzeiten', pt: 'Horários programados' }
     expect(screen.getByText(scheduled[locale])).toBeTruthy()
+
+    press({ en: 'Later', de: 'Später', pt: 'Mais tarde' })
+    // jsdom has no clipboard, so this is the message of a failed copy.
+    press({ en: 'Copy', de: 'Kopieren', pt: 'Copiar' })
+    await settle()
+    expectPlainLanguage(locale)
+    press({ en: 'Save journey', de: 'Strecke speichern', pt: 'Salvar trajeto' })
+    expectPlainLanguage(locale)
+
+    // The U2 leaves at 08:02 and arrives at 08:06, the S1 runs from 08:12 to 08:20.
+    const titles: string[] = []
+    for (const time of ['07:00', '07:05', '07:09', '07:21']) {
+      // Back before the arrival, so that the journey can still be started.
+      vi.setSystemTime(new Date('2026-11-03T07:00:00Z'))
+      if (!screen.queryByRole('button', { name: say(startTrip) })) break
+      const start = screen.getByRole('button', { name: say(startTrip) })
+      vi.setSystemTime(new Date(`2026-11-03T${time}:00Z`))
+      fireEvent.click(start)
+      await settle()
+      titles.push(document.querySelector('.planner-trip-title')!.textContent!)
+      expectPlainLanguage(locale)
+      press(endTrip)
+    }
+    // To board, on the way, at the change and at the end.
+    expect(new Set(titles).size).toBe(4)
   })
 
   it.each(RADAR_STATES)('speaks plainly in the radar: $name', async ({ feed, selectTrip, says }) => {

@@ -144,10 +144,3 @@ export interface JourneySearchResponse {
   /** Journeys by other lines, a little slower. Only with the alternatives. */
   other_ways?: TransferSuggestion[]
 }
-
-export interface PlannerErrorEnvelope {
-  error: {
-    code: string
-    message: string
-  }
-}

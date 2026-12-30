@@ -58,6 +58,7 @@ describe('planner.css', () => {
   // Every other colour comes from theme.css. The attribution box of the map stays light in both schemes,
   // and a trip has white on the colour of its line in both.
   it('has no colour of its own apart from the map and the trip', () => {
+    expect(css).not.toMatch(/(rgb|hsl|oklch)a?\(/)
     const trip = css.match(/\n\.planner-trip \{[^}]*\}/)![0]
     expect(trip.match(/#[0-9a-f]{3,8}\b/gi)).toEqual(['#ffffff', '#ffffff', '#fff9', '#ffffff', '#17181c'])
     const own = css.replace(trip, '').match(/#[0-9a-f]{3,8}\b/gi)!// The one black that is allowed, in shadows and on the colour of a line.
@@ -133,6 +134,45 @@ describe('planner.css', () => {
   // What is seen and what the keyboard walks have to be in the same order.
   it('moves no action away from its place in the document', () => {
     expect(css).not.toMatch(/(^|[\s;{])order: 1/m)
+  })
+
+  it('blurs nothing behind a box', () => {
+    expect(css).not.toContain('backdrop-filter')
+  })
+
+  /** Every style rule, those of media queries included. */
+  const allRules = () => {
+    const walk = (list: CSSRuleList): CSSStyleRule[] => Array.from(list).flatMap((rule) =>
+      rule.type === CSSRule.STYLE_RULE ? [rule as CSSStyleRule] : walk((rule as CSSMediaRule).cssRules))
+    return walk(style.sheet!.cssRules)
+  }
+
+  it('makes every control at least 44px high', () => {
+    for (const selector of [
+      '.planner-choice,\n.planner-submit', '.planner-input,\n.planner-select', '.planner-home',
+    ]) {
+      const rule = allRules().find((one) => one.selectorText.replace(/,\s*/g, ',\n') === selector)
+      expect(Number.parseInt(rule!.style.getPropertyValue('min-height')), selector).toBeGreaterThanOrEqual(44)
+    }
+    for (const selector of ['.planner-swap', '.planner-icon-button']) {
+      expect(declarations(selector).getPropertyValue('height'), selector).toBe('44px')
+    }
+    expect(declarations('.planner-stops-between summary').getPropertyValue('min-height')).toBe('44px')
+    expect(declarations('.planner-option').getPropertyValue('min-height')).toBe('52px')
+    // No rule for one of them takes it below that.
+    const lower = allRules()
+      .filter((rule) => /choice|submit|input|select|summary|option|swap|weekday|icon-button|planner-home|planner-when\b/.test(rule.selectorText))
+      .flatMap((rule) => ['height', 'min-height', 'max-height']
+        .map((name) => [rule.selectorText, name, rule.style.getPropertyValue(name)] as const))
+      .filter(([selector, , value]) => value.endsWith('px') && Number.parseFloat(value) < 44 && !selector.includes('options'))
+    expect(lower).toEqual([])
+  })
+
+  // The planner has no movement of its own, and the rule of the site stops any other.
+  it('moves nothing when the system asks for less motion', () => {
+    expect(css).not.toMatch(/(^|[\s;{])(transition|animation)(-[a-z]+)?:/)
+    const site = readFileSync(resolve(process.cwd(), 'src', 'App.css'), 'utf8')
+    expect(site).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\*:not[^{]*\{ animation: none !important; transition: none !important; \}/)
   })
 
   it('writes nothing smaller than 12px', () => {

@@ -29,7 +29,7 @@ export function platformLabel(platform: string | null | undefined, mode: Transit
   return t(RAIL_MODES.includes(mode) ? 'platform' : 'platformStop', { platform })
 }
 
-export function countdownText(countdown: Countdown, t: Translator, locale: Locale): string | null {
+function countdownText(countdown: Countdown, t: Translator, locale: Locale): string | null {
   switch (countdown.kind) {
     case 'minutes':
       return countText(t, locale, 'leavesIn', countdown.minutes)
@@ -43,7 +43,7 @@ export function countdownText(countdown: Countdown, t: Translator, locale: Local
 }
 
 /** Spoken form: says that the time is the scheduled one. */
-export function countdownLabel(countdown: Countdown, t: Translator, locale: Locale): string | null {
+function countdownLabel(countdown: Countdown, t: Translator, locale: Locale): string | null {
   if (countdown.kind === 'minutes') return countText(t, locale, 'departsInA11y', countdown.minutes)
   if (countdown.kind === 'now') return t('departsNowA11y')
   return countdownText(countdown, t, locale)
@@ -55,7 +55,7 @@ function walkMinutes(seconds: number): number {
 }
 
 /** "13 min, 1 change, about 4 min walk, Platform 2"; the walk only when the timetable has all of it. */
-export function journeyFacts(item: JourneyItem, t: Translator, locale: Locale): string {
+function journeyFacts(item: JourneyItem, t: Translator, locale: Locale): string {
   const { departure_time, arrival_time } = timesOf(item)
   const { duration_seconds } = item.kind === 'direct' ? item.journey : item.suggestion
   const { legs, transfers } = timelineOf(item)

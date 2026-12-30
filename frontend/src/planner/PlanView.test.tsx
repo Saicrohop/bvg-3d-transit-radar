@@ -1297,7 +1297,7 @@ describe('PlanView: trip mode', () => {
   it('offers the start in the open card before the way to save it, until the last arrival', async () => {
     await found()
     const actions = within(detail()!).getAllByRole('button').map((one) => one.textContent)
-    expect(actions).toEqual([START, 'Save journey'])
+    expect(actions).toEqual([START, 'Save journey', 'Copy', 'Calendar'])
 
     // The arrival is at 08:18:30; it has departed long before.
     await wait(18 * 60_000)
@@ -1305,6 +1305,8 @@ describe('PlanView: trip mode', () => {
     await wait(60_000)
     expect(start()).toBeNull()
     expect(button('Save journey')).toBeTruthy()
+    expect(button('Copy')).toBeTruthy()
+    expect(button('Calendar')).toBeTruthy()
   })
 
   it('takes the screen, with the focus on its title, and hides the results and their notice', async () => {

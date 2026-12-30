@@ -20,6 +20,7 @@ import { useFavorites } from '../favorites/useFavorites'
 import { useNextDepartures } from '../favorites/useNextDepartures'
 import { dateLocale, useI18n, type Locale } from '../i18n'
 import { Icon } from '../ui/Icon'
+import { JourneyActions } from './JourneyActions'
 import { JourneyDetail } from './JourneyDetail'
 import { boardingStopName, nextJourney, withMissedConnections, type JourneyItem } from './journeyFormat'
 import { JourneyMapPane } from './JourneyMapPane'
@@ -353,18 +354,12 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
                     next={nextJourney(alternatives ?? result.response, selected, now, later)}
                     alternatives={missedConnections}
                     actions={(
-                      <>
-                        {tripStep(selected, now).kind !== 'end' && (
-                          <button
-                            ref={startRef}
-                            type="button"
-                            className="planner-submit"
-                            onClick={() => startTrip(selected)}
-                          >
-                            <Icon name="play" />
-                            {t('startTrip')}
-                          </button>
-                        )}
+                      <JourneyActions
+                        item={selected}
+                        stop={boardingStopName(result.origin, selected)}
+                        onStart={tripStep(selected, now).kind === 'end' ? undefined : () => startTrip(selected)}
+                        startRef={startRef}
+                      >
                         {draft && (
                           <SaveJourney
                             draft={draft}
@@ -373,7 +368,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
                             onSave={saveJourney}
                           />
                         )}
-                      </>
+                      </JourneyActions>
                     )}
                   />
                 )}

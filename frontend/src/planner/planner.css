@@ -275,6 +275,17 @@
 
 .planner-journey-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 16px 16px; }
 
+/* The start across the card; below it saving, copying and the calendar, three in a row. */
+.planner-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.planner-actions > .planner-submit { grid-column: 1 / -1; }
+.planner-actions > .planner-choice,
+.planner-actions > .planner-save-area > .planner-choice { flex-direction: column; gap: 3px; min-height: 58px; padding: 6px; overflow-wrap: anywhere; font-size: 14px; text-align: center; }
+/* The button of saving is one of the three; its form and messages take rows of their own below them. */
+.planner-actions > .planner-save-area { display: contents; }
+.planner-actions > .planner-save-area > :not(.planner-choice),
+.planner-actions-status { grid-column: 1 / -1; order: 1; }
+.planner-actions-status:empty { margin-top: -8px; }
+
 /* Time, rail and name in three columns (48, 14 and the rest, 12 apart); the rail is 64px from the left. */
 .planner-timeline { padding-top: 14px; border-top: 1px solid var(--rule); }
 .planner-stops { margin: 0; padding: 0; list-style: none; }

@@ -99,6 +99,12 @@ export const de: Record<MessageKey, string> = {
   stopsOnTheWayOne: '{count} Halt unterwegs',
   stopsOnTheWayMany: '{count} Halte unterwegs',
 
+  // Actions of a journey
+  copyJourney: 'Kopieren',
+  addToCalendar: 'Kalender',
+  journeyCopied: 'Fahrt kopiert.',
+  copyFailed: 'Kopieren nicht möglich.',
+
   // Trip mode
   startTrip: 'Fahrt starten',
   endTrip: 'Beenden',

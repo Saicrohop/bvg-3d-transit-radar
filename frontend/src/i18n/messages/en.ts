@@ -98,6 +98,12 @@ export const en = {
   stopsOnTheWayOne: '{count} stop on the way',
   stopsOnTheWayMany: '{count} stops on the way',
 
+  // Actions of a journey
+  copyJourney: 'Copy',
+  addToCalendar: 'Calendar',
+  journeyCopied: 'Journey copied.',
+  copyFailed: 'Could not copy.',
+
   // Trip mode
   startTrip: 'Start journey',
   endTrip: 'End',

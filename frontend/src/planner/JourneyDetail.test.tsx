@@ -34,7 +34,7 @@ describe('JourneyDetail', () => {
   })
 
   it.each([
-    ['de', 'Falls du diese Verbindung verpasst: U2 um 08:12, Ankunft 08:28 (10 Min. später)'],
+    ['de', 'Falls du diese Verbindung verpasst: U2 um 08:12, Ankunft 08:28 (10 min später)'],
     ['pt', 'Se você perder esta viagem: U2, saída 08:12, chegada 08:28 (10 min depois)'],
   ] as const)('says it in %s', (locale, text) => {
     const later: JourneyItem = {

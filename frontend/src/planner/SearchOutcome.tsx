@@ -1,7 +1,8 @@
 import type { ReactNode, Ref } from 'react'
 
 import { ReturnHint } from '../favorites/ReturnHint'
-import { useI18n } from '../i18n'
+import { countText, useI18n } from '../i18n'
+import { mainJourneys, suggestionBesideDirect } from './journeyFormat'
 import { JourneyList } from './JourneyList'
 import './planner.css'
 import type { useJourneySearch } from './useJourneySearch'
@@ -20,12 +21,22 @@ export function SearchOutcome({ ref, returning, journeys, coverageEnd, now, onCa
   /** What the open card shows. */
   children: ReactNode
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const { slow, error, result, alternatives, later, laterState, loadLater, selected, select } = journeys
+
+  // Of the search alone: what comes later, or a card that opens, must not announce it again.
+  const found = result && (
+    mainJourneys(result.response, result.serviceDate).length + (suggestionBesideDirect(result.response) ? 1 : 0)
+  )
 
   return (
     <div ref={ref} className="planner-outcome" role="group" aria-label={t('findJourneys')} tabIndex={-1}>
       <ReturnHint returning={returning} />
+
+      {/* Always rendered, to be announced; who sees the journeys needs no count. */}
+      <p className="planner-sr-only planner-found" role="status">
+        {found === null ? '' : countText(t, locale, 'tripsFound', found)}
+      </p>
 
       <div className="planner-progress">
         <p className="planner-message" role="status">{slow ? t('slowSearch') : ''}</p>

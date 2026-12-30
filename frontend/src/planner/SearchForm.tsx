@@ -31,6 +31,7 @@ export function SearchForm({
   todayOutOfCoverage: boolean
   now: Date
   searching: boolean
+  /** Whether there is something to search for. */
   canSearch: boolean
 }) {
   const { t } = useI18n()
@@ -44,7 +45,7 @@ export function SearchForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    onSubmit()
+    if (!searching) onSubmit()
   }
 
   return (
@@ -94,7 +95,13 @@ export function SearchForm({
             now={now}
           />
         )}
-        <button type="submit" className="planner-submit" disabled={!canSearch}>
+        <button
+          type="submit"
+          className="planner-submit"
+          disabled={!searching && !canSearch}
+          // While it searches not `disabled`, which would take the focus away.
+          aria-disabled={searching || undefined}
+        >
           {t(searching ? 'searching' : 'findJourneys')}
         </button>
       </div>

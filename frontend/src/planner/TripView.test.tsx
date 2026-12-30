@@ -66,8 +66,8 @@ describe('TripView', () => {
     ['en', '2026-12-11T18:51:00Z', '6 min', ['Take the U2', '19:57 Nollendorfplatz · Platform 2 · → Potsdamer Platz'], null],
     ['de', '2026-12-11T18:51:00Z', '6 min', ['Nimm die U2', '19:57 Nollendorfplatz · Gleis 2 · → Potsdamer Platz'], null],
     ['pt', '2026-12-11T18:51:00Z', '6 min', ['Pegue a linha U2', '19:57 Nollendorfplatz · Plataforma 2 · → Potsdamer Platz'], null],
-    ['en', '2026-12-11T18:57:00Z', '6 min', ['Get off at Potsdamer Platz', '20:03 Potsdamer Platz · Platform 3 (U2)'], 'By the timetable, 4 stops to go'],
-    ['de', '2026-12-11T18:57:00Z', '6 min', ['Steig aus: Potsdamer Platz', '20:03 Potsdamer Platz · Gleis 3 (U2)'], 'Laut Fahrplan noch 4 Halte'],
+    ['en', '2026-12-11T18:58:00Z', '5 min', ['Get off at Potsdamer Platz', '20:03 Potsdamer Platz · Platform 3 (U2)'], 'By the timetable, 4 stops to go'],
+    ['de', '2026-12-11T18:58:00Z', '5 min', ['Steig aus: Potsdamer Platz', '20:03 Potsdamer Platz · Gleis 3 (U2)'], 'Laut Fahrplan noch 4 Halte'],
     ['pt', '2026-12-11T19:02:00Z', '1 min', ['Desça em Potsdamer Platz', '20:03 Potsdamer Platz · Plataforma 3 (U2)'], 'Pelo horário, falta 1 parada'],
     ['en', '2026-12-11T19:05:00Z', '4 min', ['Change to the S25', 'about 4 min walk · 20:09 Potsdamer Platz · → Oranienburg'], null],
     ['de', '2026-12-11T19:05:00Z', '4 min', ['Steig um in die S25', 'ca. 4 min Fußweg · 20:09 Potsdamer Platz · → Oranienburg'], null],
@@ -89,6 +89,21 @@ describe('TripView', () => {
     show(item, '2026-12-11T18:56:01Z', { locale })
     expect(count()).toBe(word)
     expect(screen.getByRole('button', { name: end })).toBeTruthy()
+  })
+
+  // The number, the sentence and the marker of the ribbon tell the same step.
+  it.each([
+    ['the first departure', '2026-12-11T18:57:00Z', 'Take the U2', 'planner-ribbon-ride', 0],
+    ['the first departure', '2026-12-11T18:57:59Z', 'Take the U2', 'planner-ribbon-ride', 0],
+    ['the change', '2026-12-11T19:09:18Z', 'Change to the S25', 'planner-ribbon-wait', 100],
+    ['the change', '2026-12-11T19:09:59Z', 'Change to the S25', 'planner-ribbon-wait', 100],
+  ])('keeps line and platform for the whole minute of %s (%s)', (_, now, title, part, left) => {
+    show(item, now)
+    expect(count()).toBe('Now')
+    expect(step()[0]).toBe(title)
+    const mark = document.querySelector<HTMLElement>('.planner-trip-marker')!
+    expect(mark.parentElement!.className).toBe(part)
+    expect(Number.parseFloat(mark.style.left)).toBe(left)
   })
 
   it('says "now" in the last minute before the arrival of a ride', () => {
@@ -202,11 +217,11 @@ describe('TripView', () => {
     expect(count()).toBe('5 min')
     expect(region.textContent).toBe(before)
 
-    act(() => { vi.advanceTimersByTime(5 * 60_000 + 5_000) })
+    act(() => { vi.advanceTimersByTime(6 * 60_000 + 5_000) })
     expect(texts()).toBe(region)
     expect(step()[0]).toBe('Get off at Potsdamer Platz')
     const ride = region.textContent
-    act(() => { vi.advanceTimersByTime(2 * 60_000) })
+    act(() => { vi.advanceTimersByTime(60_000) })
     expect(stopsLeft()).toBe('By the timetable, 3 stops to go')
     expect(region.textContent).toBe(ride)
     expect(region.contains(document.querySelector('.planner-trip-count'))).toBe(false)

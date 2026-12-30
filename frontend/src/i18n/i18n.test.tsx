@@ -106,6 +106,17 @@ describe('messages', () => {
     expect(createTranslator('en')('durationMinutes', {})).toBe('{minutes} min')
   })
 
+  it('writes minutes in one way across the German planner', () => {
+    const t = createTranslator('de')
+    expect(t('leavesInMany', { count: 2 })).toBe('Abfahrt in 2 min')
+    expect(t('durationMinutes', { minutes: 5 })).toBe('5 min')
+    expect(t('walkMinutes', { minutes: 5 })).toBe('ca. 5 min Fußweg')
+    expect(t('pathwayWalk', { minutes: 5 })).toBe('Fußweg etwa 5 min (Fahrplandaten)')
+    expect(t('scheduledGap', { minutes: 5 })).toBe('geplante Wartezeit 5 min')
+    expect(t('ifMissedLater', { lines: 'U2', departure: '08:12', arrival: '08:28', minutes: 10 }))
+      .toBe('Falls du diese Verbindung verpasst: U2 um 08:12, Ankunft 08:28 (10 min später)')
+  })
+
   it('falls back to English when a key is missing at run time', () => {
     const original = de.from
     delete (de as Partial<typeof de>).from

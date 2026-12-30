@@ -123,6 +123,107 @@ describe('DepartureChooser', () => {
     expect(document.activeElement).toBe(button('Search'))
   })
 
+  describe('a press that brings no click', () => {
+    const search = () => button('Search')
+    const ground = () => screen.getByTestId('ground')
+    const isOpen = () => toggle().getAttribute('aria-expanded') === 'true'
+
+    function open() {
+      renderOpen(
+        <div tabIndex={-1} data-testid="ground">
+          <Harness initial={at('2026-12-28', '21:45')} />
+          <button type="button">Search</button>
+        </div>,
+      )
+      act(() => button('Now').focus())
+    }
+    function press(target: HTMLElement) {
+      fireEvent.pointerDown(target)
+      act(() => target.focus())
+      expect(isOpen()).toBe(true)
+    }
+
+    it('lets Escape close it from where the focus is now, and gives the focus back', () => {
+      open()
+      press(search())
+
+      fireEvent.keyDown(search(), { key: 'Escape' })
+
+      expect(isOpen()).toBe(false)
+      expect(document.activeElement).toBe(toggle())
+    })
+
+    it('lets Tab close it, and leaves the focus to the person', () => {
+      open()
+      press(search())
+
+      fireEvent.keyDown(search(), { key: 'Tab' })
+
+      expect(isOpen()).toBe(false)
+      expect(document.activeElement).toBe(search())
+    })
+
+    it('closes when the focus goes to another control after a press in the choice', () => {
+      open()
+      fireEvent.pointerDown(days()[1])
+      act(() => search().focus())
+
+      expect(isOpen()).toBe(false)
+      expect(document.activeElement).toBe(search())
+    })
+
+    it.each([['another control', search], ['ground', ground]])('closes with a right click on %s', (_, target) => {
+      open()
+      fireEvent.pointerDown(target(), { button: 2 })
+      act(() => target().focus())
+      fireEvent.contextMenu(target())
+
+      expect(isOpen()).toBe(false)
+      expect(document.activeElement).toBe(target())
+    })
+
+    it('closes when the browser takes over a press that took the focus', () => {
+      open()
+      press(search())
+      fireEvent.pointerCancel(search())
+
+      expect(isOpen()).toBe(false)
+    })
+
+    it('stays usable after its days were scrolled with a finger', () => {
+      open()
+      fireEvent.pointerDown(days()[3], { pointerType: 'touch' })
+      fireEvent.pointerCancel(days()[3], { pointerType: 'touch' })
+      fireEvent.click(days()[1])
+
+      expect(isOpen()).toBe(true)
+      expect(checked()).toEqual([days()[1]])
+      fireEvent.keyDown(days()[1], { key: 'Escape' })
+      expect(isOpen()).toBe(false)
+    })
+
+    // Safari gives the focus of a pressed button to the ground around it.
+    it('stays open when a press in it takes the focus to the ground, also for the keys after it', () => {
+      open()
+      fireEvent.pointerDown(days()[1])
+      act(() => ground().focus())
+      expect(isOpen()).toBe(true)
+
+      fireEvent.click(days()[1])
+      fireEvent.keyDown(ground(), { key: 'Tab' })
+
+      expect(isOpen()).toBe(true)
+      expect(checked()).toEqual([days()[1]])
+    })
+
+    it('stays open while another window has the focus', () => {
+      open()
+      fireEvent.blur(button('Now'))
+
+      expect(isOpen()).toBe(true)
+    })
+  })
+
   it('only closes when "Now" is chosen again', () => {
     const onChange = vi.fn()
     renderOpen(<Harness onChange={onChange} />)

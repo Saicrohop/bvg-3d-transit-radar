@@ -104,10 +104,14 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     now,
   })
 
-  // A search that is stopped or replaced leaves nothing to bring into view.
-  const abortSearch = () => {
+  /** For a button of the outcome that goes away when it is pressed. */
+  const focusOutcome = () => outcomeRef.current?.focus({ preventScroll: true })
+
+  const cancelSearch = () => {
+    // A search that is stopped leaves nothing to bring into view.
     forget()
     journeys.cancel()
+    focusOutcome()
   }
 
   const showTrip = useCallback((next: JourneyItem | null) => {
@@ -171,6 +175,12 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     // In one column the map and the form push the outcome out of sight.
     if (isOneColumn()) searchAndReveal(query, document.activeElement, true)
     else search(query)
+  }
+
+  const retry = () => {
+    if (!searchable(query)) return
+    searchAndReveal(query, outcomeRef.current, isOneColumn())
+    focusOutcome()
   }
 
   const onChange = (change: Partial<SearchQuery>) => {
@@ -332,7 +342,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
               todayOutOfCoverage={todayOutOfCoverage}
               now={now}
               searching={searching}
-              canSearch={!searching && searchable(query)}
+              canSearch={searchable(query)}
             />
 
             {screen === 'home' ? (
@@ -352,8 +362,8 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
                 journeys={journeys}
                 coverageEnd={coverageEnd}
                 now={now}
-                onCancel={abortSearch}
-                onRetry={() => search(query)}
+                onCancel={cancelSearch}
+                onRetry={retry}
               >
                 {selected && result && (
                   <JourneyDetail

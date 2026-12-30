@@ -346,6 +346,108 @@ describe('StationField: a press elsewhere', () => {
     expect(screen.queryByRole('listbox')).toBeNull()
   })
 
+  const list = () => screen.queryByRole('listbox')
+  /** A press that moves the focus away, as in a browser, and whose click has not come. */
+  function pressElsewhere() {
+    fireEvent.pointerDown(elsewhere())
+    act(() => elsewhere().focus())
+    expect(list()).not.toBeNull()
+  }
+
+  it('closes with Escape after a press that never became a click, and takes the focus back', () => {
+    open()
+    pressElsewhere()
+
+    fireEvent.keyDown(elsewhere(), { key: 'Escape' })
+
+    expect(list()).toBeNull()
+    expect(document.activeElement).toBe(input())
+  })
+
+  it('closes with Tab after a press that never became a click, and leaves the focus to the person', () => {
+    open()
+    pressElsewhere()
+
+    fireEvent.keyDown(elsewhere(), { key: 'Tab' })
+
+    expect(list()).toBeNull()
+    expect(document.activeElement).toBe(elsewhere())
+  })
+
+  it('leaves the list open with Escape while an input method is composing', () => {
+    open()
+    fireEvent.keyDown(input(), { key: 'Escape', isComposing: true })
+
+    expect(list()).not.toBeNull()
+  })
+
+  it.each([
+    ['another control', () => act(() => elsewhere().focus())],
+    ['nothing', () => act(() => input().blur())],
+  ])('closes when the focus goes to %s after a press in the list', (_, leave) => {
+    open()
+    fireEvent.pointerDown(options()[1])
+
+    leave()
+
+    expect(list()).toBeNull()
+  })
+
+  it('closes with a right click elsewhere, which brings no click', () => {
+    open()
+    fireEvent.pointerDown(elsewhere(), { button: 2 })
+    act(() => elsewhere().focus())
+    fireEvent.contextMenu(elsewhere())
+
+    expect(list()).toBeNull()
+    expect(document.activeElement).toBe(elsewhere())
+  })
+
+  it.each([
+    ['opens a menu', () => fireEvent.contextMenu(elsewhere())],
+    ['is taken over by the browser', () => fireEvent.pointerCancel(elsewhere())],
+  ])('closes when a press that took the focus %s', (_, end) => {
+    open()
+    pressElsewhere()
+
+    end()
+
+    expect(list()).toBeNull()
+  })
+
+  it('stays open for the menu of its own input, and when the page is scrolled with a finger', () => {
+    open()
+    fireEvent.pointerDown(input(), { button: 2 })
+    fireEvent.contextMenu(input())
+    expect(list()).not.toBeNull()
+
+    fireEvent.pointerDown(elsewhere(), { pointerType: 'touch' })
+    fireEvent.pointerCancel(elsewhere(), { pointerType: 'touch' })
+    expect(list()).not.toBeNull()
+
+    // That press is over: it no longer holds the list open.
+    act(() => input().blur())
+    expect(list()).toBeNull()
+  })
+
+  it('stays usable after its list was scrolled with a finger', () => {
+    open()
+    const scroll = () => {
+      fireEvent.pointerDown(options()[2], { pointerType: 'touch' })
+      fireEvent.pointerCancel(options()[2], { pointerType: 'touch' })
+    }
+    scroll()
+    expect(options()).toHaveLength(3)
+    fireEvent.click(options()[1])
+    expect(input().value).toBe('Nollendorfplatz')
+    expect(list()).toBeNull()
+
+    fireEvent.click(input())
+    scroll()
+    act(() => elsewhere().focus())
+    expect(list()).toBeNull()
+  })
+
   it('stays open for a click on its own input', () => {
     open()
     fireEvent.pointerDown(input())

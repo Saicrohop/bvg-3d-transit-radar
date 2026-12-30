@@ -1,16 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
 import { dateLocale, useI18n } from '../i18n'
 import { Icon } from '../ui/Icon'
 import { addDays, berlinNow } from './berlinTime'
 import './planner.css'
 import { TimeSelect } from './TimeSelect'
+import { useDismiss } from './useDismiss'
 
 export type DepartureChoice = { kind: 'now' } | { kind: 'at'; serviceDate: string; time: string }
-
-/** What takes the focus itself when it is clicked. */
-const CONTROLS = 'button, input, select, summary, a, label'
-const isControl = (target: EventTarget | null) => target instanceof Element && target.closest(CONTROLS) !== null
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -40,8 +37,6 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const choiceRef = useRef<HTMLDivElement>(null)
-  /** Whether the last input was a press, and not a key. */
-  const pressed = useRef(false)
   const [open, setOpen] = useState(false)
 
   const close = () => {
@@ -49,32 +44,17 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
     buttonRef.current?.focus({ preventScroll: true })
   }
 
-  useEffect(() => {
-    if (!open) return
-    pressed.current = false
-    const onPress = () => {
-      pressed.current = true
-    }
-    const onClick = (event: MouseEvent) => {
-      if (rootRef.current?.contains(event.target as Node)) return
-      // A control that was clicked keeps the focus.
-      if (isControl(event.target)) setOpen(false)
+  useDismiss({
+    open,
+    rootRef,
+    focusRef: rootRef,
+    groundKeeps: true,
+    // Another control that was clicked or reached keeps the focus.
+    onDismiss: (by) => {
+      if (by === 'elsewhere') setOpen(false)
       else close()
-    }
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      pressed.current = false
-      if (event.key === 'Escape') close()
-    }
-    // Capturing: a click may remove what was clicked before it gets here.
-    document.addEventListener('pointerdown', onPress, true)
-    document.addEventListener('click', onClick, true)
-    document.addEventListener('keydown', onKey, true)
-    return () => {
-      document.removeEventListener('pointerdown', onPress, true)
-      document.removeEventListener('click', onClick, true)
-      document.removeEventListener('keydown', onKey, true)
-    }
-  }, [open])
+    },
+  })
 
   // In a low window it may end below what is in sight, also once the days are added.
   useLayoutEffect(() => {
@@ -153,16 +133,7 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
   }
 
   return (
-    <div
-      ref={rootRef}
-      className="planner-departure"
-      onBlur={(event) => {
-        // Reached by Tab, a control may lie under the open choice. A press waits for its click:
-        // closing before would move what is pressed, and the click would miss it.
-        if (pressed.current || event.currentTarget.contains(event.relatedTarget)) return
-        if (isControl(event.relatedTarget)) setOpen(false)
-      }}
-    >
+    <div ref={rootRef} className="planner-departure">
       <button
         ref={buttonRef}
         type="button"

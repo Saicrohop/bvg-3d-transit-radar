@@ -408,7 +408,7 @@ describe('PlanView', () => {
     client.planStationJourneys.mockReturnValueOnce(pending.promise)
     chooseRoute()
     await search()
-    expect(button('Searching…').disabled).toBe(true)
+    expect(button('Searching…').getAttribute('aria-disabled')).toBe('true')
     await wait(4_999)
     expect(screen.queryByText(SLOW)).toBeNull()
     await wait(1)
@@ -643,7 +643,7 @@ describe('PlanView', () => {
     fireEvent.click(star(ALEX))
 
     expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(false)
-    expect(button('Searching…').disabled).toBe(true)
+    expect(button('Searching…').getAttribute('aria-disabled')).toBe('true')
   })
 
   it('says when a star could not be saved, until a later change is saved', () => {
@@ -867,6 +867,199 @@ describe('PlanView: home and results', () => {
     await settle()
 
     expect(button(home)).toBeTruthy()
+  })
+})
+
+describe('PlanView: the end of a search', () => {
+  const [journey] = directJourneyFixture.direct_journeys
+  const answer = (...departures: string[]): JourneySearchResponse => ({
+    ...directJourneyFixture,
+    direct_journeys: departures.map((departure_time) => ({ ...journey, trip_id: departure_time, departure_time })),
+  })
+  const announced = () => outcome()!.querySelector('.planner-found')!
+  /** Every text that the status region gets from now on. */
+  function listen() {
+    const said: (string | null)[] = []
+    const region = announced()
+    const observer = new MutationObserver(() => said.push(region.textContent))
+    observer.observe(region, { childList: true, characterData: true, subtree: true })
+    return said
+  }
+  const widths = (narrow: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: narrow && query === '(max-width: 859px)',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+  let scrolled: Element[]
+
+  beforeEach(() => {
+    scrolled = []
+    Element.prototype.scrollIntoView = function (options) {
+      if ((options as ScrollIntoViewOptions).block === 'start') scrolled.push(this)
+    }
+  })
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).scrollIntoView
+  })
+
+  it('says once how many journeys were found, in a region that was there before', async () => {
+    const { client } = setup()
+    const first = deferred<JourneySearchResponse>()
+    const others = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(first.promise)
+    client.planAlternatives.mockReturnValueOnce(others.promise)
+    chooseRoute()
+    await search()
+    const region = announced()
+    expect(region.getAttribute('role')).toBe('status')
+    expect(region.textContent).toBe('')
+    const said = listen()
+
+    // The suggestion is shown too.
+    const found = { ...answer('08:02:00', '08:12:00'), transfer_suggestion: twoLegSuggestionFixture }
+    await act(async () => first.resolve(found))
+    expect(said).toEqual(['3 trips found'])
+
+    await act(async () => others.resolve({ ...found, other_ways: [twoLegSuggestionFixture] }))
+    fireEvent.click(screen.getAllByRole('button', { name: /^U2, \d/ })[1])
+    await settle()
+    expect(said).toEqual(['3 trips found'])
+    expect(announced()).toBe(region)
+  })
+
+  it('leaves what "Later" brings to its own message', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockResolvedValueOnce(answer('08:02:00', '08:12:00'))
+    chooseRoute()
+    await search()
+    const said = listen()
+    client.planStationJourneys.mockResolvedValueOnce(answer('08:22:00'))
+    client.planAlternatives.mockResolvedValueOnce(answer('08:22:00'))
+
+    click('Later')
+    await settle()
+
+    expect(said).toEqual([])
+    const statuses = screen.getAllByRole('status').map((status) => status.textContent)
+    expect(statuses.filter((text) => text?.includes('found'))).toEqual(['2 trips found', '1 trip found'])
+  })
+
+  it('says it again for the same number after another search', async () => {
+    setup()
+    chooseRoute()
+    await search()
+    const said = listen()
+
+    await search()
+
+    expect(said.at(-1)).toBe('1 trip found')
+    expect(said).toContain('')
+  })
+
+  it('says that none was found, and only there', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockResolvedValueOnce(answer())
+    chooseRoute()
+    await search()
+
+    expect(announced().textContent).toBe('0 trips found')
+    expect(screen.getByText(/^No direct journey after/).closest('[role="status"]')).toBeNull()
+  })
+
+  it('leaves an error to its alert, and the name of the outcome without a count', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError('internal_error', 'x', 500))
+    chooseRoute()
+    await search()
+    expect(screen.getByRole('alert').textContent).toBe(FAILED)
+    expect(announced().textContent).toBe('')
+
+    await search()
+    expect(announced().textContent).toBe('1 trip found')
+    // Read when the outcome takes the focus.
+    expect(outcome()!.getAttribute('aria-label')).toBe('Find journeys')
+    expect(outcome()!.hasAttribute('aria-describedby')).toBe(false)
+  })
+
+  it('keeps the focus on the button that searches, which sends nothing more until the end', async () => {
+    const { client } = setup()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    chooseRoute()
+    const submit = find()
+    submit.focus()
+    await search()
+
+    // `disabled` would take the focus away in a browser.
+    expect(submit.disabled).toBe(false)
+    expect(submit.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(submit)
+    fireEvent.submit(submit.form!)
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(false)
+
+    await act(async () => pending.resolve(directJourneyFixture))
+    expect(submit.hasAttribute('aria-disabled')).toBe(false)
+    expect(document.activeElement).toBe(submit)
+    expect(scrolled).toEqual([])
+  })
+
+  it.each([
+    ['beside the map', false],
+    ['in one column', true],
+  ])('gives the focus of "Try again" to the outcome %s', async (_, narrow) => {
+    widths(narrow)
+    const { client } = setup()
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError('internal_error', 'x', 500))
+    chooseRoute()
+    await search()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    scrolled.length = 0
+    button('Try again').focus()
+
+    click('Try again')
+
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(document.activeElement).toBe(outcome())
+    await act(async () => pending.resolve(directJourneyFixture))
+    expect(document.activeElement).toBe(outcome())
+    expect(scrolled).toEqual(narrow ? [outcome()] : [])
+  })
+
+  it('does not take the focus back from where the person moved it after "Try again"', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError('internal_error', 'x', 500))
+    chooseRoute()
+    await search()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    click('Try again')
+    const field = screen.getByRole('combobox', { name: 'From' })
+    field.focus()
+
+    await act(async () => pending.resolve(directJourneyFixture))
+
+    expect(document.activeElement).toBe(field)
+  })
+
+  it.each([
+    ['beside the map', false],
+    ['in one column', true],
+  ])('gives the focus of "Cancel" to the outcome %s', async (_, narrow) => {
+    widths(narrow)
+    const { client } = setup()
+    client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
+    chooseRoute()
+    await search()
+    await wait(5_000)
+    button('Cancel').focus()
+
+    click('Cancel')
+
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    expect(document.activeElement).toBe(outcome())
+    expect(scrolled).toEqual([])
   })
 })
 
@@ -1936,7 +2129,7 @@ describe('PlanView: saved journeys', () => {
     expect(screen.queryByText(SLOW)).toBeNull()
     await act(async () => old.resolve(directJourneyFixture))
     expect(cardOrNull()).toBeNull()
-    expect(button('Searching…').disabled).toBe(true)
+    expect(button('Searching…').getAttribute('aria-disabled')).toBe('true')
     await wait(5_000)
     expect(screen.getByText(SLOW)).toBeTruthy()
 

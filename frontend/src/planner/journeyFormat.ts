@@ -98,6 +98,11 @@ export function mainJourneys(response: JourneySearchResponse, searchedServiceDat
   return transferSuggestions(response).map((suggestion) => ({ kind: 'transfer', suggestion, searchedServiceDate }))
 }
 
+/** The one suggestion listed below direct journeys; without those the suggestions are the main group. */
+export function suggestionBesideDirect(response: JourneySearchResponse): TransferSuggestion | undefined {
+  return response.direct_journeys.length > 0 ? transferSuggestions(response).at(0) : undefined
+}
+
 /** The first card of the results; null without a journey. */
 export function firstJourney(response: JourneySearchResponse, searchedServiceDate: string): JourneyItem | null {
   return mainJourneys(response, searchedServiceDate)[0] ?? null

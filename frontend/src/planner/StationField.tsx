@@ -15,6 +15,7 @@ import { MODE_ORDER } from './modes'
 import { normalizeStationName, searchStations } from './searchStations'
 import { shortStationNames, shortStopName } from './stopName'
 import type { Station, StationLine } from './types'
+import { useDismiss } from './useDismiss'
 import './planner.css'
 
 const MAX_CHIPS = 6
@@ -62,9 +63,9 @@ export function StationField({ label, stations, failed = false, selected, onSele
   const listId = `${id}-list`
   const linesId = `${id}-lines`
   const inputRef = useRef<HTMLInputElement>(null)
+  /** The input and its popup. */
+  const comboboxRef = useRef<HTMLDivElement>(null)
   const popupRef = useRef<HTMLDivElement>(null)
-  /** Whether the last input was a press, and not a key. */
-  const pressed = useRef(false)
   const [open, setOpen] = useState(false)
   /** Typed text; null while the field shows the chosen station. */
   const [query, setQuery] = useState<string | null>(null)
@@ -110,30 +111,16 @@ export function StationField({ label, stations, failed = false, selected, onSele
     setActiveId(null)
   }
 
-  useEffect(() => {
-    if (!open) return
-    pressed.current = false
-    const onPress = () => {
-      pressed.current = true
-    }
-    const onClick = (event: MouseEvent) => {
-      const target = event.target as Node
-      // The input and the list answer their own clicks.
-      if (target !== inputRef.current && !popupRef.current?.contains(target)) close()
-    }
-    const onKey = () => {
-      pressed.current = false
-    }
-    // Capturing: a click may remove what was clicked before it gets here.
-    document.addEventListener('pointerdown', onPress, true)
-    document.addEventListener('click', onClick, true)
-    document.addEventListener('keydown', onKey, true)
-    return () => {
-      document.removeEventListener('pointerdown', onPress, true)
-      document.removeEventListener('click', onClick, true)
-      document.removeEventListener('keydown', onKey, true)
-    }
-  }, [open])
+  useDismiss({
+    open,
+    rootRef: comboboxRef,
+    // Not what it opens: a browser may stop there with Tab, only because it scrolls.
+    focusRef: inputRef,
+    onDismiss: (by) => {
+      close()
+      if (by === 'escape') inputRef.current?.focus({ preventScroll: true })
+    },
+  })
 
   const choose = (station: Station) => {
     onSelect(station)
@@ -162,9 +149,6 @@ export function StationField({ label, stations, failed = false, selected, onSele
     } else if (event.key === 'Enter' && open) {
       event.preventDefault()
       if (activeIndex >= 0) choose(results[activeIndex])
-    } else if (event.key === 'Escape' && open) {
-      event.preventDefault()
-      close()
     }
   }
 
@@ -177,7 +161,7 @@ export function StationField({ label, stations, failed = false, selected, onSele
   return (
     <div className="planner-station">
       <label className="planner-label" htmlFor={id}>{label}</label>
-      <div className="planner-combobox">
+      <div ref={comboboxRef} className="planner-combobox">
         <input
           ref={inputRef}
           id={id}
@@ -202,10 +186,6 @@ export function StationField({ label, stations, failed = false, selected, onSele
             setOpen(true)
           }}
           onKeyDown={onKeyDown}
-          // A press waits for its click: closing may shorten what scrolls, and the click would miss.
-          onBlur={() => {
-            if (!pressed.current) close()
-          }}
         />
         {/* Pressing inside the popup must not blur the input, or the click would be lost. */}
         <div ref={popupRef} className="planner-popup" data-open={open || undefined} onMouseDown={(event) => event.preventDefault()}>

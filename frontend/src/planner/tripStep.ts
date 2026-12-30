@@ -1,5 +1,5 @@
 // Where a journey is by its timetable (no React, no translated text).
-import { gtfsTimeToEpochMs } from './berlinTime'
+import { departureCountdown, gtfsTimeToEpochMs } from './berlinTime'
 import { timelineOf, timesOf, type JourneyItem } from './journeyFormat'
 import { ribbonOf } from './ribbon'
 
@@ -16,7 +16,9 @@ export function tripStep(item: JourneyItem, now: Date): TripStep {
   const legs = item.kind === 'direct' ? [item.journey] : item.suggestion.legs
 
   for (const [leg, { departure_time, arrival_time, path_stops }] of legs.entries()) {
-    if (ahead(departure_time)) return { kind: leg === 0 ? 'board' : 'change', leg, time: departure_time }
+    // The whole minute, as the cards say "Leaves now": on the platform it is still to be read what to take.
+    const departed = departureCountdown(now, service_date, departure_time).kind === 'departed'
+    if (!departed) return { kind: leg === 0 ? 'board' : 'change', leg, time: departure_time }
     if (ahead(arrival_time)) {
       const between = path_stops.slice(1, -1).filter((stop) => ahead(stop.arrival_time))
       return { kind: 'ride', leg, time: arrival_time, stopsLeft: path_stops.length > 0 ? between.length + 1 : 0 }
@@ -39,6 +41,8 @@ export function tripMark(item: JourneyItem, now: Date): { part: number; share: n
   let from = gtfsTimeToEpochMs(service_date, stops[0].time)
   // A change runs through the walk and the wait before the ride, which end where it starts.
   let part = step.kind === 'ride' ? ride : rides[step.leg - 1] + 1
+  // Without a gap there is neither, and the ride has not begun.
+  if (step.kind === 'change' && part === ride) return { part, share: 0 }
   for (let before = part; before < ride; before += 1) from -= parts[before].seconds * 1000
   while (part < ride - 1 && now.getTime() >= from + parts[part].seconds * 1000) {
     from += parts[part].seconds * 1000

@@ -8,7 +8,7 @@ import {
   mainJourneys,
   otherWays,
   sameJourney,
-  transferSuggestions,
+  suggestionBesideDirect,
   type JourneyItem,
 } from './journeyFormat'
 import './planner.css'
@@ -95,8 +95,7 @@ export function JourneyList({ response, alternatives = null, later, origin, now,
   // Later pages may add the other kind than the first search found.
   const mixed = new Set(main.map((item) => item.kind)).size > 1
   const title = mixed ? 'mixedJourneys' : hasDirect ? 'directJourneys' : 'noDirectButTransfer'
-  // Without direct journeys the suggestions are the main group itself.
-  const suggestion = hasDirect ? transferSuggestions(response).at(0) : undefined
+  const suggestion = suggestionBesideDirect(response)
 
   const journeyCard = (item: JourneyItem) => {
     // Not the object: a later page may bring the open journey as another one.
@@ -126,7 +125,8 @@ export function JourneyList({ response, alternatives = null, later, origin, now,
   if (main.length === 0) {
     return (
       <div className="planner-results">
-        <p className="planner-message" role="status">
+        {/* No live region of its own: SearchOutcome announces how many were found. */}
+        <p className="planner-message">
           {t('noJourneys', { time: searchedDepartureAfter.slice(0, 5) })}
         </p>
       </div>

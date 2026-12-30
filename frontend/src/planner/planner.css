@@ -53,6 +53,7 @@
 
 /* Instead of the site's half-transparent style, which would take the text below 4.5:1. */
 .planner button:disabled { border: 1px dashed var(--soft); background: var(--inset); color: var(--soft); opacity: 1; }
+.planner-submit[aria-disabled] { border: 1px dashed var(--soft); background: var(--inset); color: var(--soft); cursor: default; }
 
 /* Square for the U-Bahn, round for the S-Bahn, as on the signs. */
 .planner-chips { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -208,8 +209,9 @@
 .planner-view[data-screen='results'] .planner-departure { display: flex; }
 
 /* ---- Outcome ---- */
-/* Flex, not grid: a negative margin takes back the gap only here. */
-.planner-outcome { display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 8px; }
+/* Flex, not grid: a negative margin takes back the gap only here. Positioned, so the count that is
+   only announced stays within it. */
+.planner-outcome { position: relative; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 8px; }
 .planner-progress,
 .planner-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .planner-problem p { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink); }
@@ -277,7 +279,7 @@
 .planner-journey-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 16px 16px; }
 
 /* The start across the card; below it saving, copying and the calendar, three in a row. */
-.planner-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.planner-actions { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .planner-actions > .planner-submit { grid-column: 1 / -1; }
 .planner-actions > .planner-choice,
 .planner-actions > .planner-save-area > .planner-choice { flex-direction: column; gap: 3px; min-height: 58px; padding: 6px; overflow-wrap: anywhere; font-size: 14px; text-align: center; }
@@ -285,7 +287,9 @@
 .planner-actions > .planner-save-area { display: contents; }
 .planner-actions > .planner-save-area > :not(.planner-choice),
 .planner-actions-status { grid-column: 1 / -1; }
-.planner-actions-status:empty { margin-top: -8px; }
+/* Out of the grid, where an empty row would keep its gap; not hidden, so they stay live regions. */
+.planner-actions > .planner-actions-status:empty,
+.planner-actions > .planner-save-area > .planner-save-status:empty { position: absolute; }
 
 /* Time, rail and name in three columns (48, 14 and the rest, 12 apart); the rail is 64px from the left. */
 .planner-timeline { padding-top: 14px; border-top: 1px solid var(--rule); }
@@ -367,7 +371,6 @@
 .planner-weekdays,
 .planner-save-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .planner-weekday { min-width: 48px; padding: 0 8px; }
-.planner-save-status:empty { margin-top: -8px; }
 .planner-save > .planner-save-status:empty { margin-top: -12px; }
 
 .planner-favorites { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
@@ -437,6 +440,20 @@
 
 /* Forced colours drop backgrounds and shadows: what is drawn with them is drawn again. */
 @media (forced-colors: active) {
+  .planner-choice, .planner-submit, .planner-swap, .planner-icon-button { border: 1px solid ButtonText; }
+  .planner-route, .planner-journey, .planner-favorite, .planner-popup[data-open], .planner-when-choice { border: 1px solid CanvasText; }
+  .planner-submit[aria-disabled] { border-color: GrayText; color: GrayText; }
+  .planner-journey[data-open] { outline-color: Highlight; }
+  .planner .planner-choice[aria-pressed='true'],
+  .planner .planner-choice[aria-checked='true'],
+  .planner-option[aria-selected='true'] {
+    forced-color-adjust: none;
+    /* The ring of the focus is drawn with it. */
+    --action: Highlight;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
   .planner-trip-marker { forced-color-adjust: none; background: CanvasText; }
   .planner-trip .planner-ribbon-ride { border: 1px solid CanvasText; }
   .planner-trip .planner-ribbon-wait { forced-color-adjust: none; background: CanvasText; }

@@ -34,10 +34,17 @@ import type { Station } from './types'
 import { useJourneySearch, type PlanClient, type SearchQuery } from './useJourneySearch'
 import { useNow } from './useNow'
 import { useReveal } from './useReveal'
+import { useSoon } from './useSoon'
 import type { useStations } from './useStations'
 
 /** While the way back of a saved journey is chosen: what its form starts with. */
 type ReturnTrip = { name: string | null; days: number[] }
+
+/**
+ * After a change of the time the results wait this long for the next one: the planner finishes even
+ * a search that was given up, so not every step through the days and hours may start one.
+ */
+const TIME_CHANGE_MS = 500
 
 /** Below this width the map is above the panel (see planner.css). */
 const ONE_COLUMN_QUERY = '(max-width: 859px)'
@@ -93,6 +100,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
   const { coverage, todayOutOfCoverage, searchable, searching, result, alternatives, settled, selected } = journeys
   const { later, laterAlternatives } = journeys
   const { outcomeRef, reveal, forget } = useReveal({ active, searching, settled })
+  const { soon: searchSoon, drop: dropSearch } = useSoon(journeys.search, TIME_CHANGE_MS)
   const upcoming = useNextDepartures({
     client,
     journeys: favorites.journeys,
@@ -122,10 +130,11 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
   /** Any change to the form supersedes the search and clears what is shown. */
   const { invalidate: clearSearch } = journeys
   const invalidate = useCallback(() => {
+    dropSearch()
     forget()
     clearSearch()
     showTrip(null)
-  }, [forget, clearSearch, showTrip])
+  }, [dropSearch, forget, clearSearch, showTrip])
 
   /** For a map that leaves a narrow window during a trip with the focus in it. */
   const focusTripTitle = useCallback(() => {
@@ -158,6 +167,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
 
   const search = (way: SearchQuery) => {
     if (!searchable(way)) return
+    dropSearch()
     forget()
     // The screen first: leaving home stops an automatic request before this one is sent.
     flushSync(() => setScreen('results'))
@@ -187,7 +197,12 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     invalidate()
     // Another time is still the way back; another station is not.
     if (!change.departure) setReturning(null)
-    setQuery({ ...query, ...change })
+    const next = { ...query, ...change }
+    setQuery(next)
+    // On the results the form is always answered. The view and the focus stay with the form.
+    if (screen !== 'results') return
+    if (change.departure) searchSoon(next)
+    else journeys.search(next)
   }
 
   const goHome = () => {
@@ -370,13 +385,10 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
                     item={selected}
                     next={nextJourney(alternatives ?? result.response, selected, now, later)}
                     alternatives={missedConnections}
+                    onStart={tripStep(selected, now).kind === 'end' ? undefined : () => startTrip(selected)}
+                    startRef={startRef}
                     actions={(
-                      <JourneyActions
-                        item={selected}
-                        stop={boardingStopName(result.origin, selected)}
-                        onStart={tripStep(selected, now).kind === 'end' ? undefined : () => startTrip(selected)}
-                        startRef={startRef}
-                      >
+                      <JourneyActions item={selected} stop={boardingStopName(result.origin, selected)}>
                         {(others) => (draft ? (
                           <SaveJourney
                             draft={draft}
@@ -407,6 +419,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
         <JourneyMapPane
           item={trip && oneColumn ? null : trip ?? selected}
           active={active}
+          keep={screen === 'results' && !(trip && oneColumn)}
           onRemovedWithFocus={focusTripTitle}
         />
       </div>

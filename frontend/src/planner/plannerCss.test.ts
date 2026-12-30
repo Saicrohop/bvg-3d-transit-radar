@@ -77,7 +77,7 @@ describe('planner.css', () => {
 
   it('puts the panel beside a map that reaches the edges, and lets the panel scroll on its own', () => {
     const results = declarations(".planner-view[data-screen='results']")
-    expect(results.getPropertyValue('grid-template-columns')).toBe('minmax(360px, 430px) 1fr')
+    expect(results.getPropertyValue('grid-template-columns')).toBe('minmax(360px, 26.875rem) 1fr')
     // Without a bound on the row the panel would grow with its journeys instead of scrolling.
     expect(results.getPropertyValue('grid-template-rows')).toBe('minmax(0, 1fr) auto')
     expect(declarations('.planner-scroll').getPropertyValue('min-height')).toBe('0px')
@@ -119,7 +119,7 @@ describe('planner.css', () => {
     expect(declarations('.planner-trip-scroll').getPropertyValue('overflow-y')).toBe('auto')
     expect(declarations('.planner-trip-scroll').getPropertyValue('min-height')).toBe('0px')
     expect(declarations('.planner-trip').getPropertyValue('min-height')).toBe('0px')
-    expect(css).toContain('font-size: clamp(84px, min(13vw, 24vh), 176px)')
+    expect(css).toContain('font-size: clamp(5.25rem, min(13vw, 24vh), 11rem)')
   })
 
   /** The rules for forced colours, which drop backgrounds and shadows. */
@@ -206,17 +206,81 @@ describe('planner.css', () => {
     expect(lower).toEqual([])
   })
 
-  // The planner has no movement of its own, and the rule of the site stops any other.
-  it('moves nothing when the system asks for less motion', () => {
-    expect(css).not.toMatch(/(^|[\s;{])(transition|animation)(-[a-z]+)?:/)
+  /** The rules of a media query, by its condition; those of a nested query count as text only. */
+  const inMedia = (condition: string) =>
+    css.split(`@media ${condition} {\n`).slice(1).map((rest) => rest.split('\n}')[0]).join('\n')
+
+  it('answers a press at once on everything that is pressed', () => {
+    const pressed = css.match(/([^{}]*):active:not\(:disabled, \[aria-disabled\]\) \{ transform: scale\(\.97\); \}/)![1]
+    for (const name of ['choice', 'submit', 'home', 'swap', 'icon-button']) expect(pressed).toContain(`.planner-${name}`)
+    expect(css).toContain('transition: transform 160ms var(--ease-out)')
+    // Large surfaces and rows of a list change their ground instead.
+    for (const surface of ['.planner-option:active', '.planner-card:active:not([aria-disabled])', '.planner-favorite-open:enabled:active']) {
+      expect(css).toContain(surface)
+    }
+  })
+
+  // On a touch screen the hover of the last tap would stay.
+  it('shows a hover only where a mouse hovers', () => {
+    const hover = inMedia('(hover: hover) and (pointer: fine)')
+    expect(hover.match(/:hover/g)!.length).toBeGreaterThanOrEqual(5)
+    expect(css.match(/:hover/g)).toHaveLength(hover.match(/:hover/g)!.length)
+    // A closed card can be opened, and says so.
+    expect(hover).toContain('.planner-journey:has(> .planner-card:hover:not([aria-disabled]))')
+    const site = readFileSync(resolve(process.cwd(), 'src', 'App.css'), 'utf8')
+    expect(site).toMatch(/@media \(hover: hover\) and \(pointer: fine\) \{ \.site-nav button:hover, \.site-language__option:hover/)
+  })
+
+  it('has one filled action beside the journeys: the start', () => {
+    const quiet = css.match(/\.planner-view\[data-screen='results'\] \.planner-form \.planner-submit:not\(:disabled, \[aria-disabled\]\) \{([^}]*)\}/)![1]
+    expect(quiet).toContain('background: var(--inset)')
+    expect(quiet).toContain('color: var(--action)')
+  })
+
+  it('marks "Now" and "Other time" like the areas of the site', () => {
+    const rule = declarations(".planner-kinds .planner-choice[aria-pressed='true']")
+    expect(rule.getPropertyValue('background')).toBe('var(--thumb)')
+    expect(rule.getPropertyValue('color')).toBe('var(--ink)')
+    const site = readFileSync(resolve(process.cwd(), 'src', 'App.css'), 'utf8')
+    expect(site).toMatch(/\.site-nav button\[aria-current='page'\] \{ background: var\(--thumb\)/)
+  })
+
+  // What a person reads or types into must not wait: the list of stations, times and numbers.
+  it('lets only the choice of when and a trip arrive, briefly', () => {
+    const arriving = [...css.matchAll(/([^{}]*)\{[^{}]*@starting-style \{([^}]*)\}/g)].map(([, selector]) => selector.trim().split('\n').at(-1))
+    expect(arriving).toEqual(['.planner-when-choice', '.planner-trip'])
+    const times = [...css.matchAll(/(\d+)ms/g)].map(([, ms]) => Number(ms))
+    expect(Math.max(...times)).toBeLessThanOrEqual(250)
+    expect(css).not.toMatch(/transition: all|ease-in[^-]|scale\(0\)|@keyframes/)
+  })
+
+  // Without movement a press still has to be answered.
+  it('answers a press without movement when the system asks for less motion', () => {
+    const reduced = inMedia('(prefers-reduced-motion: reduce)')
+    expect(reduced).toMatch(/:active[^{]*\{ transform: none; opacity: \.75; \}/)
+  })
+
+  it('stops every transition of the planner when the system asks for less motion', () => {
     const site = readFileSync(resolve(process.cwd(), 'src', 'App.css'), 'utf8')
     expect(site).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\*:not[^{]*\{ animation: none !important; transition: none !important; \}/)
   })
 
   it('writes nothing smaller than 12px', () => {
-    const sizes = [...css.matchAll(/font-size: (?:clamp\()?(\d+)px/g)].map(([, size]) => Number(size))
-    expect(sizes.length).toBeGreaterThan(10)
+    const sizes = [...css.matchAll(/font-size: (?:clamp\()?([\d.]+)rem/g)].map(([, size]) => Number(size) * 16)
+    expect(sizes.length).toBeGreaterThan(30)
     expect(sizes.filter((size) => size < 12)).toEqual([])
+  })
+
+  // A size in px ignores the text size that a person set in the browser.
+  it('follows the text size of the browser', () => {
+    expect(css).not.toMatch(/font-size: (clamp\()?[\d.]+px/)
+    const header = readFileSync(resolve(process.cwd(), 'src', 'App.css'), 'utf8').split('.orbital-shell {')[0]
+    expect(header).toContain('.site-brand')
+    expect(header).not.toMatch(/font-size: ?[\d.]+px/)
+    // What stands beside or around a text grows with it.
+    expect(declarations('.planner-stop').getPropertyValue('grid-template-columns')).toBe('3rem 14px minmax(0, 1fr)')
+    expect(declarations('.planner-stops > li:not(:last-child)::before').getPropertyValue('left')).toBe('calc(16px + 3rem)')
+    expect(declarations('.planner-ribbon').getPropertyValue('height')).toBe('1.75rem')
   })
 
   // Otherwise the hidden text is placed against the page, far from its card.

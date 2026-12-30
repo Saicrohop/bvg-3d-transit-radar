@@ -34,6 +34,8 @@ const TABLE = [
   ['--action', '#0062d6', '#6cb0ff'],
   ['--action-ink', '#ffffff', '#07182c'],
   ['--action-soft', '#e4effc', '#1d3048'],
+  // The chosen part of a control with two parts; in the dark scheme the panel is darker than its track.
+  ['--thumb', '#ffffff', '#4a4e57'],
 ] as const
 
 const theme = rules('theme.css')
@@ -65,6 +67,9 @@ describe('theme colours', () => {
   const PAIRS = [
     ...['--ink', '--soft'].flatMap(text => ['--ground', '--panel', '--inset'].map(fill => [text, fill])),
     ['--action', '--panel'],
+    // "Find journeys" beside the results, and the swap button.
+    ['--action', '--inset'],
+    ['--ink', '--thumb'],
     ['--action-ink', '--action'],
     ['--ink', '--action-soft'],
     // A chosen journey card keeps its secondary text.
@@ -75,6 +80,45 @@ describe('theme colours', () => {
     for (const [text, fill] of PAIRS) {
       const ratio = contrastRatio(values.getPropertyValue(text).trim(), values.getPropertyValue(fill).trim())
       expect(ratio, `${text} on ${fill}`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+})
+
+describe('more contrast', () => {
+  const media = (condition: string) => {
+    const rule = theme.find((one): one is CSSMediaRule =>
+      one.type === CSSRule.MEDIA_RULE && (one as CSSMediaRule).media.mediaText === condition)
+    expect(rule, condition).toBeTruthy()
+    return Array.from(rule!.cssRules)
+  }
+  const MORE = '(prefers-contrast: more)'
+  const more = {
+    light: styleRule(media(MORE), ':root'),
+    dark: styleRule(media(`${MORE} and (prefers-color-scheme: dark)`), ':root'),
+  }
+
+  /** As they cascade: the dark rules come last. */
+  const strong = (scheme: 'light' | 'dark', name: string) => (
+    (scheme === 'dark' && more.dark.getPropertyValue(name))
+    || more.light.getPropertyValue(name) || SCHEMES[scheme].getPropertyValue(name)
+  ).trim()
+
+  it.each(['light', 'dark'] as const)('has stronger texts and edges in the %s scheme', (scheme) => {
+    const value = (name: string) => strong(scheme, name)
+    for (const fill of ['--ground', '--panel', '--inset']) {
+      expect(contrastRatio(value('--soft'), value(fill)), `--soft on ${fill}`).toBeGreaterThanOrEqual(7)
+      expect(contrastRatio(value('--action'), value(fill)), `--action on ${fill}`).toBeGreaterThanOrEqual(7)
+      expect(contrastRatio(value('--rule'), value(fill)), `--rule on ${fill}`).toBeGreaterThanOrEqual(3)
+    }
+    expect(contrastRatio(value('--action-ink'), value('--action'))).toBeGreaterThanOrEqual(7)
+    // Cards have no border otherwise.
+    expect(value('--lift')).toBe('0 0 0 1px var(--rule)')
+  })
+
+  it('gives the header of the radar the dark values', () => {
+    const header = styleRule(media(MORE), ".site-header[data-area='radar']")
+    for (const name of ['--soft', '--rule', '--action', '--lift']) {
+      expect(header.getPropertyValue(name).trim(), name).toBe(strong('dark', name))
     }
   })
 })

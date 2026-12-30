@@ -44,8 +44,8 @@ const unlocated: JourneyItem = {
   journey: { ...journey, path_stops: journey.path_stops.map((s) => ({ ...s, lat: null, lon: null })) },
 }
 
-const view = (chosen: JourneyItem | null, active = true) => (
-  <I18nProvider locale="en"><JourneyMapPane item={chosen} active={active} /></I18nProvider>
+const view = (chosen: JourneyItem | null, active = true, keep = false) => (
+  <I18nProvider locale="en"><JourneyMapPane item={chosen} active={active} keep={keep} /></I18nProvider>
 )
 // The lazy import needs real macrotasks to settle.
 const settle = () => act(async () => { await vi.dynamicImportSettled() })
@@ -108,6 +108,58 @@ describe('JourneyMapPane', () => {
     expect(runtime.setData).toHaveBeenCalledOnce()
     expect(runtime.construct).toHaveBeenCalledOnce()
     expect(runtime.remove).not.toHaveBeenCalled()
+  })
+
+  it('keeps one map between journeys, without a route in between', async () => {
+    const rendered = render(view(null, true, true))
+    await settle()
+    // Before the first journey there is nothing to show.
+    expect(rendered.container.innerHTML).toBe('')
+
+    rendered.rerender(view(first, true, true))
+    await settle()
+    act(() => runtime.listeners.get('style.load')?.())
+    rendered.rerender(view(null, true, true))
+    expect(map()).toBeTruthy()
+    expect(runtime.setData).toHaveBeenLastCalledWith({ type: 'FeatureCollection', features: [] })
+    rendered.rerender(view(second, true, true))
+
+    expect(runtime.setData).toHaveBeenCalledTimes(2)
+    expect(runtime.construct).toHaveBeenCalledOnce()
+    expect(runtime.remove).not.toHaveBeenCalled()
+  })
+
+  it('takes a kept map away for a journey without places, and once it is not to be kept', async () => {
+    const rendered = render(view(first, true, true))
+    await settle()
+    rendered.rerender(view(unlocated, true, true))
+    expect(rendered.container.innerHTML).toBe('')
+
+    rendered.rerender(view(first, true, true))
+    await settle()
+    rendered.rerender(view(null))
+    expect(rendered.container.innerHTML).toBe('')
+    // Forgotten: a new screen starts without one.
+    rendered.rerender(view(null, true, true))
+    expect(rendered.container.innerHTML).toBe('')
+  })
+
+  it('tries a map whose code did not load again for the next journey, also after none', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const rendered = render(view(first, true, true))
+    click('Hide map')
+    rendered.rerender(view(null, true, true))
+    runtime.chunkFails = true
+    click('Show map')
+    await settle()
+    expect(map()).toBeNull()
+    // There are no stops to speak of.
+    expect(screen.queryByText(FAILED)).toBeNull()
+
+    runtime.chunkFails = false
+    rendered.rerender(view(second, true, true))
+    await settle()
+    expect(map()).toBeTruthy()
   })
 
   it('unmounts the map while inactive and mounts it again', async () => {

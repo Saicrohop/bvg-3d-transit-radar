@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider, type Locale } from '../i18n'
 import { JourneyDetail } from './JourneyDetail'
@@ -45,22 +45,32 @@ describe('JourneyDetail', () => {
     expect(screen.getByText(text)).toBeTruthy()
   })
 
-  it('shows the stops, then what comes next, then the actions, and no map', () => {
+  it('has no start for a journey that cannot be followed', () => {
+    render(<I18nProvider locale="en"><JourneyDetail item={first} /></I18nProvider>)
+    expect(screen.queryByRole('button', { name: 'Start journey' })).toBeNull()
+  })
+
+  it('shows the start, the stops, then what comes next, then the actions, and no map', () => {
+    const onStart = vi.fn()
     const { container } = render(
       <I18nProvider locale="en">
         <JourneyDetail
           item={first}
           next={{ kind: 'transfer', suggestion: twoLegSuggestionFixture }}
+          onStart={onStart}
           actions={<button type="button">Other</button>}
         />
       </I18nProvider>,
     )
     const order = [
+      screen.getByRole('button', { name: 'Start journey' }),
       container.querySelector('.planner-timeline')!,
       screen.getByText(/^If you miss it/),
       screen.getByRole('button', { name: 'Other' }),
     ]
 
+    fireEvent.click(order[0])
+    expect(onStart).toHaveBeenCalledOnce()
     expect(container.querySelectorAll('.planner-stop-name').length).toBeGreaterThan(1)
     for (const [index, element] of order.slice(1).entries()) {
       expect(order[index].compareDocumentPosition(element)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)

@@ -798,7 +798,8 @@ describe('Site layout (CPU only: parsed rules, nothing is painted)', () => {
       }
     }
     collect(style.sheet!.cssRules)
-    const sizes = rules.map(rule => [rule.selectorText, Number.parseFloat(rule.style.fontSize || '12')] as const)
+    const pixels = (size: string) => Number.parseFloat(size) * (size.endsWith('rem') ? 16 : 1)
+    const sizes = rules.map(rule => [rule.selectorText, pixels(rule.style.fontSize || '12px')] as const)
     expect(sizes.filter(([, size]) => size > 12).length).toBeGreaterThan(0)
     expect(sizes.filter(([, size]) => size < 12)).toEqual([])
     const targets = rules.filter(rule => /button|summary|direction-chip/.test(rule.selectorText) && rule.style.minHeight)

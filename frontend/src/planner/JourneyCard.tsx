@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 
 import { useI18n } from '../i18n'
+import { Icon } from '../ui/Icon'
 import type { JourneyItem } from './journeyFormat'
 import { cardText } from './journeyText'
 import { JourneyRibbon } from './JourneyRibbon'
@@ -53,8 +54,13 @@ export function JourneyCard({ item, stop, now, open, onClick, children }: {
           {soon && <span className="planner-card-times">{times}</span>}
         </span>
         <JourneyRibbon item={item} />
-        <span className="planner-card-facts">{facts}</span>
-        {stopText && <span className="planner-card-facts">{stopText}</span>}
+        <span className="planner-card-foot">
+          <span className="planner-card-text">
+            <span className="planner-card-facts">{facts}</span>
+            {stopText && <span className="planner-card-facts">{stopText}</span>}
+          </span>
+          <Icon name="down" />
+        </span>
       </button>
       {/* Beside the button, not in it: it has controls of its own. */}
       {open && (

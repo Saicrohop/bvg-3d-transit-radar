@@ -81,6 +81,7 @@ type Live = {
 }
 
 export function JourneyMap({ legs, reducedMotion, scheme }: {
+  /** None between two journeys: the map stays as it is, without a route. */
   legs: MapLeg[]
   reducedMotion: boolean
   scheme: Scheme
@@ -90,7 +91,8 @@ export function JourneyMap({ legs, reducedMotion, scheme }: {
   // A failure belongs to the legs and the scheme shown when it happened: others get a new try.
   const [failure, setFailure] = useState<{ legs: MapLeg[]; scheme: Scheme } | null>(null)
   if (failure && failure.scheme !== scheme) setFailure(null)
-  const failed = failure?.legs === legs && failure.scheme === scheme
+  // Only another journey is a reason for a new try, not the time without one.
+  const failed = failure?.scheme === scheme && (failure.legs === legs || legs.length === 0)
   const container = useRef<HTMLDivElement | null>(null)
   const live = useRef<Live | null>(null)
   const latest = useRef({ legs, reducedMotion, scheme })
@@ -172,6 +174,8 @@ export function JourneyMap({ legs, reducedMotion, scheme }: {
     frame(state.map, legs, latest.current.reducedMotion ? 0 : CAMERA_CHANGE_MS)
   }, [legs])
 
+  // The message speaks of the stops of a journey.
+  if (failed && legs.length === 0) return null
   if (failed) return <p className="planner-message" role="status">{t('mapFailed')}</p>
   return <div ref={container} className="planner-map" role="group" aria-label={t('journeyMapLabel')} />
 }

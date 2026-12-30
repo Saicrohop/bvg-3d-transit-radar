@@ -443,22 +443,26 @@ describe('PlanView', () => {
     expect(find().disabled).toBe(false)
   })
 
-  it('clears the results and the selection when a field changes, and swaps the stations', async () => {
+  it('clears the results when the stations are swapped, and searches the other way at once', async () => {
     const { client } = setup()
     chooseRoute()
     await search()
-    fireEvent.click(card())
+    const swap = button('Swap origin and destination')
+    swap.focus()
 
-    click('Swap origin and destination')
+    fireEvent.click(swap)
 
     expect(cardOrNull()).toBeNull()
     expect(detail()).toBeNull()
     expect(screenName()).toBe('results')
-    await search()
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
     expect(client.planStationJourneys.mock.calls[1][0]).toMatchObject({
       origin_station_id: ALEX.station_id,
       destination_station_id: NOLLENDORF.station_id,
     })
+    await settle()
+    expect(card()).toBeTruthy()
+    expect(document.activeElement).toBe(swap)
   })
 
   it('aborts a running search when it is unmounted', async () => {
@@ -705,6 +709,7 @@ describe('PlanView: home and results', () => {
   const pane = () => document.querySelector('.planner-map-pane')
   const located = (client: ReturnType<typeof setup>['client']) =>
     client.planStationJourneys.mockResolvedValue(locatedJourneyFixture)
+  const loadMap = () => act(async () => { await vi.dynamicImportSettled() })
 
   it('keeps the notice outside of all that scrolls, on both screens', async () => {
     setup()
@@ -788,18 +793,113 @@ describe('PlanView: home and results', () => {
     expect(pane()).toBeNull()
   })
 
-  it('takes the map away with the journeys when a field changes, and stays on the results', async () => {
+  it('searches again when another station is chosen, on the same map without the old route', async () => {
     const { client } = setup()
     located(client)
     chooseRoute()
     await search()
-    expect(pane()).toBeTruthy()
+    await loadMap()
+    const [shown] = journeyMap.legs.mock.calls[0]
+    expect(shown).toHaveLength(1)
+    const answer = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(answer.promise)
 
     pick('To', ZOO)
 
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
+    expect(client.planStationJourneys.mock.calls[1][0]).toMatchObject({ destination_station_id: ZOO.station_id })
     expect(cardOrNull()).toBeNull()
-    expect(pane()).toBeNull()
     expect(screenName()).toBe('results')
+    expect(pane()).toBeTruthy()
+    expect(journeyMap.legs).toHaveBeenLastCalledWith([])
+
+    await act(async () => answer.resolve(locatedJourneyFixture))
+    expect(journeyMap.legs.mock.lastCall![0]).toHaveLength(1)
+    expect(journeyMap.mounted).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['fails', () => Promise.reject(new PlannerApiError('internal_error', 'x', 500))],
+    ['finds nothing', () => Promise.resolve({ ...directJourneyFixture, direct_journeys: [], transfer_suggestion: null })],
+  ])('keeps the map without a route when a later search %s', async (_, answer) => {
+    const { client } = setup()
+    located(client)
+    chooseRoute()
+    await search()
+    await loadMap()
+    client.planStationJourneys.mockImplementationOnce(answer)
+
+    await search()
+
+    expect(pane()).toBeTruthy()
+    expect(journeyMap.legs).toHaveBeenLastCalledWith([])
+    expect(journeyMap.mounted).toHaveBeenCalledOnce()
+  })
+
+  it('searches once for several changes of the time, a moment after the last one', async () => {
+    const { client } = setup()
+    chooseRoute()
+    await search()
+
+    chooseOtherTime()
+    await wait(400)
+    fireEvent.click(screen.getByRole('radio', { name: 'Tomorrow' }))
+    await wait(400)
+    fireEvent.change(screen.getByRole('combobox', { name: 'Hour' }), { target: { value: '17' } })
+    await wait(499)
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+    expect(cardOrNull()).toBeNull()
+    await wait(1)
+
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
+    expect(client.planStationJourneys.mock.calls[1][0])
+      .toMatchObject({ service_date: '2026-11-04', departure_after: '17:00:00' })
+    // The choice stays open: more may be changed.
+    expect(when().getAttribute('aria-expanded')).toBe('true')
+    await wait(5_000)
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['the button is pressed', () => fireEvent.click(find()), 2],
+    ['another station is chosen', () => pick('To', ZOO), 2],
+    ['the person goes home', () => click('Home'), 1],
+  ])('does not search a second time after a change of the time when %s', async (_, act_, times) => {
+    const { client } = setup()
+    chooseRoute()
+    await search()
+    chooseOtherTime()
+
+    act_()
+    await wait(2_000)
+
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(times)
+  })
+
+  it('sends nothing for the same station twice, nor after it is unmounted', async () => {
+    const { client, unmount } = setup()
+    chooseRoute()
+    await search()
+    pick('To', NOLLENDORF)
+    await wait(2_000)
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+    expect(screen.getByText('Choose two different stations.')).toBeTruthy()
+
+    pick('To', ALEX)
+    chooseOtherTime()
+    unmount()
+    await wait(2_000)
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not search by itself at home', async () => {
+    const { client } = setup()
+    chooseRoute()
+    chooseOtherTime()
+    await wait(2_000)
+
+    expect(screenName()).toBe('home')
+    expect(client.planStationJourneys).not.toHaveBeenCalled()
   })
 
   it('goes home with the fields kept, the search stopped and the focus on the title', async () => {
@@ -1025,6 +1125,24 @@ describe('PlanView: the end of a search', () => {
     await act(async () => pending.resolve(directJourneyFixture))
     expect(document.activeElement).toBe(outcome())
     expect(scrolled).toEqual(narrow ? [outcome()] : [])
+  })
+
+  it('neither scrolls nor moves the focus for a search that a change starts', async () => {
+    widths(true)
+    setup()
+    chooseRoute()
+    await search()
+    scrolled.length = 0
+    const field = screen.getByRole('combobox', { name: 'To' })
+    field.focus()
+    const said = listen()
+
+    pick('To', ZOO)
+    await settle()
+
+    expect(said.at(-1)).toBe('1 trip found')
+    expect(document.activeElement).toBe(field)
+    expect(scrolled).toEqual([])
   })
 
   it('does not take the focus back from where the person moved it after "Try again"', async () => {
@@ -1352,10 +1470,7 @@ describe('PlanView: later journeys', () => {
 
   it.each([
     ['a new search starts', () => fireEvent.submit(find().closest('form')!)],
-    ['a field changes and it searches again', () => {
-      pick('To', ZOO)
-      fireEvent.submit(find().closest('form')!)
-    }],
+    ['a field changes, which searches again', () => pick('To', ZOO)],
   ])('drops the alternatives of a page that are still running when %s', async (_, leave) => {
     const { client } = await searched()
     const slow = deferred<JourneySearchResponse>()
@@ -1500,6 +1615,14 @@ describe('PlanView: trip mode', () => {
     expect(button('Save journey')).toBeTruthy()
     expect(button('Copy')).toBeTruthy()
     expect(button('Calendar')).toBeTruthy()
+  })
+
+  it('has the start above the stops, in sight without scrolling past them', async () => {
+    await found()
+    const stops = detail()!.querySelector('.planner-timeline')!
+
+    expect(start()!.compareDocumentPosition(stops)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(stops.compareDocumentPosition(button('Save journey'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
   it('reaches Copy and Calendar before the form that saves, in the order in which they are seen', async () => {
@@ -2007,7 +2130,7 @@ describe('PlanView: saving a journey', () => {
 
     change()
     expect(screen.queryByText(HINT)).toBeNull()
-    await search()
+    await settle()
     choose()
     click('Save journey')
 
@@ -2528,11 +2651,11 @@ describe('PlanView: bringing results into view', () => {
       chooseRoute()
       await search()
     }],
-    ['with the button, one that replaced an opening', async (client: ReturnType<typeof setup>['client']) => {
+    ['by a change, one that replaced an opening', async (client: ReturnType<typeof setup>['client']) => {
       client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
       click(OPEN)
       click('Swap origin and destination')
-      await search()
+      await settle()
     }],
   ])('does not scroll for a search started %s', async (_, start) => {
     const { client } = setup()

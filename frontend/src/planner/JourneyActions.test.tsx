@@ -40,9 +40,9 @@ afterEach(() => {
   Reflect.deleteProperty(URL, 'revokeObjectURL')
 })
 
-const view = (item: JourneyItem, onStart?: () => void) => (
+const view = (item: JourneyItem) => (
   <I18nProvider locale="en">
-    <JourneyActions item={item} stop={null} onStart={onStart}>
+    <JourneyActions item={item} stop={null}>
       {(others) => (
         <>
           <button type="button">Save journey</button>
@@ -64,16 +64,7 @@ const read = (blob: Blob) => new Promise<string>((resolve) => {
 })
 
 describe('JourneyActions', () => {
-  it('offers the start, what it is given, copying and the calendar', () => {
-    const onStart = vi.fn()
-    render(view(u2S25Item(), onStart))
-
-    expect(names()).toEqual(['Start journey', 'Save journey', 'Copy', 'Calendar'])
-    fireEvent.click(screen.getByRole('button', { name: 'Start journey' }))
-    expect(onStart).toHaveBeenCalledOnce()
-  })
-
-  it('has no start for a journey that cannot be followed', () => {
+  it('offers what it is given, copying and the calendar', () => {
     render(view(u2S25Item()))
 
     expect(names()).toEqual(['Save journey', 'Copy', 'Calendar'])

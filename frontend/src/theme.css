@@ -1,5 +1,6 @@
 /* The colours of the site: light, or dark when the system asks for it. */
 :root {
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
   --ground: #f2f3f6;
   --panel: #ffffff;
   --inset: #eceef2;
@@ -9,6 +10,8 @@
   --action: #0062d6;
   --action-ink: #ffffff;
   --action-soft: #e4effc;
+  /* The chosen part of a control with two parts. */
+  --thumb: #ffffff;
   --lift: 0 1px 2px #1a203014, 0 6px 18px #1a20300f;
 }
 
@@ -23,6 +26,8 @@
     --action: #6cb0ff;
     --action-ink: #07182c;
     --action-soft: #1d3048;
+    /* The panel is darker than the track here. */
+    --thumb: #4a4e57;
     --lift: none;
   }
 }
@@ -39,5 +44,29 @@
   --action: #6cb0ff;
   --action-ink: #07182c;
   --action-soft: #1d3048;
+  --thumb: #4a4e57;
   --lift: none;
+}
+
+/* For who asks for more contrast: 7:1 for texts, 3:1 for edges, and an edge around each card. */
+@media (prefers-contrast: more) {
+  :root {
+    --soft: #3f424b;
+    --rule: #71757f;
+    --action: #00459a;
+    --lift: 0 0 0 1px var(--rule);
+  }
+  .site-header[data-area='radar'] {
+    --soft: #d3d7e0;
+    --rule: #8d929f;
+    --action: #a9d0ff;
+    --lift: 0 0 0 1px var(--rule);
+  }
+}
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root {
+    --soft: #d3d7e0;
+    --rule: #8d929f;
+    --action: #a9d0ff;
+  }
 }

@@ -321,6 +321,34 @@ describe('JourneyMap (mocked renderer)', () => {
     expect(runtime.construct).toHaveBeenCalledTimes(2)
   })
 
+  it('starts no new map for no journey after a failure, and says nothing then', () => {
+    const { rerender } = render(view(LEGS))
+    emit('style.load')
+    emit('webglcontextlost')
+    expect(screen.getByRole('status').textContent).toBe(FAILED)
+
+    rerender(view([]))
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(runtime.construct).toHaveBeenCalledOnce()
+
+    rerender(view(OTHER))
+    expect(runtime.construct).toHaveBeenCalledTimes(2)
+  })
+
+  it('takes the route away without moving the camera, and flies to the next one', () => {
+    const { rerender } = render(view(LEGS))
+    emit('style.load')
+    runtime.fitBounds.mockClear()
+
+    rerender(view([]))
+    expect(runtime.source.setData).toHaveBeenLastCalledWith(buildRouteGeoJson([]))
+    expect(runtime.fitBounds).not.toHaveBeenCalled()
+    expect(runtime.jumpTo).not.toHaveBeenCalled()
+
+    rerender(view(OTHER))
+    expect(runtime.fitBounds).toHaveBeenCalledExactlyOnceWith(routeBounds(OTHER), expect.objectContaining({ duration: 600 }))
+  })
+
   it('waits for a visible page before creating the map', () => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
     render(view(LEGS))

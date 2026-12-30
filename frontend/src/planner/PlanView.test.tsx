@@ -1264,6 +1264,260 @@ describe('PlanView: later journeys', () => {
   })
 })
 
+describe('PlanView: trip mode', () => {
+  const START = 'Start journey'
+  const start = () => screen.queryByRole<HTMLButtonElement>('button', { name: START })
+  const tripTitle = () => document.querySelector('.planner-trip h2')
+  const mapShown = () => screen.queryByTestId('journey-map')
+  const loadMap = () => act(async () => { await vi.dynamicImportSettled() })
+  const widths = (narrow: boolean) => {
+    const listeners = new Set<() => void>()
+    const state = { narrow }
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() { return state.narrow && query === '(max-width: 859px)' },
+      addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+    }))
+    return (next: boolean) => act(() => {
+      state.narrow = next
+      listeners.forEach((listener) => listener())
+    })
+  }
+
+  async function found(response = locatedJourneyFixture) {
+    const rendered = setup()
+    rendered.client.planStationJourneys.mockResolvedValueOnce(response)
+    rendered.client.planAlternatives.mockResolvedValueOnce(response)
+    chooseRoute()
+    await search()
+    await loadMap()
+    return rendered
+  }
+
+  it('offers the start in the open card before the way to save it, until the last arrival', async () => {
+    await found()
+    const actions = within(detail()!).getAllByRole('button').map((one) => one.textContent)
+    expect(actions).toEqual([START, 'Save journey'])
+
+    // The arrival is at 08:18:30; it has departed long before.
+    await wait(18 * 60_000)
+    expect(start()).toBeTruthy()
+    await wait(60_000)
+    expect(start()).toBeNull()
+    expect(button('Save journey')).toBeTruthy()
+  })
+
+  it('takes the screen, with the focus on its title, and hides the results and their notice', async () => {
+    await found()
+    click(START)
+
+    expect(screenName()).toBe('trip')
+    expect(tripTitle()?.textContent).toBe('Take the U2')
+    expect(document.activeElement).toBe(tripTitle())
+    expect(document.querySelector<HTMLElement>('.planner-scroll')?.hidden).toBe(true)
+    expect(document.querySelector<HTMLElement>('.planner-footer')?.hidden).toBe(true)
+    expect(cardOrNull()).toBeNull()
+  })
+
+  it.each([
+    ['End', () => click('End')],
+    ['Escape', () => fireEvent.keyDown(document.activeElement!, { key: 'Escape' })],
+  ])('goes back with %s to the results as they were', async (_, end) => {
+    const { client } = await found({
+      ...locatedJourneyFixture,
+      direct_journeys: [
+        ...locatedJourneyFixture.direct_journeys,
+        { ...locatedJourneyFixture.direct_journeys[0], trip_id: 'b', departure_time: '08:12:00', arrival_time: '08:28:00' },
+      ],
+    })
+    client.planStationJourneys.mockResolvedValueOnce({
+      ...locatedJourneyFixture,
+      direct_journeys: [
+        { ...locatedJourneyFixture.direct_journeys[0], trip_id: 'c', departure_time: '08:22:00', arrival_time: '08:38:00' },
+      ],
+    })
+    click('Later')
+    await settle()
+    const cards = () => screen.getAllByRole('button', { name: /^U2, \d/ })
+    fireEvent.click(cards()[1])
+    const panel = document.querySelector('.planner-scroll')!
+    const body = document.querySelector('.planner-body')!
+    panel.scrollTop = 240
+    body.scrollTop = 120
+    click(START)
+    // What a browser may do to a box that is not shown.
+    panel.scrollTop = 0
+    body.scrollTop = 0
+
+    end()
+
+    expect(screenName()).toBe('results')
+    expect(cards().map((one) => one.getAttribute('aria-expanded'))).toEqual(['false', 'true', 'false'])
+    expect([panel.scrollTop, body.scrollTop]).toEqual([240, 120])
+    expect(document.activeElement).toBe(start())
+    expect(document.querySelector('.planner-trip')).toBeNull()
+    expect(document.querySelector<HTMLElement>('.planner-footer')?.hidden).toBe(false)
+  })
+
+  it('gives the focus to the head of the card once the journey is over', async () => {
+    const [journey] = locatedJourneyFixture.direct_journeys
+    await found({ ...locatedJourneyFixture, direct_journeys: [{ ...journey, arrival_time: '08:18:40' }] })
+    click(START)
+    // 10 seconds after the arrival: the results notice it only with their next tick.
+    await wait(18 * 60_000 + 50_000)
+    expect(screen.getByText('The arrival was scheduled for 08:18')).toBeTruthy()
+
+    click('End')
+
+    expect(document.activeElement).toBe(card())
+  })
+
+  it('keeps one map through start and end, with the same route', async () => {
+    await found()
+    expect(journeyMap.mounted).toHaveBeenCalledOnce()
+    const shown = mapShown()
+
+    click(START)
+    await loadMap()
+    expect(mapShown()).toBe(shown)
+    click('End')
+    await loadMap()
+
+    expect(mapShown()).toBe(shown)
+    expect(journeyMap.mounted).toHaveBeenCalledOnce()
+    expect(journeyMap.legs).toHaveBeenCalledOnce()
+  })
+
+  it('has no map in one column during the trip, also when the window gets narrow meanwhile', async () => {
+    const resize = widths(true)
+    await found()
+    expect(mapShown()).toBeTruthy()
+
+    click(START)
+    expect(mapShown()).toBeNull()
+    expect(document.querySelector('.planner-map-pane')).toBeNull()
+    resize(false)
+    await loadMap()
+    expect(mapShown()).toBeTruthy()
+    resize(true)
+    expect(mapShown()).toBeNull()
+
+    click('End')
+    await loadMap()
+    expect(mapShown()).toBeTruthy()
+  })
+
+  it('keeps "Hide map" in force', async () => {
+    await found()
+    click('Hide map')
+    click(START)
+    await loadMap()
+    expect(mapShown()).toBeNull()
+    expect(button('Show map')).toBeTruthy()
+
+    click('End')
+    await loadMap()
+    expect(mapShown()).toBeNull()
+  })
+
+  it('takes over what to do after a missed connection when that arrives later', async () => {
+    const { client } = setup()
+    const slow = deferred<JourneySearchResponse>()
+    const response = { ...directJourneyFixture, direct_journeys: [], transfer_suggestion: twoLegSuggestionFixture }
+    client.planStationJourneys.mockResolvedValueOnce(response)
+    client.planAlternatives.mockReturnValueOnce(slow.promise)
+    chooseRoute()
+    await search()
+    click(START)
+    await wait(8 * 60_000)
+    expect(tripTitle()?.textContent).toBe('Change to the S1')
+    expect(document.querySelector('.planner-trip-missed')).toBeNull()
+
+    const [transfer] = twoLegSuggestionFixture.transfers
+    await act(async () => slow.resolve({
+      ...response, transfer_suggestion: { ...twoLegSuggestionFixture, transfers: [{ ...transfer, if_missed: null }] },
+    }))
+
+    expect(document.querySelector('.planner-trip-missed')?.textContent)
+      .toBe('If you miss the S1: no good connection found after it')
+  })
+
+  it('lets a running "Later" finish quietly', async () => {
+    const { client } = await found()
+    const page = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(page.promise)
+    click('Later')
+    click(START)
+
+    await act(async () => page.resolve({
+      ...locatedJourneyFixture,
+      direct_journeys: [{ ...locatedJourneyFixture.direct_journeys[0], trip_id: 'c', departure_time: '08:22:00', arrival_time: '08:38:00' }],
+    }))
+
+    expect(screenName()).toBe('trip')
+    expect(document.activeElement).toBe(tripTitle())
+    expect(screen.getAllByRole('status')).toHaveLength(1)
+    click('End')
+    expect(screen.getAllByRole('button', { name: /^U2, \d/ })).toHaveLength(2)
+  })
+
+  it('goes on after the station list was reloaded', async () => {
+    const { update } = await found()
+    click(START)
+    update({ list: stationList({ schedule_hash: 'new' }) })
+    update({ list: { ...stationList(), stations: [] } })
+
+    expect(tripTitle()?.textContent).toBe('Take the U2')
+    click('End')
+    expect(card()).toBeTruthy()
+  })
+
+  it('ends without an error when the reloaded schedule drops the chosen day', async () => {
+    const { client, update } = setup()
+    client.planStationJourneys.mockResolvedValueOnce(locatedJourneyFixture)
+    chooseRoute()
+    chooseOtherTime()
+    fireEvent.click(screen.getByRole('radio', { name: 'Tomorrow' }))
+    await search()
+    click(START)
+    expect(screenName()).toBe('trip')
+
+    update({ list: stationList({ calendar_max_date: '2026-11-03' }) })
+
+    expect(screenName()).toBe('results')
+    expect(document.querySelector('.planner-trip')).toBeNull()
+    expect(document.querySelector('.planner-problem')).toBeNull()
+    expect(document.activeElement).toBe(outcome())
+  })
+
+  it('asks for nothing by itself and stores nothing', async () => {
+    items.set('berlin-pulse-favorites', JSON.stringify({
+      version: 1,
+      nextId: 2,
+      stations: [],
+      journeys: [{
+        id: 1,
+        name: 'Work',
+        origin: { stationId: NOLLENDORF.station_id, name: NOLLENDORF.name },
+        destination: { stationId: ALEX.station_id, name: ALEX.name },
+        lines: [{ agencyId: '796', mode: 'u_bahn', shortName: 'U2', directionId: 1, headsign: null }],
+        time: '08:02',
+        days: [1, 2, 3, 4, 5],
+      }],
+    }))
+    const { client, automatic } = await found()
+    const asked = [automatic, client.planStationJourneys, client.planAlternatives].map((mock) => mock.mock.calls.length)
+    setItem.mockClear()
+
+    click(START)
+    await wait(30 * 60_000)
+    click('End')
+
+    expect([automatic, client.planStationJourneys, client.planAlternatives].map((mock) => mock.mock.calls.length)).toEqual(asked)
+    expect(setItem).not.toHaveBeenCalled()
+  })
+})
+
 describe('PlanView: saving a journey', () => {
   const HINT = 'Now choose the return journey. You can change the time.'
   const SAVED = 'Journey saved on this device.'

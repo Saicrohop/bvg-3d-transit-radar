@@ -28,6 +28,8 @@ function Site() {
   const [area, setArea] = useState<SiteArea>('plan')
   // The live connection starts with the first visit to the radar and is then kept.
   const [radarOpened, setRadarOpened] = useState(false)
+  /** A trip takes the whole screen while the planner is shown. */
+  const [tripRunning, setTripRunning] = useState(false)
   const planner = useRef<HTMLElement>(null)
   const stations = useStations(plannerClient)
   // The radar names stops from the planner's list; without it the radar still works.
@@ -47,9 +49,17 @@ function Site() {
 
   return (
     <div className="site" data-area={area}>
-      <SiteHeader area={area} onAreaChange={openArea} />
+      {tripRunning && area === 'plan'
+        ? <h1 className="planner-sr-only">Berlin Pulse</h1>
+        : <SiteHeader area={area} onAreaChange={openArea} />}
       <main className="site-main">
-        <PlanView ref={planner} client={plannerClient} stations={stations} active={area === 'plan'} />
+        <PlanView
+          ref={planner}
+          client={plannerClient}
+          stations={stations}
+          active={area === 'plan'}
+          onTripChange={setTripRunning}
+        />
         {radarOpened && <RealtimeRadarView active={area === 'radar'} stopName={stopName} onPlan={planInstead} />}
       </main>
     </div>

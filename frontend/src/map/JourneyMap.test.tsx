@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const runtime = vi.hoisted(() => ({
   options: [] as Record<string, unknown>[],
-  listeners: new Map<string, () => void>(),
+  listeners: new Map<string, (event: object) => void>(),
   source: { setData: vi.fn() },
   construct: vi.fn(), addSource: vi.fn(), addLayer: vi.fn(), addControl: vi.fn(),
   fitBounds: vi.fn(), jumpTo: vi.fn(), remove: vi.fn(), geolocate: vi.fn(), setStyle: vi.fn(),
@@ -12,7 +12,7 @@ const runtime = vi.hoisted(() => ({
 vi.mock('maplibre-gl', () => ({ default: {
   Map: class {
     constructor(options: Record<string, unknown>) { runtime.construct(); runtime.options.push(options) }
-    on(event: string, callback: () => void) { runtime.listeners.set(event, callback); return this }
+    on(event: string, callback: (event: object) => void) { runtime.listeners.set(event, callback); return this }
     getSource() { return runtime.source }
     addSource = runtime.addSource
     addLayer = runtime.addLayer
@@ -42,7 +42,7 @@ const OTHER = [leg(stop('c', 52.51, 13.33), stop('d', 52.53, 13.45))]
 const view = (legs: MapLeg[], reducedMotion = false, scheme: 'light' | 'dark' = 'dark') => (
   <I18nProvider locale="en"><JourneyMap legs={legs} reducedMotion={reducedMotion} scheme={scheme} /></I18nProvider>
 )
-const emit = (event: string) => act(() => runtime.listeners.get(event)?.())
+const emit = (event: string, data: object = {}) => act(() => runtime.listeners.get(event)?.(data))
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -223,6 +223,28 @@ describe('JourneyMap (mocked renderer)', () => {
     emit('style.load')
 
     expect(runtime.addSource.mock.calls[0][1].data).toEqual(buildRouteGeoJson(OTHER))
+  })
+
+  it('frames the route again when the room of the map changes, unless the person moved the map', () => {
+    const rendered = render(view(LEGS))
+    emit('resize')
+    expect(runtime.fitBounds).not.toHaveBeenCalled()
+    emit('style.load')
+    runtime.fitBounds.mockClear()
+
+    emit('movestart')
+    emit('resize')
+    expect(runtime.fitBounds).toHaveBeenCalledExactlyOnceWith(routeBounds(LEGS), expect.objectContaining({ duration: 0 }))
+
+    emit('movestart', { originalEvent: new Event('mousedown') })
+    emit('resize')
+    expect(runtime.fitBounds).toHaveBeenCalledTimes(1)
+
+    // Another journey is framed, and from then on followed again.
+    rendered.rerender(view(OTHER))
+    emit('resize')
+    expect(runtime.fitBounds).toHaveBeenCalledTimes(3)
+    expect(runtime.construct).toHaveBeenCalledTimes(1)
   })
 
   it('removes the map once on unmount', () => {

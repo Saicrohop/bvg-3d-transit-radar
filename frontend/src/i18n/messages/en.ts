@@ -98,6 +98,24 @@ export const en = {
   stopsOnTheWayOne: '{count} stop on the way',
   stopsOnTheWayMany: '{count} stops on the way',
 
+  // Trip mode
+  startTrip: 'Start journey',
+  endTrip: 'End',
+  takeLine: 'Take the {line}',
+  takeBus: 'Take bus {line}',
+  takeTrain: 'Take the {line}',
+  takeMode: 'Board: {line}',
+  changeLine: 'Change to the {line}',
+  changeBus: 'Change to bus {line}',
+  changeTrain: 'Change to the {line}',
+  changeMode: 'Change to: {line}',
+  getOffAt: 'Get off at {stop}',
+  stopsLeftOne: 'By the timetable, {count} stop to go',
+  stopsLeftMany: 'By the timetable, {count} stops to go',
+  arrivalWas: 'The arrival was scheduled for {time}',
+  tripNotice:
+    'Countdown by the timetable. We do not use your location or confirm that the service is on time.',
+
   // Transport modes
   mode_u_bahn: 'U-Bahn',
   mode_s_bahn: 'S-Bahn',

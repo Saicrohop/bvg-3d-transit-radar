@@ -4,7 +4,9 @@
 /* ---- Text and controls ---- */
 .planner-title,
 .planner-heading,
-.planner-card-headline {
+.planner-card-headline,
+.planner-trip-title,
+.planner-trip-count {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
   font-weight: 650;
   letter-spacing: -.022em;
@@ -379,6 +381,48 @@
 .planner-icon-button:hover { background: var(--inset); color: var(--ink); }
 .planner-favorite-confirm { display: grid; gap: 8px; }
 
+/* ---- Trip: the screen wears the colour of the line, which TripView sets ---- */
+.planner-view[data-screen='trip'] { display: grid; grid-template-columns: minmax(440px, 1fr) 1fr; grid-template-rows: minmax(0, 1fr); }
+/* A journey without known places has no map. */
+.planner-view[data-screen='trip']:not(:has(.planner-map-pane)) { grid-template-columns: minmax(0, 1fr); }
+.planner-view[data-screen='trip'] .planner-map-pane { grid-area: 1 / 2; }
+.planner-trip {
+  /* The colour is darkened for white text and is the same in both schemes. */
+  --ink: #ffffff;
+  --soft: #ffffff;
+  --rule: #fff9;
+  --action: #ffffff;
+  --action-ink: #17181c;
+  color-scheme: dark;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--trip-line);
+  color: var(--ink);
+}
+.planner-trip-scroll { display: flex; flex: 1; flex-direction: column; gap: 22px; min-height: 0; overflow-y: auto; padding: clamp(20px, 4vw, 48px); }
+/* In a low window they scroll instead of shrinking. */
+.planner-trip-scroll > * { flex: none; }
+.planner-trip p { margin: 0; font-size: 19px; line-height: 1.4; overflow-wrap: anywhere; }
+.planner-trip-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.planner-trip .planner-trip-chip { padding: 5px 14px; background: var(--action); color: var(--action-ink); font-size: 18px; }
+.planner-trip .planner-choice { background: var(--action); color: var(--action-ink); }
+/* Also bounded by the height, so that what to do stays in sight in a low window. */
+.planner-trip .planner-trip-count { font-size: clamp(84px, min(13vw, 24vh), 176px); line-height: 1; letter-spacing: -.05em; }
+.planner-trip-count small { font-size: .26em; letter-spacing: -.01em; }
+.planner-trip-day { display: block; font-size: .24em; line-height: 1.3; letter-spacing: -.01em; }
+.planner-trip-step { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.planner-trip-title { margin: 0; font-size: clamp(30px, 3.6vw, 46px); line-height: 1.1; overflow-wrap: anywhere; text-wrap: balance; }
+.planner-trip .planner-trip-missed { padding: 14px 16px; border-radius: 14px; background: #0003; font-size: 17px; }
+/* At the lower end when there is room. */
+.planner-trip-track { position: relative; margin-top: auto; padding-top: 14px; }
+/* The ring sets the mark apart from the white blocks. */
+.planner-trip-marker { position: absolute; top: 0; width: 3px; height: 56px; margin-left: -1px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 0 2px var(--trip-line); }
+.planner-trip .planner-trip-ends { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 16px; font-size: 17px; font-weight: 600; }
+.planner-trip .planner-trip-notice { padding: 10px clamp(20px, 4vw, 48px) 14px; border-top: 1px solid var(--rule); font-size: 15px; }
+
 /* ---- Focus ---- */
 .planner :is(button, input, select, summary, h2, .planner-outcome, .planner-return-hint, .planner-later > .planner-message):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 /* Inside a box of its own, so the ring stays within it. */
@@ -395,6 +439,9 @@
   .planner-view[data-screen='results'] .planner-body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; }
   .planner-view[data-screen='results'] .planner-scroll { position: relative; z-index: 1; flex: 1 0 auto; overflow: visible; border-right: 0; background: var(--ground); }
   .planner-view[data-screen='results'] .planner-footer { border-right: 0; }
+
+  /* Without the map, which PlanView leaves out here. */
+  .planner-view[data-screen='trip'] { display: flex; }
 
   .planner-map-pane { order: -1; flex: none; height: 36vh; height: 36dvh; min-height: 160px; }
   .planner-map-pane[data-hidden] { height: auto; min-height: 0; padding: 12px 16px 0; }

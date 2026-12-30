@@ -99,6 +99,24 @@ export const de: Record<MessageKey, string> = {
   stopsOnTheWayOne: '{count} Halt unterwegs',
   stopsOnTheWayMany: '{count} Halte unterwegs',
 
+  // Trip mode
+  startTrip: 'Fahrt starten',
+  endTrip: 'Beenden',
+  takeLine: 'Nimm die {line}',
+  takeBus: 'Nimm den Bus {line}',
+  takeTrain: 'Nimm den Zug {line}',
+  takeMode: 'Einsteigen: {line}',
+  changeLine: 'Steig um in die {line}',
+  changeBus: 'Steig um in den Bus {line}',
+  changeTrain: 'Steig um in den Zug {line}',
+  changeMode: 'Umsteigen: {line}',
+  getOffAt: 'Steig aus: {stop}',
+  stopsLeftOne: 'Laut Fahrplan noch {count} Halt',
+  stopsLeftMany: 'Laut Fahrplan noch {count} Halte',
+  arrivalWas: 'Die Ankunft war für {time} geplant',
+  tripNotice:
+    'Countdown nach Fahrplan. Wir nutzen deinen Standort nicht und können nicht bestätigen, ob die Fahrt pünktlich ist.',
+
   // Transport modes
   mode_u_bahn: 'U-Bahn',
   mode_s_bahn: 'S-Bahn',

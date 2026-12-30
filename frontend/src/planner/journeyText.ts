@@ -1,8 +1,9 @@
 // Translated wording for journey cards and the stop timeline (no React).
-import { countText, type Locale, type MessageKey, type Translator } from '../i18n'
-import { departureCountdown, gtfsTimeToEpochMs, type Countdown } from './berlinTime'
+import { countText, dateLocale, type Locale, type MessageKey, type Translator } from '../i18n'
+import { addDays, berlinNow, departureCountdown, gtfsTimeToEpochMs, type Countdown } from './berlinTime'
 import { displayedMinutes, formatGtfsTime, timesOf, timelineOf, type JourneyItem } from './journeyFormat'
 import { shortStopName } from './stopName'
+import type { TripStep } from './tripStep'
 import type { AfterMissedConnection, ScheduledTransfer, TransitMode } from './types'
 
 const MODE_LABEL_KEYS: Record<TransitMode, MessageKey> = {
@@ -134,4 +135,70 @@ export function transferLines(transfer: ScheduledTransfer, arrival: string, depa
     lines.push(t('pathwayWalk', { minutes: walkMinutes(transfer.pathway_traversal_seconds) }))
   }
   return lines
+}
+
+/** The real date and time on the clock of a GTFS time, which may pass 24:00. */
+function clockOf(time: string, serviceDate: string): { date: string; clock: string } {
+  const date = addDays(serviceDate, Math.floor(Number(time.split(':')[0]) / 24))
+  return { date, clock: formatGtfsTime(time, serviceDate, date) }
+}
+
+function shortDate(date: string, locale: Locale): string {
+  return new Intl.DateTimeFormat(dateLocale(locale), { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' })
+    .format(new Date(`${date}T12:00:00Z`))
+}
+
+/** A time of a running trip, with its date unless that is today: "19:57", "19:57 (Fri 11 Dec)". */
+export function tripTime(time: string, serviceDate: string, now: Date, locale: Locale): string {
+  const { date, clock } = clockOf(time, serviceDate)
+  return date === berlinNow(now).serviceDate ? clock : `${clock} (${shortDate(date, locale)})`
+}
+
+/** The day and the time apart, for the headline of a step that is far ahead. */
+export function tripDay(time: string, serviceDate: string, now: Date, t: Translator, locale: Locale) {
+  const { date, clock } = clockOf(time, serviceDate)
+  const today = berlinNow(now).serviceDate
+  const day = date === today ? t('today') : date === addDays(today, 1) ? t('tomorrow') : shortDate(date, locale)
+  return { day, clock }
+}
+
+/** How a line is spoken of: as a line, a bus or a train, or without a short name by its mode. */
+function lineWords(shortName: string | null, mode: TransitMode): 'Line' | 'Bus' | 'Train' | 'Mode' {
+  if (shortName === null) return 'Mode'
+  if (mode === 'bus') return 'Bus'
+  return mode === 'regional' ? 'Train' : 'Line'
+}
+
+/**
+ * What to do in a step of a trip, and the timetable's facts for it. `stop` is where to board,
+ * when it is not at the main stop of the chosen station.
+ */
+export function tripStepText(
+  item: JourneyItem, step: TripStep, stop: string | null, now: Date, t: Translator, locale: Locale,
+): { title: string; sentence: string } {
+  const { legs, transfers } = timelineOf(item)
+  const { lineName, mode, headsign, stops } = legs[step.leg]
+  const time = tripTime(step.time, timesOf(item).service_date, now, locale)
+  const last = stops.at(-1)!
+  const joined = (...facts: (string | null)[]) => facts.filter(Boolean).join(' · ')
+
+  if (step.kind === 'end') return { title: shortStopName(last.name), sentence: t('arrivalWas', { time }) }
+  if (step.kind === 'ride') {
+    const name = shortStopName(last.name)
+    return { title: t('getOffAt', { stop: name }), sentence: joined(`${time} ${name}`, platformLabel(last.platform, mode, t)) }
+  }
+  const walk = step.kind === 'change' ? transfers[step.leg - 1]?.pathway_traversal_seconds ?? null : null
+  const [first] = stops
+  const place = step.kind === 'board' && stop !== null
+    ? `${time}, ${t('leavesFrom', { stop })}`
+    : `${time} ${shortStopName(first.name)}`
+  return {
+    title: t(`${step.kind === 'board' ? 'take' : 'change'}${lineWords(lineName, mode)}`, { line: lineLabel(lineName, mode, t) }),
+    sentence: joined(
+      walk === null ? null : t('walkMinutes', { minutes: walkMinutes(walk) }),
+      place,
+      platformLabel(first.platform, mode, t),
+      headsign && `→ ${shortStopName(headsign)}`,
+    ),
+  }
 }

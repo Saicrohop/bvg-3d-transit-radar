@@ -73,8 +73,10 @@ type Live = {
   scheme: Scheme
   /** The route is on the current base map. */
   drawn: boolean
-  /** The route has been framed once; from then on only other legs move the camera. */
+  /** The route has been framed once; from then on only other legs or another size move the camera. */
   framed: boolean
+  /** The person moved the camera since then. */
+  moved: boolean
   fail: () => void
 }
 
@@ -116,13 +118,16 @@ export function JourneyMap({ legs, reducedMotion, scheme }: {
         attributionControl: { compact: false },
       })
       created = map
-      const state: Live = { map, scheme, drawn: false, framed: false, fail }
+      const state: Live = { map, scheme, drawn: false, framed: false, moved: false, fail }
       live.current = state
       map.touchZoomRotate?.disableRotation()
       map.keyboard?.disableRotation()
       map.on('webglcontextlost', fail)
       // Before the style there is nothing to draw on; later errors are basemap tiles and the like.
       map.on('error', () => { if (!state.drawn) fail() })
+      map.on('movestart', (event) => { if (event.originalEvent) state.moved = true })
+      // The map follows the size of its container but keeps its centre and zoom, which may cut the route off.
+      map.on('resize', () => { if (state.framed && !state.moved) frame(map, latest.current.legs, 0) })
       // Not 'load': the route does not have to wait for the basemap tiles. Fires for the first
       // base map and again for each later one, which comes without our source and layers.
       map.on('style.load', () => {
@@ -161,6 +166,7 @@ export function JourneyMap({ legs, reducedMotion, scheme }: {
     if (!state?.framed) return
     // No source while another base map loads: 'style.load' then draws the newest legs.
     state.map.getSource<GeoJSONSource>(SOURCE)?.setData(buildRouteGeoJson(legs))
+    state.moved = false
     frame(state.map, legs, latest.current.reducedMotion ? 0 : CAMERA_CHANGE_MS)
   }, [legs])
 

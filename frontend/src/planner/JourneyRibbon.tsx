@@ -6,7 +6,11 @@ import './planner.css'
 import { ribbonOf } from './ribbon'
 
 /** The journey drawn in time. Only for the eye: the card says the same in text. */
-export function JourneyRibbon({ item }: { item: JourneyItem }) {
+export function JourneyRibbon({ item, white = false }: {
+  item: JourneyItem
+  /** For a ground that already has the colour of the line. */
+  white?: boolean
+}) {
   const { t } = useI18n()
   const parts = ribbonOf(item)
   // With many lines the blocks have to give up their smallest width.
@@ -19,7 +23,7 @@ export function JourneyRibbon({ item }: { item: JourneyItem }) {
         if (part.kind !== 'ride') {
           return <span key={index} className={`planner-ribbon-${part.kind}`} style={{ flex }} />
         }
-        const fill = lineColor(part.mode, part.shortName, part.color)
+        const fill = white ? '#ffffff' : lineColor(part.mode, part.shortName, part.color)
         return (
           <span
             key={index}

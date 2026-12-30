@@ -424,6 +424,26 @@ describe('Site areas', () => {
     expect(screen.getByRole('button', { name: 'Searching…' })).toBeTruthy()
   })
 
+  it('hides the header during a trip, keeps one h1 and the language, and has the header back after it', async () => {
+    await searchJourney()
+    await journeyCard()
+    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fahrt starten' }))
+
+    const h1s = () => screen.getAllByRole('heading', { level: 1 }).map(heading => heading.textContent)
+    expect(document.querySelector('.site-header')).toBeNull()
+    expect(h1s()).toEqual(['Berlin Pulse'])
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Nimm die U2')
+    // The same map as before the trip.
+    expect(mocks.renderers).toEqual(['+journey'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Beenden' }))
+    expect(document.querySelector('.site-header')).toBeTruthy()
+    expect(h1s()).toEqual(['Berlin Pulse'])
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fahrt starten' }))
+    expect(mocks.renderers).toEqual(['+journey'])
+  })
+
   it('neither stores the area nor puts it in the address', () => {
     const href = location.href
     renderRadar()

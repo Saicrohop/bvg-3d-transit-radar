@@ -55,9 +55,12 @@ describe('planner.css', () => {
     expect(declarations('.planner-input::placeholder').getPropertyValue('color')).toBe('var(--soft)')
   })
 
-  // Every other colour comes from theme.css; the attribution box of the map stays light in both schemes.
-  it('has no colour of its own apart from the map', () => {
-    const own = css.match(/#[0-9a-f]{3,8}\b/gi)!.filter((color) => !color.startsWith('#000'))
+  // Every other colour comes from theme.css. The attribution box of the map stays light in both schemes,
+  // and a trip has white on the colour of its line in both.
+  it('has no colour of its own apart from the map and the trip', () => {
+    const trip = css.match(/\n\.planner-trip \{[^}]*\}/)![0]
+    expect(trip.match(/#[0-9a-f]{3,8}\b/gi)).toEqual(['#ffffff', '#ffffff', '#fff9', '#ffffff', '#17181c'])
+    const own = css.replace(trip, '').match(/#[0-9a-f]{3,8}\b/gi)!.filter((color) => !color.startsWith('#000'))
     expect([...new Set(own)].sort()).toEqual(['#1a1a1a', '#fffc'])
   })
 
@@ -103,6 +106,17 @@ describe('planner.css', () => {
     const rule = declarations(".planner-journey:has(> .planner-card-departed) .planner-choice:enabled:not([aria-pressed='true'])")
     expect(rule.getPropertyValue('background')).toBe('var(--panel)')
     expect(rule.getPropertyValue('box-shadow')).toContain('var(--soft)')
+  })
+
+  it('gives a trip the whole screen, half of it for the map, and scrolls it above its notice', () => {
+    const trip = declarations(".planner-view[data-screen='trip']")
+    expect(trip.getPropertyValue('grid-template-columns')).toBe('minmax(440px, 1fr) 1fr')
+    expect(trip.getPropertyValue('grid-template-rows')).toBe('minmax(0, 1fr)')
+    expect(oneColumn().get(".planner-view[data-screen='trip']")?.getPropertyValue('display')).toBe('flex')
+    expect(declarations('.planner-trip-scroll').getPropertyValue('overflow-y')).toBe('auto')
+    expect(declarations('.planner-trip-scroll').getPropertyValue('min-height')).toBe('0px')
+    expect(declarations('.planner-trip').getPropertyValue('min-height')).toBe('0px')
+    expect(css).toContain('font-size: clamp(84px, min(13vw, 24vh), 176px)')
   })
 
   it('writes nothing smaller than 12px', () => {

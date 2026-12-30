@@ -99,6 +99,24 @@ export const pt: Record<MessageKey, string> = {
   stopsOnTheWayOne: '{count} parada no caminho',
   stopsOnTheWayMany: '{count} paradas no caminho',
 
+  // Trip mode
+  startTrip: 'Iniciar viagem',
+  endTrip: 'Encerrar',
+  takeLine: 'Pegue a linha {line}',
+  takeBus: 'Pegue o ônibus {line}',
+  takeTrain: 'Pegue o trem {line}',
+  takeMode: 'Embarque: {line}',
+  changeLine: 'Troque para a linha {line}',
+  changeBus: 'Troque para o ônibus {line}',
+  changeTrain: 'Troque para o trem {line}',
+  changeMode: 'Troque para: {line}',
+  getOffAt: 'Desça em {stop}',
+  stopsLeftOne: 'Pelo horário, falta {count} parada',
+  stopsLeftMany: 'Pelo horário, faltam {count} paradas',
+  arrivalWas: 'A chegada estava programada para as {time}',
+  tripNotice:
+    'Contagem pelo horário programado. Não usamos sua localização nem confirmamos se o trem está no horário.',
+
   // Transport modes
   mode_u_bahn: 'U-Bahn',
   mode_s_bahn: 'S-Bahn',

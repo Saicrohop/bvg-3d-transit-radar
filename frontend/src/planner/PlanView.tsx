@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from 'react'
 import { flushSync } from 'react-dom'
 
 import {
@@ -21,12 +21,14 @@ import { useNextDepartures } from '../favorites/useNextDepartures'
 import { dateLocale, useI18n, type Locale } from '../i18n'
 import { Icon } from '../ui/Icon'
 import { JourneyDetail } from './JourneyDetail'
-import { nextJourney } from './journeyFormat'
+import { boardingStopName, nextJourney, withMissedConnections, type JourneyItem } from './journeyFormat'
 import { JourneyMapPane } from './JourneyMapPane'
 import './planner.css'
 import { SearchForm } from './SearchForm'
 import { SearchOutcome } from './SearchOutcome'
 import { currentStationIds } from './searchStations'
+import { tripStep } from './tripStep'
+import { TripView } from './TripView'
 import type { Station } from './types'
 import { useJourneySearch, type PlanClient, type SearchQuery } from './useJourneySearch'
 import { useNow } from './useNow'
@@ -39,6 +41,11 @@ type ReturnTrip = { name: string | null; days: number[] }
 /** Below this width the map is above the panel (see planner.css). */
 const ONE_COLUMN_QUERY = '(max-width: 859px)'
 const isOneColumn = () => window.matchMedia?.(ONE_COLUMN_QUERY).matches ?? false
+function subscribeToWidth(notify: () => void) {
+  const media = window.matchMedia?.(ONE_COLUMN_QUERY)
+  media?.addEventListener('change', notify)
+  return () => media?.removeEventListener('change', notify)
+}
 
 function formatDay(instant: Date, locale: Locale, timeZone: string): string {
   return new Intl.DateTimeFormat(dateLocale(locale), { timeZone, day: 'numeric', month: 'long', year: 'numeric' })
@@ -46,14 +53,17 @@ function formatDay(instant: Date, locale: Locale, timeZone: string): string {
 }
 
 /**
- * The planner: a calm home and, from the first search on, the results beside a map. Both share
- * one form and one place for the map, which are therefore never mounted anew.
+ * The planner: a calm home, from the first search on the results beside a map, and a trip that
+ * takes their place. All share one form and one place for the map, which are therefore never
+ * mounted anew; only in one column a trip has no map.
  */
-export function PlanView({ client, stations, active, ref }: {
+export function PlanView({ client, stations, active, onTripChange, ref }: {
   client: PlanClient
   stations: ReturnType<typeof useStations>
   /** False while another area of the site is shown; a running search carries on. */
   active: boolean
+  /** Called when a trip starts or ends, together with the change of the screen. */
+  onTripChange?(running: boolean): void
   /** The planner as a whole, to move the focus here from another area. */
   ref?: Ref<HTMLElement>
 }) {
@@ -69,8 +79,14 @@ export function PlanView({ client, stations, active, ref }: {
   const [screen, setScreen] = useState<'home' | 'results'>('home')
   const [query, setQuery] = useState<SearchQuery>({ departure: { kind: 'now' } })
   const [returning, setReturning] = useState<ReturnTrip | null>(null)
+  /** The journey that is followed, as it was when it started; the results stay behind it. */
+  const [trip, setTrip] = useState<JourneyItem | null>(null)
+  const oneColumn = useSyncExternalStore(subscribeToWidth, isOneColumn)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const startRef = useRef<HTMLButtonElement>(null)
 
   const journeys = useJourneySearch(client, stations, now)
   const { coverage, todayOutOfCoverage, searchable, searching, result, alternatives, settled, selected } = journeys
@@ -91,12 +107,42 @@ export function PlanView({ client, stations, active, ref }: {
     journeys.cancel()
   }
 
+  const showTrip = useCallback((next: JourneyItem | null) => {
+    setTrip(next)
+    onTripChange?.(next !== null)
+  }, [onTripChange])
+
   /** Any change to the form supersedes the search and clears what is shown. */
   const { invalidate: clearSearch } = journeys
   const invalidate = useCallback(() => {
     forget()
     clearSearch()
-  }, [forget, clearSearch])
+    showTrip(null)
+  }, [forget, clearSearch, showTrip])
+
+  /** The journey that was followed until now, and where the results were scrolled to when it started. */
+  const followed = useRef<JourneyItem | null>(null)
+  const scrolled = useRef({ body: 0, panel: 0 })
+
+  const startTrip = (item: JourneyItem) => {
+    // A box that is not shown may lose its position.
+    scrolled.current = { body: bodyRef.current?.scrollTop ?? 0, panel: panelRef.current?.scrollTop ?? 0 }
+    showTrip(item)
+  }
+
+  // After a trip the results are as they were, and the focus is where it came from.
+  useLayoutEffect(() => {
+    const ended = followed.current
+    followed.current = trip
+    if (trip || !ended) return
+    if (bodyRef.current) bodyRef.current.scrollTop = scrolled.current.body
+    if (panelRef.current) panelRef.current.scrollTop = scrolled.current.panel
+    const outcome = outcomeRef.current
+    // Once the journey is over its button goes away, if not now then with the next tick.
+    const button = tripStep(ended, new Date()).kind === 'end' ? null : startRef.current
+    const head = outcome?.querySelector<HTMLElement>('.planner-journey[data-open] > button')
+    ;(button ?? head ?? outcome)?.focus()
+  }, [trip, outcomeRef])
 
   const search = (way: SearchQuery) => {
     if (!searchable(way)) return
@@ -225,6 +271,8 @@ export function PlanView({ client, stations, active, ref }: {
     return true
   }
 
+  /** The answers that say what to take after a missed connection. */
+  const missedConnections = alternatives ? [alternatives, ...laterAlternatives] : laterAlternatives
   const snapshot = result?.response.snapshot ?? list?.snapshot
   const downloadedAt = snapshot ? new Date(snapshot.downloaded_at) : null
   const scheduleDate =
@@ -237,13 +285,14 @@ export function PlanView({ client, stations, active, ref }: {
     <section
       ref={ref}
       className="planner planner-view"
-      data-screen={screen}
+      data-screen={trip ? 'trip' : screen}
       aria-label={t('navPlan')}
       tabIndex={-1}
       hidden={!active}
     >
-      <div className="planner-body">
-        <div className="planner-scroll">
+      <div ref={bodyRef} className="planner-body">
+        {/* Kept during a trip, so that the results are the same after it. */}
+        <div ref={panelRef} className="planner-scroll" hidden={trip !== null}>
           <div className="planner-column">
             {screen === 'home' ? (
               <h2 ref={titleRef} className="planner-title" tabIndex={-1}>{t('whereTo')}</h2>
@@ -302,14 +351,29 @@ export function PlanView({ client, stations, active, ref }: {
                   <JourneyDetail
                     item={selected}
                     next={nextJourney(alternatives ?? result.response, selected, now, later)}
-                    alternatives={alternatives ? [alternatives, ...laterAlternatives] : laterAlternatives}
-                    actions={draft && (
-                      <SaveJourney
-                        draft={draft}
-                        stations={listed}
-                        allowReturn={returning === null}
-                        onSave={saveJourney}
-                      />
+                    alternatives={missedConnections}
+                    actions={(
+                      <>
+                        {tripStep(selected, now).kind !== 'end' && (
+                          <button
+                            ref={startRef}
+                            type="button"
+                            className="planner-submit"
+                            onClick={() => startTrip(selected)}
+                          >
+                            <Icon name="play" />
+                            {t('startTrip')}
+                          </button>
+                        )}
+                        {draft && (
+                          <SaveJourney
+                            draft={draft}
+                            stations={listed}
+                            allowReturn={returning === null}
+                            onSave={saveJourney}
+                          />
+                        )}
+                      </>
                     )}
                   />
                 )}
@@ -318,11 +382,20 @@ export function PlanView({ client, stations, active, ref }: {
           </div>
         </div>
 
-        <JourneyMapPane item={selected} active={active} />
+        {trip && result && (
+          <TripView
+            item={withMissedConnections(trip, missedConnections)}
+            stop={boardingStopName(result.origin, trip)}
+            onEnd={() => showTrip(null)}
+          />
+        )}
+
+        {/* The journey itself, not with its missed connections: another object would move the camera. */}
+        <JourneyMapPane item={trip && oneColumn ? null : trip ?? selected} active={active} />
       </div>
 
       {/* Outside of all that scrolls: always visible, and never over an open list. */}
-      <footer className="planner-footer">
+      <footer className="planner-footer" hidden={trip !== null}>
         <p>{t('scheduleNotice')}</p>
         {snapshot && <p>{t('snapshotLine', { date: scheduleDate ?? '' })}</p>}
       </footer>

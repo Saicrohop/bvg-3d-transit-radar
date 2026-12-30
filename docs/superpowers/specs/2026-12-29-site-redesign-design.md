@@ -72,7 +72,14 @@ As estações vão apenas ao planejador deste computador, como já acontece ao c
   Depois o mapa permanece o mesmo entre as buscas, sem rota enquanto não há viagem ou se houver erro.
 - Os grupos e títulos de hoje continuam: viagens diretas com uma sugestão com troca, ou as próximas
   com troca quando não há direta. O seletor de estações e o de dia e hora mudam só na aparência.
-- O painel tem um botão "Início", os campos, o horário e as viagens. Mudar um campo limpa as
+- O formulário fica em uma linha no alto do painel: seta para o início, "Nollendorfplatz →
+  Brandenburger Tor", o horário embaixo e um lápis. Nomes longos quebram a linha, nunca são cortados.
+  Tocar nela abre os campos, com "Início" e "Pronto". Ela se recolhe com "Pronto", Esc ou ao abrir
+  outra viagem, e fica aberta enquanto houver algo errado na busca.
+- Não há "Buscar viagens" com viagens na tela: as mudanças buscam sozinhas. O botão só aparece no
+  lugar das viagens quando nada responde ao formulário, como depois de cancelar. Enquanto busca, o
+  mesmo lugar diz "Buscando…".
+- Mudar um campo limpa as
   viagens, não volta ao início e busca de novo sozinho: na hora para estações, e meio segundo depois
   da última mudança para dia e hora. A tela não rola e o foco não sai do campo.
 - **Cartão:** "Sai em 6 min" em destaque, horários, faixa e uma linha com duração, trocas, minutos
@@ -172,6 +179,7 @@ Uma coluna: mapa no alto com 36% da altura e as viagens numa folha por cima dele
 | Where to? | Wohin geht’s? | Para onde vamos? |
 | Your journeys | Deine Wege | Seus trajetos |
 | Leaves in {n} min | Abfahrt in {n} min | Sai em {n} min |
+| Done | Fertig | Pronto |
 | Later | Später | Mais tarde |
 | No later journeys found. | Keine späteren Fahrten gefunden. | Nenhuma viagem mais tarde encontrada. |
 | {n} stops on the way | {n} Halte unterwegs | {n} paradas no caminho |
@@ -218,7 +226,7 @@ dos ícones e campos técnicos do `.ics` (horários em UTC). O nome do site cont
 ## 11. Construção e verificação (2026-12-30)
 
 **Resultados em CPU** (`frontend/`, mapa simulado):
-- `npm test`: 1457 testes em 74 arquivos, todos passaram (contagem depois da revisão do §12).
+- `npm test`: 1470 testes em 74 arquivos, todos passaram (contagem depois da revisão do §12).
 - `npm run lint`: sem avisos.
 - `npm run build`: passou, com `"isolation": "passed"` na separação dos renderizadores. O Vite
   avisa que há arquivos acima de 500 kB (`mapStyle` e `RadarMap`).
@@ -251,9 +259,12 @@ do Node, com `plannerClient.ts`. Nada foi ligado ou desligado e nenhuma resposta
 - [ ] Reiniciar o planejador da porta 8012, que ainda roda o código anterior às alternativas.
 
 ## 12. Mudanças feitas depois da aprovação
+- Formulário em uma linha nos resultados (§4.2), aprovado pelo usuário em 2026-12-30 com a maquete
+  `maquete-formulario.html`. Ao abrir, o foco vai para "Pronto" e não para "De", para o celular não
+  abrir o teclado sozinho. Limite: para buscar de novo com a hora atual, a pessoa volta ao início.
 - Revisão com as skills `apple-design` e `emil-design-eng`, aprovada pelo usuário em 2026-12-30:
   - mapa mantido entre buscas, busca sozinha após mudanças e "Iniciar viagem" no alto (§4.2);
-  - nos resultados, "Buscar viagens" fica discreto: a ação em azul cheio é "Iniciar viagem";
+  - nos resultados, a ação em azul cheio é "Iniciar viagem";
   - "Agora / Outro horário" tem a mesma aparência de "Planejar / Radar";
   - botões encolhem para 97% ao apertar, em 160 ms; cartões e listas mudam de fundo;
   - cartão fechado tem uma seta e realce; o realce do mouse só existe em aparelhos com mouse;

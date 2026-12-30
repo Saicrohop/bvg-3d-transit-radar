@@ -58,8 +58,9 @@ export function useNextDepartures({ client, journeys, stations, enabled, now }: 
   const running = useRef<{ id: number; key: string; controller: AbortController } | null>(null)
   const tooSlow = useRef(false)
   const pausedUntil = useRef(0)
-  const wasEnabled = useRef(false)
-  const hasBeenEnabled = useRef(false)
+  /** Allowed to ask: enabled and the page visible. */
+  const wasOn = useRef(false)
+  const hasBeenOn = useRef(false)
   const returnedAt = useRef(-Infinity)
 
   const wanted = wantedOf(journeys, stations)
@@ -114,10 +115,10 @@ export function useNextDepartures({ client, journeys, stations, enabled, now }: 
 
   // After every render, and before the person's own search is sent: a layout effect.
   useLayoutEffect(() => {
-    if (enabled && !wasEnabled.current && hasBeenEnabled.current) returnedAt.current = Date.now()
-    wasEnabled.current = enabled
-    hasBeenEnabled.current ||= enabled
     const on = enabled && visible
+    if (on && !wasOn.current && hasBeenOn.current) returnedAt.current = Date.now()
+    wasOn.current = on
+    hasBeenOn.current ||= on
     const current = running.current
     if (current && !(on && wanted.some((one) => one.id === current.id && one.key === current.key))) {
       current.controller.abort()

@@ -185,6 +185,20 @@ describe('useNextDepartures', () => {
     expect(plan).toHaveBeenCalledTimes(sent)
   })
 
+  it('only pauses after a slow request sent right after the page is visible again', async () => {
+    const plan = vi.fn<Plan>(never)
+    const { tick } = await setup({ journeys: [FIVE[0]] }, plan)
+    await hide(true)
+    expect(plan.mock.calls[0][1]?.aborted).toBe(true)
+    await hide(false)
+    await wait(5_000)
+    expect(plan.mock.calls[1][1]?.aborted).toBe(true)
+
+    await tick(new Date(Date.now() + 5 * 60_000))
+
+    expect(plan).toHaveBeenCalledTimes(3)
+  })
+
   it('gives up for good after a slow request when it was enabled for the first time only later', async () => {
     const plan = vi.fn<Plan>(never)
     const { update, tick } = await setup({ enabled: false }, plan)

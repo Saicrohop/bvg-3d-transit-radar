@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 
 import { countText, useI18n } from '../i18n'
 import { berlinNow, departureCountdown } from './berlinTime'
@@ -7,7 +7,7 @@ import { JourneyRibbon } from './JourneyRibbon'
 import { lineLabel, missedConnectionText, tripDay, tripStepText, tripTime } from './journeyText'
 import { darkenForWhite, lineColor } from './modes'
 import './planner.css'
-import { tripProgress, tripStep, type TripStep } from './tripStep'
+import { tripMark, tripStep, type TripStep } from './tripStep'
 import { useNow } from './useNow'
 
 /** The minutes to the time of the step; far ahead, its day and time. */
@@ -55,7 +55,12 @@ export function TripView({ item, stop = null, onEnd }: {
   const { mode, lineName, color } = legs[step.leg]
   const line = lineLabel(lineName, mode, t)
   const { service_date, departure_time, arrival_time } = timesOf(item)
-  const { title, sentence } = tripStepText(item, step, stop, now, t, locale)
+  // When the step began: its words count days from then, so that midnight changes nothing
+  // that a screen reader was already told.
+  const key = `${step.kind} ${step.leg}`
+  const [entered, setEntered] = useState({ key, at: now })
+  if (entered.key !== key) setEntered({ key, at: now })
+  const { title, sentence } = tripStepText(item, step, stop, entered.key === key ? entered.at : now, t, locale)
   const transfer = step.kind === 'change' ? transfers[step.leg - 1] : undefined
   const missed = transfer && missedConnectionText(transfer, line, berlinNow(now).serviceDate, t)
 
@@ -80,8 +85,7 @@ export function TripView({ item, stop = null, onEnd }: {
         )}
         {missed && <p className="planner-trip-missed">{missed}</p>}
         <div className="planner-trip-track">
-          <JourneyRibbon item={item} white />
-          <span className="planner-trip-marker" aria-hidden="true" style={{ left: `${tripProgress(item, now) * 100}%` }} />
+          <JourneyRibbon item={item} white mark={tripMark(item, now)} />
           <p className="planner-trip-ends">
             <span>{tripTime(departure_time, service_date, now, locale)}</span>
             <span>{tripTime(arrival_time, service_date, now, locale)}</span>

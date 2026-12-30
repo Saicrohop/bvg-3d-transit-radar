@@ -46,10 +46,13 @@ function wantedOf(journeys: FavoriteJourney[], stations: Station[] | null): Want
  * The next departure of the first saved journeys, by journey id. They are asked for one at a
  * time while `enabled` and the page is visible; what is known is also returned otherwise.
  */
-export function useNextDepartures({ client, journeys, stations, enabled, now }: {
+export function useNextDepartures({ client, journeys, stations, scheduleHash, reload, enabled, now }: {
   client: Pick<PlannerClient, 'planStationJourneys'>
   journeys: FavoriteJourney[]
   stations: Station[] | null
+  /** The schedule of the station list, and how to load the list anew. */
+  scheduleHash: string | undefined
+  reload(): void
   enabled: boolean
   now: Date
 }): Map<number, JourneyItem> {
@@ -62,6 +65,8 @@ export function useNextDepartures({ client, journeys, stations, enabled, now }: 
   const wasOn = useRef(false)
   const hasBeenOn = useRef(false)
   const returnedAt = useRef(-Infinity)
+  /** The other schedules for which the list was already asked for again. */
+  const reloadedFor = useRef(new Set<string>())
 
   const wanted = wantedOf(journeys, stations)
   const upcoming = new Map<number, JourneyItem>()
@@ -108,6 +113,11 @@ export function useNextDepartures({ client, journeys, stations, enabled, now }: 
     clearTimeout(timer)
     if (signal.aborted) return
     running.current = null
+    const answered = response?.snapshot.schedule_hash
+    if (answered && answered !== scheduleHash && !reloadedFor.current.has(answered)) {
+      reloadedFor.current.add(answered)
+      reload()
+    }
     const serviceDate = body.service_date
     const empty = !response || !upcomingJourney(response, serviceDate, new Date())
     setAnswers((all) => new Map(all).set(id, { key, response, serviceDate, askedAt, empty }))

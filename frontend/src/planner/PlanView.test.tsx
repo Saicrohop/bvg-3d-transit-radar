@@ -1309,6 +1309,33 @@ describe('PlanView: trip mode', () => {
     expect(button('Calendar')).toBeTruthy()
   })
 
+  it('reaches Copy and Calendar before the form that saves, in the order in which they are seen', async () => {
+    await found()
+    click('Save journey')
+
+    const names = within(detail()!).getAllByRole('button').map((one) => one.textContent)
+    expect(names.indexOf('Copy')).toBe(1)
+    expect(names.indexOf('Calendar')).toBe(2)
+    expect(names.indexOf('Save')).toBeGreaterThan(2)
+  })
+
+  it('copies the full name of the stop to board at when the journey leaves from another one', async () => {
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const joined = {
+      ...station('de:11000:900056101', 'S Nollendorfplatz (Berlin)'), other_station_ids: ['de:11000:900056102'],
+    }
+    const { client } = setup({ stations: { list: { ...stationList(), stations: [ALEX, joined] } } })
+    client.planStationJourneys.mockResolvedValueOnce(locatedJourneyFixture)
+    chooseRoute(joined)
+    await search()
+
+    await act(async () => click('Copy'))
+
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('08:02 U Nollendorfplatz, Platform 4'))
+    Reflect.deleteProperty(navigator, 'clipboard')
+  })
+
   it('takes the screen, with the focus on its title, and hides the results and their notice', async () => {
     await found()
     click(START)
@@ -1407,6 +1434,36 @@ describe('PlanView: trip mode', () => {
     click('End')
     await loadMap()
     expect(mapShown()).toBeTruthy()
+  })
+
+  it.each([
+    ['"Hide map"', () => button('Hide map')],
+    ['the map', () => {
+      const map = mapShown()!
+      map.tabIndex = 0
+      return map
+    }],
+  ])('gives the focus to the title when the window gets narrow with the focus on %s', async (_, part) => {
+    const resize = widths(false)
+    await found()
+    click(START)
+    await loadMap()
+    part().focus()
+
+    resize(true)
+
+    expect(document.activeElement).toBe(tripTitle())
+  })
+
+  it('leaves the focus where it is when the window gets narrow', async () => {
+    const resize = widths(false)
+    await found()
+    click(START)
+    button('End').focus()
+
+    resize(true)
+
+    expect(document.activeElement).toBe(button('End'))
   })
 
   it('keeps "Hide map" in force', async () => {

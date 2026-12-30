@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -310,5 +310,47 @@ describe('StationField', () => {
 
     expect(options()).toHaveLength(200)
     expect(options()[0].textContent).toBe('A HubB0B1B2B3B4B5+3')
+  })
+})
+
+describe('StationField: a press elsewhere', () => {
+  const view = () => render(<><Harness /><button type="button">Elsewhere</button></>)
+  const elsewhere = () => screen.getByRole('button', { name: 'Elsewhere' })
+
+  function open() {
+    view()
+    act(() => input().focus())
+    fireEvent.click(input())
+    expect(screen.queryByRole('listbox')).not.toBeNull()
+  }
+
+  // Closing at the press could move what is pressed, and the click would miss it.
+  it('keeps the list until the click has arrived', () => {
+    open()
+
+    fireEvent.pointerDown(elsewhere())
+    act(() => elsewhere().focus())
+    expect(screen.queryByRole('listbox')).not.toBeNull()
+
+    fireEvent.click(elsewhere())
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('closes at once when the focus is moved by a key', () => {
+    open()
+    fireEvent.pointerDown(input())
+
+    key('Tab')
+    act(() => elsewhere().focus())
+
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('stays open for a click on its own input', () => {
+    open()
+    fireEvent.pointerDown(input())
+    fireEvent.click(input())
+
+    expect(screen.queryByRole('listbox')).not.toBeNull()
   })
 })

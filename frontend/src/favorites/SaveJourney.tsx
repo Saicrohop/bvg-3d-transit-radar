@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { useI18n } from '../i18n'
 import '../planner/planner.css'
@@ -15,7 +15,7 @@ type View = 'closed' | 'open' | 'failed' | 'saved'
  * The way from a chosen journey to a saved one: a button, then the form in its place. It lives in
  * the open card, so opening another one closes the form.
  */
-export function SaveJourney({ draft, stations, allowReturn, onSave }: {
+export function SaveJourney({ draft, stations, allowReturn, onSave, between }: {
   /** What the form starts with. */
   draft: JourneyDraft
   /** Null until the first station list arrives. */
@@ -23,6 +23,8 @@ export function SaveJourney({ draft, stations, allowReturn, onSave }: {
   allowReturn: boolean
   /** False when the journey could not be saved. */
   onSave(draft: JourneyDraft, withReturn: boolean): boolean
+  /** What stands between the button and the form. */
+  between?: ReactNode
 }) {
   const { t } = useI18n()
   const [{ view, failures }, setState] = useState<{ view: View; failures: number }>({ view: 'closed', failures: 0 })
@@ -58,6 +60,7 @@ export function SaveJourney({ draft, stations, allowReturn, onSave }: {
           {t('saveJourney')}
         </button>
       )}
+      {between}
       {formShown && (
         <JourneyForm
           label={t('saveJourney')}

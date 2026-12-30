@@ -60,7 +60,8 @@ describe('planner.css', () => {
   it('has no colour of its own apart from the map and the trip', () => {
     const trip = css.match(/\n\.planner-trip \{[^}]*\}/)![0]
     expect(trip.match(/#[0-9a-f]{3,8}\b/gi)).toEqual(['#ffffff', '#ffffff', '#fff9', '#ffffff', '#17181c'])
-    const own = css.replace(trip, '').match(/#[0-9a-f]{3,8}\b/gi)!.filter((color) => !color.startsWith('#000'))
+    const own = css.replace(trip, '').match(/#[0-9a-f]{3,8}\b/gi)!// The one black that is allowed, in shadows and on the colour of a line.
+      .filter((color) => color !== '#0003')
     expect([...new Set(own)].sort()).toEqual(['#1a1a1a', '#fffc'])
   })
 
@@ -117,6 +118,21 @@ describe('planner.css', () => {
     expect(declarations('.planner-trip-scroll').getPropertyValue('min-height')).toBe('0px')
     expect(declarations('.planner-trip').getPropertyValue('min-height')).toBe('0px')
     expect(css).toContain('font-size: clamp(84px, min(13vw, 24vh), 176px)')
+  })
+
+  // Forced colours drop backgrounds and shadows, which is all that these are made of.
+  it('keeps the trip readable with forced colours', () => {
+    const forced = css.match(/@media \(forced-colors: active\) \{[\s\S]*?\n\}/)?.[0] ?? ''
+    expect(forced).toMatch(/\.planner-trip-marker \{[^}]*forced-color-adjust: none;[^}]*background: CanvasText/)
+    expect(forced).toMatch(/\.planner-trip \.planner-ribbon-ride \{[^}]*border: 1px solid CanvasText/)
+    expect(forced).toMatch(/\.planner-trip \.planner-ribbon-wait \{[^}]*forced-color-adjust: none;[^}]*background: CanvasText/)
+    expect(forced).toMatch(/\.planner-trip \.planner-ribbon-walk \{[^}]*forced-color-adjust: none;[^}]*--soft: CanvasText/)
+    expect(forced).toMatch(/\.planner-trip \.planner-choice \{[^}]*border: 1px solid ButtonText/)
+  })
+
+  // What is seen and what the keyboard walks have to be in the same order.
+  it('moves no action away from its place in the document', () => {
+    expect(css).not.toMatch(/(^|[\s;{])order: 1/m)
   })
 
   it('writes nothing smaller than 12px', () => {

@@ -91,6 +91,12 @@ describe('TripView', () => {
     expect(screen.getByRole('button', { name: end })).toBeTruthy()
   })
 
+  it('says "now" in the last minute before the arrival of a ride', () => {
+    show(item, '2026-12-11T19:03:10Z')
+    expect(step()[0]).toBe('Get off at Potsdamer Platz')
+    expect(count()).toBe('Now')
+  })
+
   it.each([
     ['today', '2026-12-11T17:56:00Z', 'en', 'Today19:57', '19:57 Nollendorfplatz'],
     ['tomorrow', '2026-12-10T17:56:00Z', 'de', 'Morgen19:57', '19:57 (Fr., 11. Dez.) Nollendorfplatz'],
@@ -177,6 +183,17 @@ describe('TripView', () => {
     expect(step()[1]).toBe('00:10 Alexanderplatz · Platform 2')
   })
 
+  it('changes nothing that is announced when the day changes within a step', () => {
+    show(direct({ departure_time: '23:52:00', arrival_time: '24:10:00' }), '2026-11-03T22:59:30Z')
+    const before = texts().textContent
+    expect(before).toMatch(/00:10 \(Wed,? 4 Nov\)/)
+
+    act(() => { vi.advanceTimersByTime(60_000) })
+
+    expect(document.querySelector('.planner-trip-ends')?.textContent).toMatch(/00:10$/)
+    expect(texts().textContent).toBe(before)
+  })
+
   it('goes on by itself, and tells a screen reader the step but not the minutes or the stops', () => {
     show(item, '2026-12-11T18:51:00Z')
     const region = texts()
@@ -208,14 +225,27 @@ describe('TripView', () => {
     for (const color of colors) expect(contrastRatio(color, '#ffffff')).toBeGreaterThanOrEqual(4.5)
   })
 
-  it('draws the ribbon in white with a mark at the share of the time that has passed', () => {
+  it('draws the ribbon in white', () => {
     show(item, '2026-12-11T19:03:57Z')
     const rides = [...document.querySelectorAll<HTMLElement>('.planner-ribbon-ride')]
     expect(rides.map((ride) => ride.textContent)).toEqual(['U2', 'S25'])
     expect(rides.map((ride) => ride.style.backgroundColor)).toEqual(['rgb(255, 255, 255)', 'rgb(255, 255, 255)'])
-    const mark = document.querySelector<HTMLElement>('.planner-trip-marker')!
-    expect(Number.parseFloat(mark.style.left)).toBeCloseTo(50)
-    expect(mark.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  // The blocks have smallest widths, so a share of the whole time could lie in another block.
+  it.each([
+    ['on the first ride', '2026-12-11T19:00:15Z', 'planner-ribbon-ride', 'U2', 50],
+    ['on the walk', '2026-12-11T19:05:28Z', 'planner-ribbon-walk', '', 50],
+    ['in the wait', '2026-12-11T19:08:22Z', 'planner-ribbon-wait', '', 50],
+    ['on the second ride', '2026-12-11T19:10:06Z', 'planner-ribbon-ride', 'S25', 50],
+  ])('marks the place inside the running part of the ribbon: %s', (_, now, kind, text, left) => {
+    show(item, now)
+    const marks = document.querySelectorAll<HTMLElement>('.planner-trip-marker')
+    expect(marks).toHaveLength(1)
+    const part = marks[0].parentElement!
+    expect([part.className, part.textContent]).toEqual([kind, text])
+    expect(Number.parseFloat(marks[0].style.left)).toBeCloseTo(left)
+    expect(marks[0].getAttribute('aria-hidden')).toBe('true')
   })
 
   it('starts with the focus on the title, and ends with its button or Escape', () => {

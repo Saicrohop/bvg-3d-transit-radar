@@ -63,6 +63,8 @@ export function StationField({ label, stations, failed = false, selected, onSele
   const linesId = `${id}-lines`
   const inputRef = useRef<HTMLInputElement>(null)
   const popupRef = useRef<HTMLDivElement>(null)
+  /** Whether the last input was a press, and not a key. */
+  const pressed = useRef(false)
   const [open, setOpen] = useState(false)
   /** Typed text; null while the field shows the chosen station. */
   const [query, setQuery] = useState<string | null>(null)
@@ -107,6 +109,31 @@ export function StationField({ label, stations, failed = false, selected, onSele
     setQuery(null)
     setActiveId(null)
   }
+
+  useEffect(() => {
+    if (!open) return
+    pressed.current = false
+    const onPress = () => {
+      pressed.current = true
+    }
+    const onClick = (event: MouseEvent) => {
+      const target = event.target as Node
+      // The input and the list answer their own clicks.
+      if (target !== inputRef.current && !popupRef.current?.contains(target)) close()
+    }
+    const onKey = () => {
+      pressed.current = false
+    }
+    // Capturing: a click may remove what was clicked before it gets here.
+    document.addEventListener('pointerdown', onPress, true)
+    document.addEventListener('click', onClick, true)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPress, true)
+      document.removeEventListener('click', onClick, true)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
 
   const choose = (station: Station) => {
     onSelect(station)
@@ -175,7 +202,10 @@ export function StationField({ label, stations, failed = false, selected, onSele
             setOpen(true)
           }}
           onKeyDown={onKeyDown}
-          onBlur={close}
+          // A press waits for its click: closing may shorten what scrolls, and the click would miss.
+          onBlur={() => {
+            if (!pressed.current) close()
+          }}
         />
         {/* Pressing inside the popup must not blur the input, or the click would be lost. */}
         <div ref={popupRef} className="planner-popup" data-open={open || undefined} onMouseDown={(event) => event.preventDefault()}>

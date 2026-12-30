@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { gtfsTimeToEpochMs } from './berlinTime'
 import type { JourneyItem } from './journeyFormat'
 import { directJourneyFixture, u2S25Item } from './testFixtures'
-import { tripProgress, tripStep } from './tripStep'
+import { tripMark, tripStep } from './tripStep'
 import type { PathStop } from './types'
 
 const DATE = '2026-12-11'
@@ -81,21 +81,39 @@ describe('tripStep', () => {
   })
 })
 
-describe('tripProgress', () => {
+describe('tripMark', () => {
+  // The parts of the ribbon: U2 (390 s), walk (236 s), wait (112 s), S25 (96 s).
   it.each([
-    ['19:00:00', 0], ['19:57:00', 0], ['20:03:57', 0.5], ['20:10:54', 1], ['22:00:00', 1],
-  ])('is the share of the time that has passed at %s', (time, share) => {
-    expect(tripProgress(change, at(time))).toBeCloseTo(share)
+    ['19:00:00', 0, 0],
+    ['19:57:00', 0, 0],
+    ['20:00:15', 0, 0.5],
+    ['20:03:30', 1, 0],
+    ['20:05:28', 1, 0.5],
+    ['20:08:22', 2, 0.5],
+    ['20:09:18', 3, 0],
+    ['20:10:06', 3, 0.5],
+    ['20:10:54', 3, 1],
+    ['22:00:00', 3, 1],
+  ])('stands in the running part of the ribbon at %s', (time, part, share) => {
+    const mark = tripMark(change, at(time))
+    expect(mark.part).toBe(part)
+    expect(mark.share).toBeCloseTo(share)
+  })
+
+  it('counts the whole gap as the walk without a known walking time', () => {
+    const item = u2S25Item({ pathway_traversal_seconds: null })
+    expect(tripMark(item, at('20:06:24'))).toEqual({ part: 1, share: 0.5 })
+    expect(tripMark(item, at('20:09:18'))).toEqual({ part: 2, share: 0 })
   })
 
   it('goes on across midnight', () => {
     const item = direct({ departure_time: '23:50:00', arrival_time: '24:10:00' })
-    expect(tripProgress(item, new Date('2026-11-03T23:00:00Z'))).toBeCloseTo(0.5)
+    expect(tripMark(item, new Date('2026-11-03T23:00:00Z'))).toEqual({ part: 0, share: 0.5 })
   })
 
   it('stays between 0 and 1 for a journey without a duration', () => {
     const item = direct({ arrival_time: '08:02:00' })
-    expect(tripProgress(item, at('08:01:59', '2026-11-03'))).toBe(0)
-    expect(tripProgress(item, at('08:02:00', '2026-11-03'))).toBe(1)
+    expect(tripMark(item, at('08:01:59', '2026-11-03'))).toEqual({ part: 0, share: 0 })
+    expect(tripMark(item, at('08:02:00', '2026-11-03'))).toEqual({ part: 0, share: 1 })
   })
 })

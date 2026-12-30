@@ -57,6 +57,14 @@ describe('journeyAsText', () => {
     expect(journeyAsText(journey(), t, 'en')).toBe(TEXT.join('\n'))
   })
 
+  it('titles the journey with full names when both ends have the same short name', () => {
+    const item = journey({ to_stop_name: 'S Nollendorfplatz Bhf (Berlin)' })
+    const title = 'U Nollendorfplatz → S Nollendorfplatz Bhf (Berlin)'
+
+    expect(journeyAsText(item, t, 'en').split('\n')[0]).toBe(title)
+    expect(property(ics(item), 'SUMMARY')).toBe(title)
+  })
+
   it('spells the date and the platform in the language of the site', () => {
     const lines = journeyAsText(journey(), createTranslator('de'), 'de').split('\n')
 
@@ -150,8 +158,12 @@ describe('journeyAsIcs', () => {
     expect(property(file, 'DTEND')).toBe('20261229T235500Z')
   })
 
-  it.each(['19:57:00', '19:00:00'])('ends with its start when the arrival is %s', (arrival) => {
-    expect(property(ics(direct('19:57:00', arrival)), 'DTEND')).toBe('20261229T185700Z')
+  // An end must be later than the start (RFC 5545, 3.8.2.2); without one the event is still valid.
+  it.each(['19:57:00', '19:00:00'])('has no end when the arrival is %s', (arrival) => {
+    const file = ics(direct('19:57:00', arrival))
+
+    expect(property(file, 'DTSTART')).toBe('20261229T185700Z')
+    expect(file).not.toContain('DTEND')
   })
 })
 

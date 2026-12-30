@@ -46,7 +46,8 @@ const settle = () => wait(0)
 
 async function setup(changes: Partial<Props> = {}, plan = vi.fn<Plan>().mockResolvedValue(answer('08:06:00', '08:16:00')), strict = false) {
   let props: Props = {
-    client: { planStationJourneys: plan }, journeys: FIVE, stations: STATIONS, enabled: true, now: NOW, ...changes,
+    client: { planStationJourneys: plan }, journeys: FIVE, stations: STATIONS, enabled: true, now: NOW,
+    scheduleHash: directJourneyFixture.snapshot.schedule_hash, reload: () => {}, ...changes,
   }
   const hook = renderHook((next: Props) => useNextDepartures(next), {
     initialProps: props, wrapper: strict ? StrictMode : undefined,
@@ -342,5 +343,29 @@ describe('useNextDepartures', () => {
     unmount()
 
     expect(plan.mock.calls[0][1]?.aborted).toBe(true)
+  })
+})
+
+describe('useNextDepartures: a new schedule', () => {
+  const from = (schedule_hash: string): JourneySearchResponse => ({
+    ...answer('08:06:00'), snapshot: { ...directJourneyFixture.snapshot, schedule_hash },
+  })
+
+  it('reloads the station list once for each other schedule that answers', async () => {
+    const reload = vi.fn()
+    const plan = vi.fn<Plan>()
+      .mockResolvedValueOnce(from('new')).mockResolvedValueOnce(from('new'))
+      .mockResolvedValueOnce(from('newer')).mockResolvedValueOnce(from('newer'))
+    await setup({ reload }, plan)
+
+    expect(plan).toHaveBeenCalledTimes(4)
+    expect(reload).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves the list alone while the schedules agree', async () => {
+    const reload = vi.fn()
+    await setup({ reload })
+
+    expect(reload).not.toHaveBeenCalled()
   })
 })

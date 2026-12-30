@@ -80,6 +80,12 @@ describe('theme colours', () => {
 })
 
 describe('the radar', () => {
+  it('has the page around it, scrollbar included, as dark as itself', () => {
+    const page = styleRule(rules('index.css'), ":root:has(.site[data-area='radar'])")
+    expect(page.getPropertyValue('color-scheme')).toBe('dark')
+    expect(page.getPropertyValue('background')).toMatch(/#070510|rgb\(7, 5, 16\)/)
+  })
+
   it('keeps its own font, scheme and number style', () => {
     const shell = styleRule(rules('App.css'), '.orbital-shell')
     expect(shell.getPropertyValue('font-family')).toBe('"Bahnschrift", "Segoe UI", sans-serif')

@@ -6,10 +6,12 @@ import './planner.css'
 import { ribbonOf } from './ribbon'
 
 /** The journey drawn in time. Only for the eye: the card says the same in text. */
-export function JourneyRibbon({ item, white = false }: {
+export function JourneyRibbon({ item, white = false, mark }: {
   item: JourneyItem
   /** For a ground that already has the colour of the line. */
   white?: boolean
+  /** Where a trip is: a part, and how far into it. Inside the part, whose width is not its time. */
+  mark?: { part: number; share: number }
 }) {
   const { t } = useI18n()
   const parts = ribbonOf(item)
@@ -19,9 +21,12 @@ export function JourneyRibbon({ item, white = false }: {
   return (
     <span className="planner-ribbon" aria-hidden="true" data-crowded={crowded || undefined}>
       {parts.map((part, index) => {
+        const marker = mark?.part === index && (
+          <i className="planner-trip-marker" aria-hidden="true" style={{ left: `${mark.share * 100}%` }} />
+        )
         const flex = `${part.seconds} 1 0px`
         if (part.kind !== 'ride') {
-          return <span key={index} className={`planner-ribbon-${part.kind}`} style={{ flex }} />
+          return <span key={index} className={`planner-ribbon-${part.kind}`} style={{ flex }}>{marker}</span>
         }
         const fill = white ? '#ffffff' : lineColor(part.mode, part.shortName, part.color)
         return (
@@ -32,6 +37,7 @@ export function JourneyRibbon({ item, white = false }: {
             style={{ flex, backgroundColor: fill, color: readableTextColor(fill) }}
           >
             <span>{lineLabel(part.shortName, part.mode, t)}</span>
+            {marker}
           </span>
         )
       })}

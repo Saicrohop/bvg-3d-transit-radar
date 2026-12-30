@@ -28,7 +28,7 @@ function frame(map: maplibregl.Map, legs: MapLeg[], duration: number) {
   else map.fitBounds(bounds, { padding: CAMERA_PADDING, duration })
 }
 
-/** Same layers as the app's RouteMap: straight segments between scheduled stops, dots where one walks, no user location. */
+/** Straight segments between scheduled stops, dots where one walks, no position of the person. */
 function drawRoute(map: maplibregl.Map, legs: MapLeg[], scheme: Scheme) {
   const { ground, mark } = SCHEMES[scheme]
   map.addSource(SOURCE, { type: 'geojson', data: buildRouteGeoJson(legs) })
@@ -87,9 +87,10 @@ export function JourneyMap({ legs, reducedMotion, scheme }: {
 }) {
   const { t } = useI18n()
   const activated = useInitialMapActivation()
-  // A failure belongs to the legs shown when it happened, so other legs get a new try.
-  const [failedLegs, setFailedLegs] = useState<MapLeg[] | null>(null)
-  const failed = failedLegs === legs
+  // A failure belongs to the legs and the scheme shown when it happened: others get a new try.
+  const [failure, setFailure] = useState<{ legs: MapLeg[]; scheme: Scheme } | null>(null)
+  if (failure && failure.scheme !== scheme) setFailure(null)
+  const failed = failure?.legs === legs && failure.scheme === scheme
   const container = useRef<HTMLDivElement | null>(null)
   const live = useRef<Live | null>(null)
   const latest = useRef({ legs, reducedMotion, scheme })
@@ -108,7 +109,7 @@ export function JourneyMap({ legs, reducedMotion, scheme }: {
     const fail = () => {
       if (disposed) return
       dispose()
-      setFailedLegs(latest.current.legs)
+      setFailure({ legs: latest.current.legs, scheme: latest.current.scheme })
     }
     try {
       const { scheme } = latest.current
@@ -134,9 +135,10 @@ export function JourneyMap({ legs, reducedMotion, scheme }: {
         if (disposed || state.drawn) return
         try {
           drawRoute(map, latest.current.legs, state.scheme)
+          // Drawing can report an 'error' synchronously, which already removed the map.
+          if (disposed) return
           if (!state.framed) frame(map, latest.current.legs, 0)
           state.framed = true
-          // Drawing can report an 'error' synchronously, which already removed the map.
           state.drawn = true
         } catch {
           fail()

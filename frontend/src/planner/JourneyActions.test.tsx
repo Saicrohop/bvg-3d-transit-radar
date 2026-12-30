@@ -43,7 +43,12 @@ afterEach(() => {
 const view = (item: JourneyItem, onStart?: () => void) => (
   <I18nProvider locale="en">
     <JourneyActions item={item} stop={null} onStart={onStart}>
-      <button type="button">Save journey</button>
+      {(others) => (
+        <>
+          <button type="button">Save journey</button>
+          {others}
+        </>
+      )}
     </JourneyActions>
   </I18nProvider>
 )
@@ -99,7 +104,24 @@ describe('JourneyActions', () => {
     expect(message()).toBe('Could not copy.')
   })
 
-  it('hands over a calendar file and frees it after the click', async () => {
+  // A screen reader says a text again only when it arrives as a new one.
+  it.each([
+    ['is missing', () => clipboard(undefined)],
+    ['refuses', () => writeText.mockRejectedValue(new DOMException('no', 'NotAllowedError'))],
+    ['takes it', () => {}],
+  ])('announces each attempt when the clipboard %s', async (_, arrange) => {
+    arrange()
+    render(view(u2S25Item()))
+    await click('Copy')
+    const first = screen.getByRole('status').firstElementChild
+
+    await click('Copy')
+
+    expect(first).not.toBeNull()
+    expect(screen.getByRole('status').firstElementChild).not.toBe(first)
+  })
+
+  it('hands over a calendar file and frees it a minute later', async () => {
     vi.useFakeTimers()
     vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000001')
     render(view(u2S25Item()))
@@ -109,25 +131,26 @@ describe('JourneyActions', () => {
     expect(clicked).toEqual([{ href: 'blob:journey', download: 'berlin-pulse-2026-12-11-1957.ics' }])
     const [blob] = createObjectURL.mock.calls[0]
     expect(blob.type).toBe('text/calendar;charset=utf-8')
-    // Not in the same tick: the browser may not have taken the file yet.
+    // Not at once: the browser may not have taken the file yet.
+    act(() => { vi.advanceTimersByTime(59_000) })
     expect(revokeObjectURL).not.toHaveBeenCalled()
-    act(() => { vi.runAllTimers() })
+    act(() => { vi.advanceTimersByTime(1_000) })
     expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:journey')
     vi.useRealTimers()
     expect(await read(blob)).toContain('UID:00000000-0000-4000-8000-000000000001\r\n')
     expect(setItem).not.toHaveBeenCalled()
   })
 
-  it('frees the file when it is taken off the screen first', () => {
+  it('keeps the file for the download when another card takes its place', () => {
     vi.useFakeTimers()
     const { unmount } = render(view(u2S25Item()))
     fireEvent.click(screen.getByRole('button', { name: 'Calendar' }))
 
     unmount()
 
+    expect(revokeObjectURL).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(60_000)
     expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:journey')
-    vi.runAllTimers()
-    expect(revokeObjectURL).toHaveBeenCalledOnce()
   })
 
   // Browsers give `randomUUID` only to secure pages, and the site may be open over plain http.

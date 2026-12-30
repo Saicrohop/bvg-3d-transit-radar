@@ -137,8 +137,11 @@ export function transferLines(transfer: ScheduledTransfer, arrival: string, depa
   return lines
 }
 
-/** The real date and time on the clock of a GTFS time, which may pass 24:00. */
-function clockOf(time: string, serviceDate: string): { date: string; clock: string } {
+/**
+ * A GTFS time, which may pass 24:00, as a date and a time of day. The times are counted as they
+ * are written: around a change of the clocks the clock on the wall may differ by an hour.
+ */
+export function clockOf(time: string, serviceDate: string): { date: string; clock: string } {
   const date = addDays(serviceDate, Math.floor(Number(time.split(':')[0]) / 24))
   return { date, clock: formatGtfsTime(time, serviceDate, date) }
 }

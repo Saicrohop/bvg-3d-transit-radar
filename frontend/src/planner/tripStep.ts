@@ -1,6 +1,7 @@
 // Where a journey is by its timetable (no React, no translated text).
 import { gtfsTimeToEpochMs } from './berlinTime'
-import { timesOf, type JourneyItem } from './journeyFormat'
+import { timelineOf, timesOf, type JourneyItem } from './journeyFormat'
+import { ribbonOf } from './ribbon'
 
 export type TripStep =
   /** `time` is the departure of the leg. */
@@ -24,13 +25,25 @@ export function tripStep(item: JourneyItem, now: Date): TripStep {
   return { kind: 'end', leg: legs.length - 1, time: legs.at(-1)!.arrival_time }
 }
 
-/** From 0 to 1 between the first departure and the last arrival. */
-export function tripProgress(item: JourneyItem, now: Date): number {
-  const { service_date, departure_time, arrival_time } = timesOf(item)
-  const start = gtfsTimeToEpochMs(service_date, departure_time)
-  const end = gtfsTimeToEpochMs(service_date, arrival_time)
-  if (now.getTime() < start) return 0
-  // Also when the times run backwards.
-  if (now.getTime() >= end) return 1
-  return (now.getTime() - start) / (end - start)
+/** Where the trip is on its ribbon: which part of `ribbonOf`, and from 0 to 1 how far into it. */
+export function tripMark(item: JourneyItem, now: Date): { part: number; share: number } {
+  const parts = ribbonOf(item)
+  const step = tripStep(item, now)
+  if (step.kind === 'end') return { part: parts.length - 1, share: 1 }
+  if (step.kind === 'board') return { part: 0, share: 0 }
+
+  const rides = parts.flatMap((part, index) => (part.kind === 'ride' ? [index] : []))
+  const ride = rides[step.leg]
+  const { service_date } = timesOf(item)
+  const { stops } = timelineOf(item).legs[step.leg]
+  let from = gtfsTimeToEpochMs(service_date, stops[0].time)
+  // A change runs through the walk and the wait before the ride, which end where it starts.
+  let part = step.kind === 'ride' ? ride : rides[step.leg - 1] + 1
+  for (let before = part; before < ride; before += 1) from -= parts[before].seconds * 1000
+  while (part < ride - 1 && now.getTime() >= from + parts[part].seconds * 1000) {
+    from += parts[part].seconds * 1000
+    part += 1
+  }
+  const share = (now.getTime() - from) / (parts[part].seconds * 1000)
+  return { part, share: Math.min(1, Math.max(0, share)) }
 }

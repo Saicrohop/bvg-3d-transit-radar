@@ -1,9 +1,9 @@
 // A chosen journey as plain text and as a calendar event (no React).
 import { dateLocale, type Locale, type Translator } from '../i18n'
-import { addDays, berlinNow, gtfsTimeToEpochMs } from './berlinTime'
+import { berlinNow, gtfsTimeToEpochMs } from './berlinTime'
 import { formatGtfsTime, timesOf, timelineOf, type JourneyItem } from './journeyFormat'
-import { lineLabel, platformLabel } from './journeyText'
-import { shortStopName } from './stopName'
+import { clockOf, lineLabel, platformLabel } from './journeyText'
+import { shortStopName, shownPair } from './stopName'
 
 /** `stop` is where to board, when it is not at the main stop of the chosen station. */
 function boardingName(item: JourneyItem, stop: string | null): string {
@@ -15,14 +15,16 @@ export function journeyAsText(item: JourneyItem, t: Translator, locale: Locale, 
   const { service_date, departure_time, arrival_time } = timesOf(item)
   const { legs } = timelineOf(item)
   // The day it leaves, which after midnight is not the service date. Later days are marked against it.
-  const day = addDays(service_date, Math.floor(Number(departure_time.split(':')[0]) / 24))
+  const { date: day } = clockOf(departure_time, service_date)
   const time = (value: string) => formatGtfsTime(value, service_date, day)
   const date = new Intl.DateTimeFormat(dateLocale(locale), {
     timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric',
   }).format(new Date(`${day}T12:00:00Z`))
 
+  const end = ({ name }: { name: string }) => ({ stationId: '', name })
   return [
-    `${shortStopName(legs[0].stops[0].name)} → ${shortStopName(legs.at(-1)!.stops.at(-1)!.name)}`,
+    // Full names when the short ones would be the same.
+    shownPair(end(legs[0].stops[0]), end(legs.at(-1)!.stops.at(-1)!), null).join(' → '),
     `${date}, ${time(departure_time)} – ${time(arrival_time)}`,
     ...legs.flatMap(({ lineName, mode, headsign, stops }, index) => {
       const [from] = stops
@@ -80,8 +82,7 @@ export function journeyAsIcs(
   const text = journeyAsText(item, t, locale, stop)
   const start = departureOf(item)
   const { service_date, arrival_time } = timesOf(item)
-  // An event cannot end before it starts, whatever the data say.
-  const end = new Date(Math.max(start.getTime(), gtfsTimeToEpochMs(service_date, arrival_time)))
+  const end = new Date(gtfsTimeToEpochMs(service_date, arrival_time))
   return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -90,7 +91,8 @@ export function journeyAsIcs(
     `UID:${uid}`,
     `DTSTAMP:${utc(stamp)}`,
     `DTSTART:${utc(start)}`,
-    `DTEND:${utc(end)}`,
+    // An end has to be later than the start (RFC 5545, 3.8.2.2); without one the event is still valid.
+    ...(end > start ? [`DTEND:${utc(end)}`] : []),
     `SUMMARY:${escaped(text.split('\n')[0])}`,
     `LOCATION:${escaped(boardingName(item, stop))}`,
     `DESCRIPTION:${escaped(text)}`,

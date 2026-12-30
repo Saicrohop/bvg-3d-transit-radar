@@ -254,6 +254,7 @@
 /* The widths are the times of the parts (flex, set by JourneyRibbon). */
 .planner-ribbon { display: flex; align-items: center; gap: 3px; height: 28px; }
 .planner-ribbon-ride {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -268,7 +269,7 @@
 .planner-ribbon-ride > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .planner-ribbon[data-crowded] .planner-ribbon-ride { min-width: 0; padding: 0 2px; }
 .planner-ribbon-walk,
-.planner-ribbon-wait { min-width: 14px; }
+.planner-ribbon-wait { position: relative; min-width: 14px; }
 /* Dots for the walk, a thin line for the wait. */
 .planner-ribbon-walk { height: 6px; background: radial-gradient(circle at 3px 3px, var(--soft) 2.4px, transparent 2.8px) 0 0 / 9px 6px repeat-x; }
 .planner-ribbon-wait { height: 2px; border-radius: 2px; background: var(--rule); }
@@ -283,7 +284,7 @@
 /* The button of saving is one of the three; its form and messages take rows of their own below them. */
 .planner-actions > .planner-save-area { display: contents; }
 .planner-actions > .planner-save-area > :not(.planner-choice),
-.planner-actions-status { grid-column: 1 / -1; order: 1; }
+.planner-actions-status { grid-column: 1 / -1; }
 .planner-actions-status:empty { margin-top: -8px; }
 
 /* Time, rail and name in three columns (48, 14 and the rest, 12 apart); the rail is 64px from the left. */
@@ -429,10 +430,19 @@
 .planner-trip .planner-trip-missed { padding: 14px 16px; border-radius: 14px; background: #0003; font-size: 17px; }
 /* At the lower end when there is room. */
 .planner-trip-track { position: relative; margin-top: auto; padding-top: 14px; }
-/* The ring sets the mark apart from the white blocks. */
-.planner-trip-marker { position: absolute; top: 0; width: 3px; height: 56px; margin-left: -1px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 0 2px var(--trip-line); }
+/* Inside the part of the ribbon that runs, over it. The ring sets the mark apart from the white blocks. */
+.planner-trip-marker { position: absolute; z-index: 1; top: 50%; width: 3px; height: 56px; margin: -28px 0 0 -1px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 0 2px var(--trip-line); }
 .planner-trip .planner-trip-ends { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 16px; font-size: 17px; font-weight: 600; }
 .planner-trip .planner-trip-notice { padding: 10px clamp(20px, 4vw, 48px) 14px; border-top: 1px solid var(--rule); font-size: 15px; }
+
+/* Forced colours drop backgrounds and shadows: what is drawn with them is drawn again. */
+@media (forced-colors: active) {
+  .planner-trip-marker { forced-color-adjust: none; background: CanvasText; }
+  .planner-trip .planner-ribbon-ride { border: 1px solid CanvasText; }
+  .planner-trip .planner-ribbon-wait { forced-color-adjust: none; background: CanvasText; }
+  .planner-trip .planner-ribbon-walk { forced-color-adjust: none; --soft: CanvasText; }
+  .planner-trip .planner-choice { border: 1px solid ButtonText; }
+}
 
 /* ---- Focus ---- */
 .planner :is(button, input, select, summary, h2, .planner-outcome, .planner-return-hint, .planner-later > .planner-message):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }

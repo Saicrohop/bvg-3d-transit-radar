@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 
 import { useI18n } from '../i18n'
 import { MapErrorBoundary } from '../ui/LazyRadarMap'
@@ -22,7 +22,12 @@ function MapLoadFailed({ onShown }: { onShown: () => void }) {
  * The map of the open journey, while the planner is shown. Stays mounted without a
  * journey, where it renders nothing, so that "Hide map" is remembered.
  */
-export function JourneyMapPane({ item, active }: { item: JourneyItem | null; active: boolean }) {
+export function JourneyMapPane({ item, active, onRemovedWithFocus }: {
+  item: JourneyItem | null
+  active: boolean
+  /** The pane goes away while the focus is in it. Must keep its identity between renders. */
+  onRemovedWithFocus?(): void
+}) {
   const { t } = useI18n()
   const reducedMotion = usePrefersReducedMotion()
   const scheme = useColorScheme()
@@ -37,6 +42,11 @@ export function JourneyMapPane({ item, active }: { item: JourneyItem | null; act
   // Another journey after a failed load gets another try.
   if (attempt.failedFor && attempt.failedFor !== item) retry()
 
+  // The clean-up runs while the pane is still on the page, and so still knows about the focus.
+  const paneRef = useCallback((pane: HTMLDivElement) => () => {
+    if (pane.contains(document.activeElement)) onRemovedWithFocus?.()
+  }, [onRemovedWithFocus])
+
   if (routeBounds(legs) === null) return null
   const { JourneyMap } = attempt
 
@@ -46,7 +56,7 @@ export function JourneyMapPane({ item, active }: { item: JourneyItem | null; act
   }
 
   return (
-    <div className="planner-map-pane" data-hidden={mapHidden || undefined}>
+    <div ref={paneRef} className="planner-map-pane" data-hidden={mapHidden || undefined}>
       <button type="button" className="planner-choice planner-map-toggle" onClick={toggle}>
         {t(mapHidden ? 'showMap' : 'hideMap')}
       </button>

@@ -6,6 +6,8 @@ const runtime = vi.hoisted(() => ({
   options: [] as Record<string, unknown>[],
   listeners: new Map<string, (event: object) => void>(),
   source: { setData: vi.fn() },
+  /** A new base map is loading; until then the map has no source of ours. */
+  loading: false,
   construct: vi.fn(), addSource: vi.fn(), addLayer: vi.fn(), addControl: vi.fn(),
   fitBounds: vi.fn(), jumpTo: vi.fn(), remove: vi.fn(), geolocate: vi.fn(), setStyle: vi.fn(),
 }))
@@ -13,14 +15,14 @@ vi.mock('maplibre-gl', () => ({ default: {
   Map: class {
     constructor(options: Record<string, unknown>) { runtime.construct(); runtime.options.push(options) }
     on(event: string, callback: (event: object) => void) { runtime.listeners.set(event, callback); return this }
-    getSource() { return runtime.source }
+    getSource() { return runtime.loading ? undefined : runtime.source }
     addSource = runtime.addSource
     addLayer = runtime.addLayer
     addControl = runtime.addControl
     fitBounds = runtime.fitBounds
     jumpTo = runtime.jumpTo
     remove = runtime.remove
-    setStyle = runtime.setStyle
+    setStyle(...args: unknown[]) { runtime.loading = true; runtime.setStyle(...args) }
   },
   GeolocateControl: class { constructor() { runtime.geolocate() } },
 } }))
@@ -42,12 +44,16 @@ const OTHER = [leg(stop('c', 52.51, 13.33), stop('d', 52.53, 13.45))]
 const view = (legs: MapLeg[], reducedMotion = false, scheme: 'light' | 'dark' = 'dark') => (
   <I18nProvider locale="en"><JourneyMap legs={legs} reducedMotion={reducedMotion} scheme={scheme} /></I18nProvider>
 )
-const emit = (event: string, data: object = {}) => act(() => runtime.listeners.get(event)?.(data))
+const emit = (event: string, data: object = {}) => act(() => {
+  if (event === 'style.load') runtime.loading = false
+  runtime.listeners.get(event)?.(data)
+})
 
 beforeEach(() => {
   vi.resetAllMocks()
   runtime.options = []
   runtime.listeners.clear()
+  runtime.loading = false
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
@@ -279,6 +285,29 @@ describe('JourneyMap (mocked renderer)', () => {
     expect(screen.getByRole('status').textContent).toBe(FAILED)
     expect(runtime.remove).toHaveBeenCalledTimes(1)
     expect(runtime.construct).toHaveBeenCalledTimes(1)
+  })
+
+  it('gets a new try in the other scheme after a failed change of the base map', () => {
+    runtime.setStyle.mockImplementationOnce(() => { throw new Error('style') })
+    const rendered = render(view(LEGS))
+    emit('style.load')
+    rendered.rerender(view(LEGS, false, 'light'))
+    expect(screen.getByRole('status').textContent).toBe(FAILED)
+
+    rendered.rerender(view(LEGS, false, 'dark'))
+
+    expect(screen.queryByText(FAILED)).toBeNull()
+    expect(runtime.construct).toHaveBeenCalledTimes(2)
+    expect(runtime.options[1].style).toBe(DARK_CARTO_STYLE_URL)
+  })
+
+  it('does not touch a map that drawing has removed', () => {
+    runtime.addSource.mockImplementationOnce(() => runtime.listeners.get('error')?.({}))
+    render(view(LEGS))
+    emit('style.load')
+
+    expect(screen.getByRole('status').textContent).toBe(FAILED)
+    expect(runtime.fitBounds).not.toHaveBeenCalled()
   })
 
   it('reports an initialization error, then tries again for other legs', () => {

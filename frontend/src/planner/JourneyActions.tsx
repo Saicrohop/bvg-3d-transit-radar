@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useRef, useState, type ReactNode, type Ref } from 'react'
 
 import { useI18n } from '../i18n'
 import { Icon } from '../ui/Icon'
@@ -14,35 +14,27 @@ export function JourneyActions({ item, stop, onStart, startRef, children }: {
   /** Absent when the journey can no longer be followed. */
   onStart?: () => void
   startRef?: Ref<HTMLButtonElement>
-  /** The way to save the journey. */
-  children?: ReactNode
+  /**
+   * The way to save the journey. It places the other actions between its button and its form, so
+   * that they are read and reached in the order in which they are seen.
+   */
+  children?: (others: ReactNode) => ReactNode
 }) {
   const { t, locale } = useI18n()
-  const [copied, setCopied] = useState<{ journey: string; key: 'journeyCopied' | 'copyFailed' } | null>(null)
-  /** The calendar files that are not freed yet, with the timers that will free them. */
-  const files = useRef(new Map<string, number>())
-
-  useEffect(() => {
-    const pending = files.current
-    return () => {
-      for (const [url, timer] of pending) {
-        clearTimeout(timer)
-        URL.revokeObjectURL(url)
-      }
-      pending.clear()
-    }
-  }, [])
+  const [copied, setCopied] = useState<
+    { journey: string; key: 'journeyCopied' | 'copyFailed'; attempt: number } | null
+  >(null)
+  const attempts = useRef(0)
 
   const copy = async () => {
     const journey = journeyKey(item)
-    // Emptied first, so that the same message is announced again.
-    setCopied(null)
+    const attempt = attempts.current += 1
     try {
       // Missing on a page that is not secure.
       await navigator.clipboard.writeText(journeyAsText(item, t, locale, stop))
-      setCopied({ journey, key: 'journeyCopied' })
+      setCopied({ journey, key: 'journeyCopied', attempt })
     } catch {
-      setCopied({ journey, key: 'copyFailed' })
+      setCopied({ journey, key: 'copyFailed', attempt })
     }
   }
 
@@ -55,12 +47,22 @@ export function JourneyActions({ item, stop, onStart, startRef, children }: {
     link.href = url
     link.download = icsFileName(item)
     link.click()
-    // Not at once: the browser may not have taken the file yet.
-    files.current.set(url, window.setTimeout(() => {
-      files.current.delete(url)
-      URL.revokeObjectURL(url)
-    }))
+    // Much later: the browser may not have taken the file yet, also when another card has opened.
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
   }
+
+  const others = (
+    <>
+      <button type="button" className="planner-choice" onClick={copy}>
+        <Icon name="copy" />
+        {t('copyJourney')}
+      </button>
+      <button type="button" className="planner-choice" onClick={addToCalendar}>
+        <Icon name="calendar" />
+        {t('addToCalendar')}
+      </button>
+    </>
+  )
 
   return (
     <div className="planner-actions">
@@ -70,18 +72,11 @@ export function JourneyActions({ item, stop, onStart, startRef, children }: {
           {t('startTrip')}
         </button>
       )}
-      {children}
-      <button type="button" className="planner-choice" onClick={copy}>
-        <Icon name="copy" />
-        {t('copyJourney')}
-      </button>
-      <button type="button" className="planner-choice" onClick={addToCalendar}>
-        <Icon name="calendar" />
-        {t('addToCalendar')}
-      </button>
+      {children ? children(others) : others}
       {/* Always rendered, so that the message is announced. */}
       <p className="planner-message planner-actions-status" role="status">
-        {copied?.journey === journeyKey(item) ? t(copied.key) : ''}
+        {/* A new node for each attempt, or the same message would not be announced again. */}
+        {copied?.journey === journeyKey(item) && <span key={copied.attempt}>{t(copied.key)}</span>}
       </p>
     </div>
   )

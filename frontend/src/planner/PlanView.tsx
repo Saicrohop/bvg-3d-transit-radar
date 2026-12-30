@@ -97,6 +97,8 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     client,
     journeys: favorites.journeys,
     stations: listed,
+    scheduleHash: list?.snapshot.schedule_hash,
+    reload,
     // Only where they are shown, and never beside a search of the person.
     enabled: active && screen === 'home' && !searching && coverage !== null && !todayOutOfCoverage,
     now,
@@ -120,6 +122,11 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     clearSearch()
     showTrip(null)
   }, [forget, clearSearch, showTrip])
+
+  /** For a map that leaves a narrow window during a trip with the focus in it. */
+  const focusTripTitle = useCallback(() => {
+    bodyRef.current?.querySelector<HTMLElement>('.planner-trip-title')?.focus()
+  }, [])
 
   /** The journey that was followed until now, and where the results were scrolled to when it started. */
   const followed = useRef<JourneyItem | null>(null)
@@ -360,14 +367,15 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
                         onStart={tripStep(selected, now).kind === 'end' ? undefined : () => startTrip(selected)}
                         startRef={startRef}
                       >
-                        {draft && (
+                        {(others) => (draft ? (
                           <SaveJourney
                             draft={draft}
                             stations={listed}
                             allowReturn={returning === null}
                             onSave={saveJourney}
+                            between={others}
                           />
-                        )}
+                        ) : others)}
                       </JourneyActions>
                     )}
                   />
@@ -386,7 +394,11 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
         )}
 
         {/* The journey itself, not with its missed connections: another object would move the camera. */}
-        <JourneyMapPane item={trip && oneColumn ? null : trip ?? selected} active={active} />
+        <JourneyMapPane
+          item={trip && oneColumn ? null : trip ?? selected}
+          active={active}
+          onRemovedWithFocus={focusTripTitle}
+        />
       </div>
 
       {/* Outside of all that scrolls: always visible, and never over an open list. */}

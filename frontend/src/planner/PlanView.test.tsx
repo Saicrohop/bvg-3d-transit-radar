@@ -7,7 +7,12 @@ import { I18nProvider, type Locale } from '../i18n'
 import { PlannerApiError, type PlannerClient } from './plannerClient'
 import { PlanView } from './PlanView'
 import { shortStopName } from './stopName'
-import { directJourneyFixture, locatedJourneyFixture, twoLegSuggestionFixture } from './testFixtures'
+import {
+  directJourneyFixture,
+  locatedJourneyFixture,
+  transferWithPathFixture,
+  twoLegSuggestionFixture,
+} from './testFixtures'
 import type { JourneySearchResponse, Station, StationListResponse } from './types'
 import type { useStations } from './useStations'
 
@@ -1069,7 +1074,133 @@ describe('PlanView: later journeys', () => {
     expect(later().disabled).toBe(false)
     expect(later().getAttribute('aria-disabled')).toBe('true')
     expect(document.activeElement).toBe(later())
-    expect(status('Searching…')).toBeTruthy()
+    // Seen as well as announced.
+    expect(status('Searching…')?.className).toBe('planner-message')
+  })
+
+  const DIRECT = 'Direct journeys'
+  const WITH_CHANGE = 'No direct journey. With a transfer (not a complete list):'
+  const MIXED = 'Journeys. Those with a change are not a complete list:'
+  const heading = (name: string) => screen.queryByRole('heading', { name })
+
+  it.each([
+    ['direct ones get one with a change', FIRST, noDirect(laterChange), DIRECT],
+    ['ones with a change get a direct one', noDirect(twoLegSuggestionFixture), NEXT, WITH_CHANGE],
+  ])('gives the main group a neutral heading when %s', async (_, first, page, before) => {
+    const { client } = await searched(first)
+    expect(heading(before)).toBeTruthy()
+    client.planStationJourneys.mockResolvedValueOnce(page)
+
+    await pressLater()
+
+    expect(heading(MIXED)).toBeTruthy()
+    expect(heading(before)).toBeNull()
+  })
+
+  it.each([
+    ['direct', FIRST, NEXT, 3, DIRECT],
+    ['with a change', noDirect(twoLegSuggestionFixture), noDirect(laterChange), 2, WITH_CHANGE],
+  ])('keeps the heading while all are %s', async (_, first, page, count, title) => {
+    const { client } = await searched(first)
+    client.planStationJourneys.mockResolvedValueOnce(page)
+
+    await pressLater()
+
+    expect(cards()).toHaveLength(count)
+    expect(heading(title)).toBeTruthy()
+    expect(heading(MIXED)).toBeNull()
+  })
+
+  it('keeps one card open when the open other way is added by the running page', async () => {
+    const { client } = setup()
+    const alternatives = deferred<JourneySearchResponse>()
+    const page = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockResolvedValueOnce(locatedJourneyFixture).mockReturnValueOnce(page.promise)
+    client.planAlternatives.mockReturnValueOnce(alternatives.promise)
+    chooseRoute()
+    await search()
+    await pressLater()
+    await act(async () => alternatives.resolve({ ...locatedJourneyFixture, other_ways: [transferWithPathFixture] }))
+    fireEvent.click(cards()[1])
+    await act(async () => { await vi.dynamicImportSettled() })
+    const drawn = journeyMap.legs.mock.calls.length
+
+    await act(async () => page.resolve(noDirect(structuredClone(transferWithPathFixture))))
+
+    expect(screen.queryByText('Other ways, by other lines')).toBeNull()
+    expect(cards().map((one) => one.getAttribute('aria-expanded'))).toEqual(['false', 'true'])
+    expect(cards()[1].parentElement?.contains(detail())).toBe(true)
+    expect(journeyMap.legs).toHaveBeenCalledTimes(drawn)
+    expect(screen.getByTestId('journey-map')).toBeTruthy()
+  })
+
+  it('does not list as another way the suggestion that is already shown', async () => {
+    const first = { ...FIRST, transfer_suggestion: twoLegSuggestionFixture }
+    const rendered = setup()
+    rendered.client.planStationJourneys.mockResolvedValueOnce(first)
+    rendered.client.planAlternatives.mockResolvedValueOnce({ ...first, other_ways: [twoLegSuggestionFixture] })
+    chooseRoute()
+    await search()
+
+    fireEvent.click(cards()[2])
+
+    expect(cards().map((one) => one.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'true'])
+    expect(screen.queryByText('Other ways, by other lines')).toBeNull()
+  })
+
+  it.each([
+    ['a new search starts', () => fireEvent.submit(find().closest('form')!)],
+    ['a field changes and it searches again', () => {
+      pick('To', ZOO)
+      fireEvent.submit(find().closest('form')!)
+    }],
+  ])('drops the alternatives of a page that are still running when %s', async (_, leave) => {
+    const { client } = await searched()
+    const slow = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockResolvedValueOnce(noDirect(laterChange))
+    client.planAlternatives.mockReturnValueOnce(slow.promise)
+    await pressLater()
+    const [, signal] = client.planAlternatives.mock.calls[1]
+    // The next search finds the same journey, so a late answer would show on it.
+    client.planStationJourneys.mockResolvedValue(noDirect(laterChange))
+    client.planAlternatives.mockResolvedValue(noDirect(laterChange))
+
+    leave()
+    await settle()
+    const [transfer] = laterChange.transfers
+    await act(async () => slow.resolve(noDirect({ ...laterChange, transfers: [{ ...transfer, if_missed: null }] })))
+
+    expect(signal?.aborted).toBe(true)
+    expect(cards()).toHaveLength(1)
+    expect(screen.queryByText(/^If you miss the/)).toBeNull()
+  })
+
+  it('adds a running page after the station list was reloaded', async () => {
+    const { client, update } = await searched()
+    const page = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(page.promise)
+    await pressLater()
+
+    update({ list: stationList({ schedule_hash: 'newer' }) })
+    await act(async () => page.resolve(NEXT))
+
+    expect(client.planStationJourneys.mock.calls[1][1]?.aborted).toBe(false)
+    expect(departures()).toEqual(['08:02', '08:12', '08:22'])
+  })
+
+  it('goes on from the last added one with a second page', async () => {
+    const { client } = await searched()
+    client.planStationJourneys.mockResolvedValueOnce(NEXT)
+    await pressLater()
+    client.planStationJourneys.mockResolvedValueOnce(
+      answer(ride('08:12:00', '08:28:00'), ride('08:22:00', '08:38:00'), ride('08:32:00', '08:48:00')),
+    )
+
+    await pressLater()
+
+    expect(client.planStationJourneys.mock.calls[2][0]).toMatchObject({ departure_after: '08:23:00' })
+    expect(departures()).toEqual(['08:02', '08:12', '08:22', '08:32'])
+    expect(status('1 trip found')).toBeTruthy()
   })
 
   it('reloads the station list when the page comes from another schedule', async () => {

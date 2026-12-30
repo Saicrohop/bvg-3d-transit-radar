@@ -57,10 +57,10 @@ function LaterJourneys({ count, state, onLoad }: { count: number; state: LaterSt
       {state === 'failed' && (
         <div className="planner-problem"><p role="alert">{t('searchFailed')}</p></div>
       )}
-      {/* Always rendered, to be announced; only the end of the journeys is also to be seen. */}
+      {/* Always rendered, to be announced; the count of new ones is not also to be seen. */}
       <p
         ref={messageRef}
-        className={state === 'none' ? 'planner-message' : 'planner-sr-only'}
+        className={state === 'loading' || state === 'none' ? 'planner-message' : 'planner-sr-only'}
         role="status"
         tabIndex={-1}
       >
@@ -92,17 +92,19 @@ export function JourneyList({ response, alternatives = null, later, origin, now,
   const hasDirect = response.direct_journeys.length > 0
   const added = later?.items ?? []
   const main = [...mainJourneys(response, searchedServiceDate), ...added]
+  // Later pages may add the other kind than the first search found.
+  const mixed = new Set(main.map((item) => item.kind)).size > 1
+  const title = mixed ? 'mixedJourneys' : hasDirect ? 'directJourneys' : 'noDirectButTransfer'
   // Without direct journeys the suggestions are the main group itself.
-  const suggestions = hasDirect ? transferSuggestions(response) : []
+  const suggestion = hasDirect ? transferSuggestions(response).at(0) : undefined
 
   const journeyCard = (item: JourneyItem) => {
     const first = item.kind === 'direct' ? item.journey : item.suggestion.legs[0]
     const stop = 'from_stop_id' in first
       ? otherStopName(origin, first.from_stop_id, first.from_stop_name)
       : otherStopName(origin, first.origin_stop_id, first.origin_stop_name)
-    const open = item.kind === 'direct'
-      ? selected?.kind === 'direct' && selected.journey === item.journey
-      : selected?.kind === 'transfer' && selected.suggestion === item.suggestion
+    // Not the object: a later page may bring the open journey as another one.
+    const open = selected !== null && sameJourney(selected, item)
     return (
       <JourneyCard item={item} stop={stop} now={now} open={open} onClick={() => onSelect(item)}>
         {children}
@@ -119,10 +121,11 @@ export function JourneyList({ response, alternatives = null, later, origin, now,
   const suggested = (suggestion: TransferSuggestion): JourneyItem =>
     ({ kind: 'transfer', suggestion, searchedServiceDate })
 
-  // One that was added before the alternatives came is not shown twice.
+  // A way that is already listed above is not shown twice, so that only one card can be open.
+  const above = suggestion ? [...main, suggested(suggestion)] : main
   const ways = otherWays(alternatives)
     .map(suggested)
-    .filter((way) => !added.some((item) => sameJourney(item, way)))
+    .filter((way) => !above.some((item) => sameJourney(item, way)))
 
   if (main.length === 0) {
     return (
@@ -137,14 +140,14 @@ export function JourneyList({ response, alternatives = null, later, origin, now,
   return (
     <div className="planner-results">
       <p className="planner-message">{t('scheduledTimes')}</p>
-      <h2 className="planner-heading">{t(hasDirect ? 'directJourneys' : 'noDirectButTransfer')}</h2>
+      <h2 className="planner-heading">{t(title)}</h2>
       {cards(main)}
       {later && <LaterJourneys count={added.length} state={later.state} onLoad={later.load} />}
       {/* Without a multi-leg suggestion nothing is said: a null suggestion only covers 4 hours. */}
-      {suggestions.length > 0 && (
+      {suggestion && (
         <>
           <h2 className="planner-heading">{t('transferSuggestion')}</h2>
-          {journeyCard(suggested(suggestions[0]))}
+          {journeyCard(suggested(suggestion))}
         </>
       )}
       {ways.length > 0 && (

@@ -169,13 +169,14 @@ describe('departureAfterLast', () => {
     ['2026-11-03', '20:12:00', '2026-11-03', '20:13:00'],
     ['2026-12-29', '24:10:00', '2026-12-30', '00:11:00'],
     ['2026-11-03', '23:59:30', '2026-11-04', '00:00:00'],
-    // The night the clock goes back: the Berlin clock is an hour ahead of GTFS time before 03:00.
-    ['2026-10-25', '01:30:00', '2026-10-25', '02:31:00'],
-    ['2026-10-24', '26:30:00', '2026-10-25', '02:31:00'],
-    // The night the clock goes forward: it is an hour behind there.
-    ['2027-03-28', '01:00:00', '2027-03-28', '00:01:00'],
+    // The nights the clock changes, GTFS time is not the time on the Berlin clock.
+    ['2026-10-25', '01:30:00', '2026-10-25', '01:31:00'],
+    ['2026-10-24', '26:30:00', '2026-10-25', '01:31:00'],
+    ['2027-03-28', '01:00:00', '2027-03-28', '01:01:00'],
     ['2027-03-27', '26:30:00', '2027-03-28', '03:31:00'],
-  ])('is the minute after %s %s, on the Berlin clock', (date, time, serviceDate, departure) => {
+    // Before the service day of the date begins, an hour after its midnight.
+    ['2026-10-24', '24:30:00', '2026-10-25', '00:00:00'],
+  ])('is the minute after %s %s, as GTFS time', (date, time, serviceDate, departure) => {
     expect(departureAfterLast([leaving(date, time)])).toEqual({ serviceDate, departureAfter: departure })
   })
 

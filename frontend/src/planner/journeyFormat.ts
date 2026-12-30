@@ -1,5 +1,5 @@
 // Pure rules for journey cards and the stop timeline (no React, no translated text).
-import { berlinNow, departureCountdown, gtfsTimeToEpochMs } from './berlinTime'
+import { departureCountdown, epochMsToGtfsTime, gtfsTimeToEpochMs } from './berlinTime'
 import type { JourneySearchResponse, ScheduledJourney, ScheduledTransfer, TransferSuggestion, TransitMode } from './types'
 
 export type JourneyItem = (
@@ -112,8 +112,8 @@ export function departureAfterLast(items: JourneyItem[]): { serviceDate: string;
   const last = Math.max(...items.map((item) => (
     gtfsTimeToEpochMs(timesOf(item).service_date, timesOf(item).departure_time)
   )))
-  const { serviceDate, time } = berlinNow(new Date(last + 60_000))
-  return { serviceDate, departureAfter: `${time}:00` }
+  const { serviceDate, time } = epochMsToGtfsTime(last + 60_000)
+  return { serviceDate, departureAfter: time }
 }
 
 /**

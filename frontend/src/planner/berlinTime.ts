@@ -61,6 +61,18 @@ export function gtfsTimeToEpochMs(serviceDate: string, gtfsTime: string): number
   return noonBerlin - 12 * 3_600_000 + ((h * 60 + min) * 60 + s) * 1000
 }
 
+/**
+ * The reverse, as the planner reads a time: the Berlin date of the instant and the GTFS time of
+ * that date, to the minute. The nights the clock changes it is not the time on the clock. An
+ * instant before the service day of its date begins gives its start.
+ */
+export function epochMsToGtfsTime(epochMs: number): { serviceDate: string; time: string } {
+  const { serviceDate } = berlinNow(new Date(epochMs))
+  const sinceStart = epochMs - gtfsTimeToEpochMs(serviceDate, '00:00:00')
+  const minutes = Math.max(0, Math.floor(sinceStart / 60_000))
+  return { serviceDate, time: `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}:00` }
+}
+
 export type Countdown =
   | { kind: 'minutes'; minutes: number }
   | { kind: 'now' }

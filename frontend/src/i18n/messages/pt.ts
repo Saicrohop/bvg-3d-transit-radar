@@ -74,6 +74,7 @@ export const pt: Record<MessageKey, string> = {
   noDirectButTransfer: 'Sem viagem direta. Com troca (não é uma lista completa):',
   later: 'Mais tarde',
   noLater: 'Nenhuma viagem mais tarde encontrada.',
+  mixedJourneys: 'Viagens. As com troca não são uma lista completa:',
   noJourneys:
     'Nenhuma viagem direta após {time} e nenhuma sugestão com troca que chegue em até 4 horas. Isso não significa que não exista rota nem que haja cancelamento.',
 

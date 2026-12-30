@@ -64,15 +64,24 @@ function setup({ stations = {} as Partial<Stations>, locale = 'en' as Locale } =
     planStationJourneys: vi.fn<Plan>().mockResolvedValue(directJourneyFixture),
     planAlternatives: vi.fn<Plan>().mockResolvedValue(directJourneyFixture),
   }
+  // The next departures of saved journeys, asked for at home, are kept apart from the person's searches.
+  const automatic = vi.fn<Plan>().mockResolvedValue({ ...directJourneyFixture, direct_journeys: [] })
+  const planner = {
+    ...client,
+    planStationJourneys: ((...args) => (
+      screenName() === 'home' ? automatic(...args) : client.planStationJourneys(...args)
+    )) as Plan,
+  }
   const state: Stations = { list: stationList(), error: null, reload: vi.fn(), ...stations }
   const view = (next: Stations, active: boolean) => (
     <I18nProvider locale={locale}>
-      <PlanView client={client} stations={next} active={active} />
+      <PlanView client={planner} stations={next} active={active} />
     </I18nProvider>
   )
   const rendered = render(view(state, true))
   return {
     client,
+    automatic,
     reload: state.reload,
     update: (next: Partial<Stations>, active = true) => rendered.rerender(view({ ...state, ...next }, active)),
     ...rendered,
@@ -1787,6 +1796,94 @@ describe('PlanView: saved journeys', () => {
     click('Save journey')
 
     expect(name().value).toBe(expected)
+  })
+})
+
+describe('PlanView: next departures of saved journeys', () => {
+  const saveWork = () => items.set('berlin-pulse-favorites', JSON.stringify({
+    version: 1,
+    nextId: 2,
+    stations: [],
+    journeys: [{
+      id: 1,
+      name: 'Work',
+      origin: { stationId: NOLLENDORF.station_id, name: NOLLENDORF.name },
+      destination: { stationId: ALEX.station_id, name: ALEX.name },
+      lines: [{ agencyId: null, mode: 'u_bahn', shortName: 'U2', directionId: 1, headsign: null }],
+      time: '08:00',
+      days: [1],
+    }],
+  }))
+  const pending = () => deferred<JourneySearchResponse>().promise
+
+  beforeEach(saveWork)
+
+  it('shows the next departure on the card at home, and keeps it for the way back home', async () => {
+    const { client, automatic } = setup()
+    automatic.mockResolvedValue(directJourneyFixture)
+    await settle()
+
+    expect(screen.getByText('Leaves in 2 min')).toBeTruthy()
+    expect(automatic).toHaveBeenCalledOnce()
+    expect(client.planStationJourneys).not.toHaveBeenCalled()
+
+    click('Find journeys for Work')
+    await settle()
+    click('Home')
+    await settle()
+
+    expect(screen.getByText('Leaves in 2 min')).toBeTruthy()
+    expect(automatic).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['another area of the site is open', { active: false }],
+    ['today is outside the schedule', { active: true, list: stationList({ calendar_min_date: '2026-12-01' }) }],
+  ])('asks for nothing while %s', async (_, { active, ...stations }) => {
+    const { automatic, update } = setup({ stations: { list: null } })
+    update({ list: stationList(), ...stations }, active)
+    await settle()
+
+    expect(automatic).not.toHaveBeenCalled()
+  })
+
+  it('stops when the planner is left for another area', async () => {
+    const { automatic, update } = setup()
+    automatic.mockImplementation(pending)
+    await settle()
+
+    update({}, false)
+
+    expect(automatic.mock.calls[0][1]?.aborted).toBe(true)
+  })
+
+  it('aborts the automatic request before the search of "Find journeys" is sent', async () => {
+    const { client, automatic } = setup()
+    automatic.mockImplementation(pending)
+    await settle()
+    const signal = automatic.mock.calls[0][1]!
+    let abortedFirst: boolean | undefined
+    client.planStationJourneys.mockImplementation(() => {
+      abortedFirst = signal.aborted
+      return pending()
+    })
+    chooseRoute()
+
+    fireEvent.click(find())
+
+    expect(abortedFirst).toBe(true)
+    await wait(10_000)
+    expect(automatic).toHaveBeenCalledOnce()
+  })
+
+  it('leaves the card usable and shows no error when the planner stops or is slow', async () => {
+    const { automatic } = setup()
+    automatic.mockRejectedValue(new PlannerApiError('network_unavailable', 'no', 0))
+    await settle()
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(button('Find journeys for Work').disabled).toBe(false)
+    expect(button('Edit Work').disabled).toBe(false)
   })
 })
 

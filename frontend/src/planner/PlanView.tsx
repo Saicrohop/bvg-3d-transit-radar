@@ -17,6 +17,7 @@ import {
 import { FavoriteList } from '../favorites/FavoriteList'
 import { SaveJourney } from '../favorites/SaveJourney'
 import { useFavorites } from '../favorites/useFavorites'
+import { useNextDepartures } from '../favorites/useNextDepartures'
 import { dateLocale, useI18n, type Locale } from '../i18n'
 import { Icon } from '../ui/Icon'
 import { JourneyDetail } from './JourneyDetail'
@@ -75,6 +76,14 @@ export function PlanView({ client, stations, active, ref }: {
   const { coverage, todayOutOfCoverage, searchable, searching, result, alternatives, settled, selected } = journeys
   const { later, laterAlternatives } = journeys
   const { outcomeRef, reveal, forget } = useReveal({ active, searching, settled })
+  const upcoming = useNextDepartures({
+    client,
+    journeys: favorites.journeys,
+    stations: listed,
+    // Only where they are shown, and never beside a search of the person.
+    enabled: active && screen === 'home' && !searching && coverage !== null && !todayOutOfCoverage,
+    now,
+  })
 
   // A search that is stopped or replaced leaves nothing to bring into view.
   const abortSearch = () => {
@@ -92,8 +101,9 @@ export function PlanView({ client, stations, active, ref }: {
   const search = (way: SearchQuery) => {
     if (!searchable(way)) return
     forget()
+    // The screen first: leaving home stops an automatic request before this one is sent.
+    flushSync(() => setScreen('results'))
     journeys.search(way)
-    setScreen('results')
   }
 
   /** Searches and then brings the outcome into view. */
@@ -272,6 +282,8 @@ export function PlanView({ client, stations, active, ref }: {
               <FavoriteList
                 journeys={favorites.journeys}
                 stations={listed}
+                upcoming={upcoming}
+                now={now}
                 onOpen={openFavorite}
                 onReplace={(journey) => store((current) => replaceJourney(current, journey))}
                 onRemove={removeFavorite}

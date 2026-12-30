@@ -53,10 +53,18 @@ function searchError(error: unknown): SearchError {
   }
 }
 
-/** "Now" is resolved in Europe/Berlin at the moment of searching. */
-function resolveDeparture(choice: DepartureChoice): { serviceDate: string; departureAfter: string } {
-  const { serviceDate, time } = choice.kind === 'now' ? berlinNow(new Date()) : choice
-  return { serviceDate, departureAfter: `${time}:00` }
+/** What a search sends; "Now" is resolved in Europe/Berlin at the moment of asking. */
+export function searchRequest(
+  origin: Station, destination: Station, departure: DepartureChoice,
+): StationJourneySearchRequest {
+  const { serviceDate, time } = departure.kind === 'now' ? berlinNow(new Date()) : departure
+  return {
+    origin_station_id: origin.station_id,
+    destination_station_id: destination.station_id,
+    service_date: serviceDate,
+    departure_after: `${time}:00`,
+    direct_limit: DIRECT_LIMIT,
+  }
 }
 
 /** The journey search and what it shows. The form that asks for it belongs to the caller. */
@@ -206,14 +214,8 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
   const search = async (query: SearchQuery) => {
     if (!searchable(query)) return
     const { origin, destination, departure } = query
-    const { serviceDate, departureAfter } = resolveDeparture(departure)
-    const body: StationJourneySearchRequest = {
-      origin_station_id: origin.station_id,
-      destination_station_id: destination.station_id,
-      service_date: serviceDate,
-      departure_after: departureAfter,
-      direct_limit: DIRECT_LIMIT,
-    }
+    const body = searchRequest(origin, destination, departure)
+    const { service_date: serviceDate, departure_after: departureAfter } = body
     invalidate()
     const sequence = requestSeq.current
     const controller = new AbortController()

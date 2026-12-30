@@ -100,6 +100,16 @@ export function firstJourney(response: JourneySearchResponse, searchedServiceDat
   return mainJourneys(response, searchedServiceDate)[0] ?? null
 }
 
+/** The first journey of the results that has not departed by `now`; null without one. */
+export function upcomingJourney(
+  response: JourneySearchResponse, searchedServiceDate: string, now: Date,
+): JourneyItem | null {
+  return mainJourneys(response, searchedServiceDate).find((item) => {
+    const { service_date, departure_time } = timesOf(item)
+    return departureCountdown(now, service_date, departure_time).kind !== 'departed'
+  }) ?? null
+}
+
 type JourneyTimes = { service_date: string; departure_time: string; arrival_time: string }
 
 /** The scheduled times of a journey, direct or not. */

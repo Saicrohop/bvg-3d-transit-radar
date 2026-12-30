@@ -1,7 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 
 import { useI18n } from '../i18n'
-import { lineLabel } from '../planner/journeyText'
+import { departureCountdown } from '../planner/berlinTime'
+import { formatGtfsTime, timelineOf, timesOf, type JourneyItem } from '../planner/journeyFormat'
+import { JourneyRibbon } from '../planner/JourneyRibbon'
+import { countdownLabel, countdownText, journeyFacts, lineLabel } from '../planner/journeyText'
 import { LineChip } from '../planner/LineChip'
 import '../planner/planner.css'
 import { findStation } from '../planner/searchStations'
@@ -15,9 +18,36 @@ import { weekdayName } from './weekdays'
 
 type Mode = 'view' | 'edit' | 'confirm'
 
-function FavoriteCard({ journey, stations, mode, failures, onOpen, onMode, onReplace, onRemove }: {
+/** The next departure of a card: drawn for the eye, said in one sentence to a screen reader. */
+function NextDeparture({ id, item, now }: { id: string; item: JourneyItem; now: Date }) {
+  const { t, locale } = useI18n()
+  const { service_date, departure_time, arrival_time } = timesOf(item)
+  const countdown = departureCountdown(now, service_date, departure_time)
+  const soon = countdownText(countdown, t, locale)
+  const time = (value: string) => formatGtfsTime(value, service_date, item.searchedServiceDate)
+  const times = `${time(departure_time)} – ${time(arrival_time)}`
+  const facts = journeyFacts(item, t, locale)
+  const lines = timelineOf(item).legs.map((leg) => lineLabel(leg.lineName, leg.mode, t))
+  const spoken = [lines.join(', '), times, facts, countdownLabel(countdown, t, locale)].filter(Boolean).join(', ')
+
+  return (
+    <div className="planner-favorite-departure">
+      {/* Without a countdown the times are the headline. */}
+      <span className="planner-card-headline" aria-hidden="true">{soon ?? times}</span>
+      <JourneyRibbon item={item} />
+      <span className="planner-card-facts" aria-hidden="true">{soon ? `${times}, ${facts}` : facts}</span>
+      {/* Not a live region: the passing minutes are not announced. */}
+      <span id={id} className="planner-sr-only">{spoken}</span>
+    </div>
+  )
+}
+
+function FavoriteCard({ journey, stations, departure, now, mode, failures, onOpen, onMode, onReplace, onRemove }: {
   journey: FavoriteJourney
   stations: Station[] | null
+  /** The next journey, once it is known. */
+  departure: JourneyItem | undefined
+  now: Date
   mode: Mode
   failures: number
   onOpen(origin: Station, destination: Station): void
@@ -60,6 +90,7 @@ function FavoriteCard({ journey, stations, mode, failures, onOpen, onMode, onRep
               type="button"
               className="planner-favorite-open"
               aria-label={t('openFavorite', name)}
+              aria-describedby={departure && `${id}-departure`}
               disabled={stations === null}
               onClick={() => {
                 if (origin && destination) onOpen(origin, destination)
@@ -107,13 +138,17 @@ function FavoriteCard({ journey, stations, mode, failures, onOpen, onMode, onRep
       ) : (
         <>
           <p>{shown.join(' → ')}</p>
-          <ul className="planner-chips">
-            {journey.lines.map((line, index) => (
-              <li key={index}>
-                <LineChip name={lineLabel(line.shortName, line.mode, t)} mode={line.mode} color={null} />
-              </li>
-            ))}
-          </ul>
+          {departure ? (
+            <NextDeparture id={`${id}-departure`} item={departure} now={now} />
+          ) : (
+            <ul className="planner-chips">
+              {journey.lines.map((line, index) => (
+                <li key={index}>
+                  <LineChip name={lineLabel(line.shortName, line.mode, t)} mode={line.mode} color={null} />
+                </li>
+              ))}
+            </ul>
+          )}
           <p>{`${t('leaveAt')} ${journey.time}`}</p>
           <p>
             <span aria-hidden="true">{days('short')}</span>
@@ -147,10 +182,13 @@ function FavoriteCard({ journey, stations, mode, failures, onOpen, onMode, onRep
 }
 
 /** The saved journeys, in the order they were saved; storing changes is up to the caller. */
-export function FavoriteList({ journeys, stations, onOpen, onReplace, onRemove }: {
+export function FavoriteList({ journeys, stations, upcoming, now, onOpen, onReplace, onRemove }: {
   journeys: FavoriteJourney[]
   /** Null until the first station list arrives. */
   stations: Station[] | null
+  /** The next departure of those journeys that have one, by id. */
+  upcoming: Map<number, JourneyItem>
+  now: Date
   onOpen(origin: Station, destination: Station): void
   /** False when it could not be saved. */
   onReplace(journey: FavoriteJourney): boolean
@@ -185,6 +223,8 @@ export function FavoriteList({ journeys, stations, onOpen, onReplace, onRemove }
             <FavoriteCard
               journey={journey}
               stations={stations}
+              departure={upcoming.get(journey.id)}
+              now={now}
               mode={active?.id === journey.id ? active.mode : 'view'}
               failures={active?.id === journey.id ? active.failures : 0}
               onOpen={onOpen}

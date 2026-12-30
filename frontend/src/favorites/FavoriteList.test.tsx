@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider, type Locale } from '../i18n'
+import type { JourneyItem } from '../planner/journeyFormat'
+import { directJourneyFixture } from '../planner/testFixtures'
 import type { Station } from '../planner/types'
 import { FavoriteList } from './FavoriteList'
 import type { FavoriteJourney } from './favorites'
@@ -30,7 +32,10 @@ const HOME = journey(2, 'Home')
 
 type Props = Parameters<typeof FavoriteList>[0]
 
-function setup({ journeys = [WORK, HOME], stations = [NOLLENDORF, ALEX] as Station[] | null, locale = 'en' as Locale } = {}) {
+function setup({
+  journeys = [WORK, HOME], stations = [NOLLENDORF, ALEX] as Station[] | null, locale = 'en' as Locale,
+  upcoming = new Map<number, JourneyItem>(), now = new Date(),
+} = {}) {
   const onOpen = vi.fn<Props['onOpen']>()
   const onReplace = vi.fn<Props['onReplace']>().mockReturnValue(true)
   const onRemove = vi.fn<Props['onRemove']>().mockReturnValue(true)
@@ -43,6 +48,8 @@ function setup({ journeys = [WORK, HOME], stations = [NOLLENDORF, ALEX] as Stati
       <FavoriteList
         journeys={items}
         stations={stations}
+        upcoming={upcoming}
+        now={now}
         onOpen={onOpen}
         onReplace={(changed) => {
           if (!onReplace(changed)) return false
@@ -112,6 +119,30 @@ describe('FavoriteList', () => {
     expect(within(card).getByText('I leave at 08:02')).toBeTruthy()
     expect(within(card).getByText('Mon, Tue, Sat').getAttribute('aria-hidden')).toBe('true')
     expect(within(card).getByText('Days: Monday, Tuesday, Saturday')).toBeTruthy()
+  })
+
+  it.each([
+    ['soon', '2026-11-03T06:56:00Z', 'Leaves in 6 min', '08:02 – 08:18, 16 min, direct, Platform 4',
+      'U2, 08:02 – 08:18, 16 min, direct, Platform 4, departs in 6 minutes, scheduled time'],
+    ['in more than an hour', '2026-11-03T05:00:00Z', '08:02 – 08:18', '16 min, direct, Platform 4',
+      'U2, 08:02 – 08:18, 16 min, direct, Platform 4'],
+  ])('tells a departure %s to the eye and, with the button, to a screen reader', (_, now, headline, facts, spoken) => {
+    const item: JourneyItem = {
+      kind: 'direct', journey: directJourneyFixture.direct_journeys[0], searchedServiceDate: '2026-11-03',
+    }
+    const { container } = setup({ journeys: [WORK], upcoming: new Map([[WORK.id, item]]), now: new Date(now) })
+    const card = screen.getByRole('article', { name: 'Work' })
+
+    expect(within(card).getByText(headline).getAttribute('aria-hidden')).toBe('true')
+    expect(within(card).getByText(facts).getAttribute('aria-hidden')).toBe('true')
+    expect(container.querySelector('.planner-ribbon')).toBeTruthy()
+    expect(within(card).queryByRole('list')).toBeNull()
+    const described = button('Find journeys for Work').getAttribute('aria-describedby')!
+    expect(document.getElementById(described)!.textContent).toBe(spoken)
+    // Not a live region: the passing minutes are not announced.
+    expect(card.querySelector('[aria-live], [role="status"], [role="alert"]')).toBeNull()
+    expect(button('Edit Work').disabled).toBe(false)
+    expect(button('Delete Work').disabled).toBe(false)
   })
 
   it('has one button that opens a journey, and draws edit and delete as icons', () => {

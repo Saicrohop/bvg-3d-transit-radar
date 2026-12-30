@@ -368,6 +368,7 @@
 /* Beside the two icons, which are drawn above the button that covers the card. */
 .planner-favorite h3 { padding-right: 88px; font-size: 16px; font-weight: 600; }
 .planner-favorite > p { color: var(--soft); }
+.planner-favorite-departure { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .planner-favorite .planner-chips { margin: 0; padding: 0; list-style: none; }
 .planner-favorite-open { position: absolute; inset: 0; padding: 0; border: 0; border-radius: 20px; background: transparent; }
 .planner-favorite:has(> .planner-favorite-open:enabled:hover) { box-shadow: 0 0 0 2px var(--rule); }

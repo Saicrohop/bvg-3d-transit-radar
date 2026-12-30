@@ -1,0 +1,274 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { timesOf } from '../planner/journeyFormat'
+import { PlannerApiError, type PlannerClient } from '../planner/plannerClient'
+import { directJourneyFixture } from '../planner/testFixtures'
+import type { JourneySearchResponse, Station } from '../planner/types'
+import type { FavoriteJourney } from './favorites'
+import { useNextDepartures } from './useNextDepartures'
+
+// 08:00 in Berlin.
+const NOW = new Date('2026-11-03T07:00:00Z')
+const at = (time: string) => new Date(`2026-11-03T${time}+01:00`)
+
+const station = (station_id: string): Station => ({ station_id, name: station_id, child_stop_ids: [], lines: [] })
+const STATIONS = ['de:a', 'de:b', 'de:c', 'de:d', 'de:e', 'de:f'].map(station)
+
+const journey = (id: number, origin = 'de:a', destination = STATIONS[id].station_id): FavoriteJourney => ({
+  id,
+  name: `Journey ${id}`,
+  origin: { stationId: origin, name: origin },
+  destination: { stationId: destination, name: destination },
+  lines: [{ agencyId: null, mode: 'u_bahn', shortName: 'U2', directionId: 1, headsign: null }],
+  time: '08:00',
+  days: [1],
+})
+const FIVE = [1, 2, 3, 4, 5].map((id) => journey(id))
+
+const answer = (...departures: string[]): JourneySearchResponse => ({
+  ...directJourneyFixture,
+  direct_journeys: departures.map((departure_time) => ({
+    ...directJourneyFixture.direct_journeys[0], trip_id: departure_time, departure_time, arrival_time: '09:00:00',
+  })),
+})
+const NONE = answer()
+
+type Plan = PlannerClient['planStationJourneys']
+type Props = Parameters<typeof useNextDepartures>[0]
+
+const never = () => new Promise<JourneySearchResponse>(() => {})
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+const settle = () => wait(0)
+
+async function setup(changes: Partial<Props> = {}, plan = vi.fn<Plan>().mockResolvedValue(answer('08:06:00', '08:16:00')), strict = false) {
+  let props: Props = {
+    client: { planStationJourneys: plan }, journeys: FIVE, stations: STATIONS, enabled: true, now: NOW, ...changes,
+  }
+  const hook = renderHook((next: Props) => useNextDepartures(next), {
+    initialProps: props, wrapper: strict ? StrictMode : undefined,
+  })
+  await settle()
+  return {
+    plan,
+    unmount: hook.unmount,
+    update: async (next: Partial<Props>) => {
+      props = { ...props, ...next }
+      hook.rerender(props)
+      await settle()
+    },
+    /** The clock moves on, and with it the time the screen knows. */
+    tick: async (now: Date) => {
+      vi.setSystemTime(now)
+      props = { ...props, now }
+      hook.rerender(props)
+      await settle()
+    },
+    shown: () => [...hook.result.current].map(([id, item]) => [id, timesOf(item).departure_time]),
+  }
+}
+
+const destinations = (plan: ReturnType<typeof vi.fn<Plan>>) => plan.mock.calls.map(([body]) => body.destination_station_id)
+
+function hide(hidden: boolean) {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(hidden ? 'hidden' : 'visible')
+  return act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(NOW)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('useNextDepartures', () => {
+  it('asks for the first four, one after the other, leaving now', async () => {
+    const pending: ((response: JourneySearchResponse) => void)[] = []
+    const plan = vi.fn<Plan>(() => new Promise((resolve) => pending.push(resolve)))
+    const { shown } = await setup({}, plan)
+
+    for (let asked = 1; asked <= 4; asked += 1) {
+      expect(plan).toHaveBeenCalledTimes(asked)
+      await act(async () => pending[asked - 1](answer('08:06:00')))
+      await settle()
+    }
+
+    expect(destinations(plan)).toEqual(['de:b', 'de:c', 'de:d', 'de:e'])
+    expect(plan.mock.calls[0]).toEqual([
+      {
+        origin_station_id: 'de:a', destination_station_id: 'de:b',
+        service_date: '2026-11-03', departure_after: '08:00:00', direct_limit: 5,
+      },
+      expect.any(AbortSignal),
+    ])
+    expect(shown()).toEqual([1, 2, 3, 4].map((id) => [id, '08:06:00']))
+  })
+
+  it('does not send a request twice when mounted twice by StrictMode', async () => {
+    const { plan } = await setup({}, vi.fn<Plan>(never), true)
+
+    expect(plan).toHaveBeenCalledOnce()
+    expect(plan.mock.calls[0][1]?.aborted).toBe(false)
+  })
+
+  it.each([
+    ['is not enabled', async (update: (next: Partial<Props>) => Promise<void>, on: boolean) => update({ enabled: on })],
+    ['the page is hidden', async (_: unknown, on: boolean) => { await hide(!on); await settle() }],
+  ])('aborts while it %s, and then asks only for what is missing', async (_, turn) => {
+    const plan = vi.fn<Plan>().mockResolvedValueOnce(answer('08:06:00')).mockImplementation(never)
+    const { update, shown } = await setup({}, plan)
+    expect(plan).toHaveBeenCalledTimes(2)
+
+    await turn(update, false)
+    expect(plan.mock.calls[1][1]?.aborted).toBe(true)
+    await wait(10_000)
+    expect(plan).toHaveBeenCalledTimes(2)
+    expect(shown()).toEqual([[1, '08:06:00']])
+
+    plan.mockResolvedValue(answer('08:07:00'))
+    await turn(update, true)
+
+    expect(destinations(plan)).toEqual(['de:b', 'de:c', 'de:c', 'de:d', 'de:e'])
+  })
+
+  it('sends nothing while it is not enabled from the start', async () => {
+    const { plan } = await setup({ enabled: false })
+
+    expect(plan).not.toHaveBeenCalled()
+  })
+
+  it('gives up for good after a request of more than 5 seconds', async () => {
+    const plan = vi.fn<Plan>(never)
+    const { update, tick, shown } = await setup({}, plan)
+
+    await wait(4_999)
+    expect(plan.mock.calls[0][1]?.aborted).toBe(false)
+    await wait(1)
+    expect(plan.mock.calls[0][1]?.aborted).toBe(true)
+
+    await update({ enabled: false })
+    await update({ enabled: true })
+    await tick(at('08:30:00'))
+
+    expect(plan).toHaveBeenCalledOnce()
+    expect(shown()).toEqual([])
+  })
+
+  it('goes on after a failure, and asks for the failed one only 5 minutes later', async () => {
+    const plan = vi.fn<Plan>()
+      .mockRejectedValueOnce(new PlannerApiError('internal_error', 'x', 500))
+      .mockResolvedValue(answer('08:40:00'))
+    const { tick, shown } = await setup({}, plan)
+
+    expect(plan).toHaveBeenCalledTimes(4)
+    expect(shown().map(([id]) => id)).toEqual([2, 3, 4])
+    await tick(at('08:04:59'))
+    expect(plan).toHaveBeenCalledTimes(4)
+    await tick(at('08:05:00'))
+
+    expect(destinations(plan).slice(4)).toEqual(['de:b'])
+  })
+
+  it('stops the round when the planner cannot be reached', async () => {
+    const plan = vi.fn<Plan>().mockRejectedValueOnce(new PlannerApiError('network_unavailable', 'no', 0))
+      .mockResolvedValue(answer('08:40:00'))
+    const { tick, update } = await setup({}, plan)
+
+    await update({ enabled: false })
+    await update({ enabled: true })
+    await tick(at('08:04:59'))
+    expect(plan).toHaveBeenCalledOnce()
+
+    await tick(at('08:05:00'))
+
+    expect(plan).toHaveBeenCalledTimes(5)
+  })
+
+  it('shows the next departure of the same answer, and asks again only after the last', async () => {
+    const plan = vi.fn<Plan>().mockResolvedValue(answer('08:06:00', '08:16:00'))
+    const { tick, shown } = await setup({ journeys: [FIVE[0]] }, plan)
+
+    await tick(at('08:07:00'))
+    expect(shown()).toEqual([[1, '08:16:00']])
+    expect(plan).toHaveBeenCalledOnce()
+
+    plan.mockResolvedValue(answer('08:26:00'))
+    await tick(at('08:17:00'))
+
+    expect(plan).toHaveBeenCalledTimes(2)
+    expect(plan.mock.calls[1][0].departure_after).toBe('08:17:00')
+    expect(shown()).toEqual([[1, '08:26:00']])
+  })
+
+  it.each([
+    ['without a journey', NONE],
+    ['with only departed ones', answer('07:00:00')],
+  ])('does not repeat an answer %s before 5 minutes', async (_, response) => {
+    const plan = vi.fn<Plan>().mockResolvedValue(response)
+    const { tick } = await setup({ journeys: [FIVE[0]] }, plan)
+
+    await tick(at('08:04:59'))
+    expect(plan).toHaveBeenCalledOnce()
+    await tick(at('08:05:00'))
+
+    expect(plan).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not stop a running request when the clock ticks or an earlier one runs out', async () => {
+    const plan = vi.fn<Plan>().mockResolvedValueOnce(answer('08:00:00')).mockImplementation(never)
+    const { tick } = await setup({}, plan)
+
+    await tick(at('08:01:00'))
+    await tick(at('08:01:00'))
+
+    expect(plan).toHaveBeenCalledTimes(2)
+    expect(plan.mock.calls[1][1]?.aborted).toBe(false)
+  })
+
+  it('skips a journey whose station is missing, and waits for the station list', async () => {
+    const { plan, update } = await setup({ journeys: [journey(1, 'de:gone'), journey(2)], stations: null })
+    expect(plan).not.toHaveBeenCalled()
+
+    await update({ stations: STATIONS })
+
+    expect(destinations(plan)).toEqual(['de:c'])
+  })
+
+  it('asks for a journey again when its stations change, not its name or days', async () => {
+    const { plan, update, shown } = await setup({ journeys: [FIVE[0]] })
+
+    await update({ journeys: [{ ...FIVE[0], name: 'Office', days: [2] }] })
+    expect(plan).toHaveBeenCalledOnce()
+    plan.mockImplementation(never)
+    await update({ journeys: [journey(1, 'de:a', 'de:f')] })
+
+    expect(destinations(plan)).toEqual(['de:b', 'de:f'])
+    // The old answer is for other stations.
+    expect(shown()).toEqual([])
+  })
+
+  it('aborts and drops a deleted journey', async () => {
+    const plan = vi.fn<Plan>().mockResolvedValueOnce(answer('08:06:00')).mockImplementation(never)
+    const { update, shown } = await setup({ journeys: FIVE.slice(0, 2) }, plan)
+
+    await update({ journeys: [] })
+
+    expect(plan.mock.calls[1][1]?.aborted).toBe(true)
+    expect(shown()).toEqual([])
+  })
+
+  it('aborts the running request when it is unmounted', async () => {
+    const { plan, unmount } = await setup({}, vi.fn<Plan>(never))
+
+    unmount()
+
+    expect(plan.mock.calls[0][1]?.aborted).toBe(true)
+  })
+})

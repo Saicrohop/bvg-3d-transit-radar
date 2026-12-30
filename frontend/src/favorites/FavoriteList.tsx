@@ -7,6 +7,7 @@ import '../planner/planner.css'
 import { findStation } from '../planner/searchStations'
 import { shownPair } from '../planner/stopName'
 import type { Station } from '../planner/types'
+import { Icon } from '../ui/Icon'
 import type { FavoriteJourney } from './favorites'
 import { JourneyForm } from './JourneyForm'
 import { NotSaved } from './NotSaved'
@@ -51,6 +52,44 @@ function FavoriteCard({ journey, stations, mode, failures, onOpen, onMode, onRep
   return (
     <article className="planner-favorite" aria-labelledby={`${id}-name`}>
       <h3 id={`${id}-name`}>{journey.name}</h3>
+      {mode === 'view' && (
+        <>
+          {!gone && (
+            // Lies over the whole card; what the card says stays readable outside of it.
+            <button
+              type="button"
+              className="planner-favorite-open"
+              aria-label={t('openFavorite', name)}
+              disabled={stations === null}
+              onClick={() => {
+                if (origin && destination) onOpen(origin, destination)
+              }}
+            />
+          )}
+          <div className="planner-favorite-actions">
+            <button
+              ref={editRef}
+              type="button"
+              className="planner-icon-button"
+              aria-label={t('editFavorite', name)}
+              title={t('editFavorite', name)}
+              onClick={() => onMode('edit')}
+            >
+              <Icon name="edit" />
+            </button>
+            <button
+              ref={deleteRef}
+              type="button"
+              className="planner-icon-button"
+              aria-label={t('deleteFavorite', name)}
+              title={t('deleteFavorite', name)}
+              onClick={() => onMode('confirm')}
+            >
+              <Icon name="delete" />
+            </button>
+          </div>
+        </>
+      )}
       {mode === 'edit' ? (
         <JourneyForm
           label={t('editFavorite', name)}
@@ -81,28 +120,6 @@ function FavoriteCard({ journey, stations, mode, failures, onOpen, onMode, onRep
             <span className="planner-sr-only">{`${t('travelDays')}: ${days('long')}`}</span>
           </p>
           {gone && <p className="planner-message">{t('stationGone')}</p>}
-          {mode === 'view' && (
-            <div className="planner-save-actions">
-              {!gone && (
-                <button
-                  type="button"
-                  className="planner-choice"
-                  disabled={stations === null}
-                  onClick={() => {
-                    if (origin && destination) onOpen(origin, destination)
-                  }}
-                >
-                  {t('openFavorite', name)}
-                </button>
-              )}
-              <button ref={editRef} type="button" className="planner-choice" onClick={() => onMode('edit')}>
-                {t('editFavorite', name)}
-              </button>
-              <button ref={deleteRef} type="button" className="planner-choice" onClick={() => onMode('confirm')}>
-                {t('deleteFavorite', name)}
-              </button>
-            </div>
-          )}
           {mode === 'confirm' && (
             <div className="planner-favorite-confirm" role="group" aria-labelledby={`${id}-question`}>
               <p id={`${id}-question`}>{t('confirmDelete', name)}</p>
@@ -162,7 +179,7 @@ export function FavoriteList({ journeys, stations, onOpen, onReplace, onRemove }
   return (
     <section className="planner-favorites" aria-labelledby={headingId}>
       <h2 ref={titleRef} id={headingId} className="planner-heading" tabIndex={-1}>{t('favorites')}</h2>
-      <ul className="planner-cards">
+      <ul className="planner-favorite-cards">
         {journeys.map((journey) => (
           <li key={journey.id}>
             <FavoriteCard

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider, type Locale } from '../i18n'
@@ -11,7 +12,14 @@ import type { JourneySearchResponse, Station, StationListResponse } from './type
 import type { useStations } from './useStations'
 
 // The map itself is covered by JourneyMap.test.tsx; no renderer is loaded here.
-vi.mock('../map/JourneyMap', () => ({ JourneyMap: () => <div data-testid="journey-map" /> }))
+const journeyMap = vi.hoisted(() => ({ mounted: vi.fn(), legs: vi.fn() }))
+vi.mock('../map/JourneyMap', () => ({
+  JourneyMap: ({ legs }: { legs: unknown }) => {
+    useEffect(() => journeyMap.mounted(), [])
+    useEffect(() => journeyMap.legs(legs), [legs])
+    return <div data-testid="journey-map" />
+  },
+}))
 
 // 08:00 in Berlin (CET) on a day inside the fixture coverage 2026-10-15..2026-12-12.
 const IN_COVERAGE_NOW = new Date('2026-11-03T07:00:00Z')
@@ -84,6 +92,19 @@ function chooseRoute(origin = NOLLENDORF, destination = ALEX) {
   pick('To', destination)
 }
 
+/** The button that says when to leave, and opens the choice. */
+const when = () => document.querySelector<HTMLButtonElement>('.planner-when')!
+function openWhen() {
+  if (when().getAttribute('aria-expanded') === 'false') fireEvent.click(when())
+}
+function chooseOtherTime() {
+  openWhen()
+  click('Other time')
+}
+const screenName = () => document.querySelector('.planner-view')?.getAttribute('data-screen')
+const detail = () => screen.queryByRole('region', { name: 'Journey details' })
+const outcome = () => document.querySelector<HTMLElement>('.planner-outcome')
+
 const settle = () => act(async () => {})
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
 
@@ -104,6 +125,8 @@ const setItem = vi.fn((key: string, value: string) => void items.set(key, value)
 beforeEach(() => {
   items = new Map()
   vi.stubGlobal('localStorage', { getItem: (key: string) => items.get(key) ?? null, setItem })
+  journeyMap.mounted.mockClear()
+  journeyMap.legs.mockClear()
   vi.useFakeTimers()
   vi.setSystemTime(IN_COVERAGE_NOW)
 })
@@ -139,7 +162,7 @@ describe('PlanView', () => {
   it('sends the chosen day and time for "Other time"', async () => {
     const { client } = setup()
     chooseRoute()
-    click('Other time')
+    chooseOtherTime()
     fireEvent.click(screen.getByRole('radio', { name: 'Tomorrow' }))
     fireEvent.change(screen.getByRole('combobox', { name: 'Hour' }), { target: { value: '17' } })
     await search()
@@ -208,19 +231,16 @@ describe('PlanView', () => {
     expect(screen.getByText('Transfer at Potsdamer Platz')).toBeTruthy()
   })
 
-  it('opens the first journey found, with its stops and the button to save it', async () => {
+  it('opens the first journey found inside its card, with its stops and the button to save it', async () => {
     setup()
-    const hint = 'Choose a journey to see its stops and map.'
-    expect(screen.getByText(hint)).toBeTruthy()
+    expect(detail()).toBeNull()
     chooseRoute()
     await search()
 
-    expect(screen.queryByText(hint)).toBeNull()
-    expect(card().getAttribute('aria-pressed')).toBe('true')
-    const detail = screen.getByRole('region', { name: 'Journey details' })
-    expect(within(detail).getByText('Nollendorfplatz', { selector: '.planner-stop-name' })).toBeTruthy()
-
-    expect(button('Save journey')).toBeTruthy()
+    expect(card().getAttribute('aria-expanded')).toBe('true')
+    expect(card().parentElement?.contains(detail())).toBe(true)
+    expect(within(detail()!).getByText('Nollendorfplatz', { selector: '.planner-stop-name' })).toBeTruthy()
+    expect(within(detail()!).getByRole('button', { name: 'Save journey' })).toBeTruthy()
   })
 
   it('opens the transfer suggestion without a direct journey, and nothing without either', async () => {
@@ -234,7 +254,7 @@ describe('PlanView', () => {
 
     client.planStationJourneys.mockResolvedValueOnce({ ...directJourneyFixture, direct_journeys: [] })
     await search()
-    expect(screen.getByText('Choose a journey to see its stops and map.')).toBeTruthy()
+    expect(detail()).toBeNull()
   })
 
   it('mounts the journey map only while the planner is shown, and remembers "Hide map"', async () => {
@@ -259,34 +279,39 @@ describe('PlanView', () => {
     expect(button('Show map')).toBeTruthy()
   })
 
-  it.each([
-    ['narrow', true],
-    ['wide', false],
-  ])('on a %s screen moves to the detail: %s', async (_, narrow) => {
-    const matchMedia = vi.fn(() => ({ matches: narrow, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
-    vi.stubGlobal('matchMedia', matchMedia)
-    const scrolled: Element[] = []
-    Element.prototype.scrollIntoView = function () { scrolled.push(this) }
-    try {
-      const { container } = setup()
-      chooseRoute()
-      find().focus()
-      scrolled.length = 0
-      await search()
-      // The journey that opened by itself neither scrolls nor takes the focus.
-      expect(scrolled).toEqual([])
-      expect(document.activeElement).toBe(find())
-      card().focus()
+  it('opens another card in place and gives its route to the same map', async () => {
+    const { client } = setup()
+    const [journey] = locatedJourneyFixture.direct_journeys
+    client.planStationJourneys.mockResolvedValue({
+      ...locatedJourneyFixture,
+      direct_journeys: [journey, { ...journey, trip_id: 'later', departure_time: '08:12:00', arrival_time: '08:28:00' }],
+    })
+    client.planAlternatives.mockResolvedValue({ ...locatedJourneyFixture, other_ways: [twoLegSuggestionFixture] })
+    chooseRoute()
+    await search()
+    await act(async () => { await vi.dynamicImportSettled() })
+    const cards = () => screen.getAllByRole('button', { name: /^U2, / })
+    const open = () => cards().map((one) => one.getAttribute('aria-expanded'))
+    expect(open()).toEqual(['true', 'false', 'false'])
+    expect(journeyMap.legs).toHaveBeenCalledOnce()
 
-      fireEvent.click(card())
+    // Pressed again, it stays open and the camera stays where the person moved it.
+    fireEvent.click(cards()[0])
+    expect(open()).toEqual(['true', 'false', 'false'])
+    expect(journeyMap.legs).toHaveBeenCalledOnce()
 
-      const detail = container.querySelector('.planner-detail')
-      expect(matchMedia).toHaveBeenCalledWith('(max-width: 899px)')
-      expect(document.activeElement).toBe(narrow ? detail : card())
-      expect(scrolled).toEqual(narrow ? [detail] : [])
-    } finally {
-      delete (Element.prototype as Partial<Element>).scrollIntoView
-    }
+    cards()[1].focus()
+    fireEvent.click(cards()[1])
+    expect(open()).toEqual(['false', 'true', 'false'])
+    expect(cards()[1].parentElement?.contains(detail())).toBe(true)
+    expect(document.activeElement).toBe(cards()[1])
+    expect(journeyMap.legs).toHaveBeenCalledTimes(2)
+    expect(journeyMap.mounted).toHaveBeenCalledOnce()
+
+    // One of the other ways opens in place too.
+    fireEvent.click(cards()[2])
+    expect(open()).toEqual(['false', 'false', 'true'])
+    expect(cards()[2].parentElement?.contains(detail())).toBe(true)
   })
 
   it('shows the journeys at once and adds the alternatives when they arrive', async () => {
@@ -387,7 +412,7 @@ describe('PlanView', () => {
   it.each([
     ['origin', () => pick('From', ZOO)],
     ['destination', () => pick('To', ZOO)],
-    ['departure', () => click('Other time')],
+    ['departure', chooseOtherTime],
     ['order', () => click('Swap origin and destination')],
   ])('aborts a running search without an error when the %s changes', async (_, change) => {
     const { client } = setup()
@@ -413,7 +438,8 @@ describe('PlanView', () => {
     click('Swap origin and destination')
 
     expect(cardOrNull()).toBeNull()
-    expect(screen.getByText('Choose a journey to see its stops and map.')).toBeTruthy()
+    expect(detail()).toBeNull()
+    expect(screenName()).toBe('results')
     await search()
     expect(client.planStationJourneys.mock.calls[1][0]).toMatchObject({
       origin_station_id: ALEX.station_id,
@@ -518,15 +544,15 @@ describe('PlanView', () => {
   it('returns to "Now" when a reloaded schedule no longer covers the chosen day', async () => {
     const { update } = setup()
     chooseRoute()
-    click('Other time')
+    chooseOtherTime()
     await search()
 
     update({ list: stationList({ calendar_max_date: '2026-11-30' }) })
-    expect(button('Other time').getAttribute('aria-pressed')).toBe('true')
+    expect(when().textContent).toMatch(/^Today, /)
     expect(card()).toBeTruthy()
 
     update({ list: stationList({ calendar_min_date: '2026-11-10' }) })
-    expect(button('Now').getAttribute('aria-pressed')).toBe('true')
+    expect(when().textContent).toBe('Leave now')
     expect(cardOrNull()).toBeNull()
   })
 
@@ -535,7 +561,7 @@ describe('PlanView', () => {
     const pending = deferred<JourneySearchResponse>()
     client.planStationJourneys.mockReturnValueOnce(pending.promise)
     chooseRoute()
-    click('Other time')
+    chooseOtherTime()
     fireEvent.click(screen.getByRole('radio', { name: 'Tomorrow' }))
     await search()
 
@@ -567,7 +593,7 @@ describe('PlanView', () => {
     expect(stored()).toEqual([ZOO.station_id])
     expect(star(ZOO).getAttribute('aria-pressed')).toBe('true')
     expect(star(ALEX).getAttribute('aria-pressed')).toBe('false')
-    expect(card().getAttribute('aria-pressed')).toBe('true')
+    expect(card().getAttribute('aria-expanded')).toBe('true')
     for (const field of ['From', 'To'] as const) {
       expect(listed(field)[0]).toBe('Zoologischer Garten, U2, saved station')
       fireEvent.keyDown(screen.getByRole('combobox', { name: field }), { key: 'Escape' })
@@ -642,6 +668,168 @@ describe('PlanView', () => {
     expect(local.setItem).not.toHaveBeenCalled()
     expect(session.setItem).not.toHaveBeenCalled()
     logs.forEach((log) => expect(log).not.toHaveBeenCalled())
+  })
+})
+
+describe('PlanView: home and results', () => {
+  const saveWork = () => items.set('berlin-pulse-favorites', JSON.stringify({
+    version: 1,
+    nextId: 2,
+    stations: [],
+    journeys: [{
+      id: 1,
+      name: 'Work',
+      origin: { stationId: NOLLENDORF.station_id, name: NOLLENDORF.name },
+      destination: { stationId: ALEX.station_id, name: ALEX.name },
+      lines: [{ agencyId: '796', mode: 'u_bahn', shortName: 'U2', directionId: 1, headsign: null }],
+      time: '08:02',
+      days: [1, 2, 3, 4, 5],
+    }],
+  }))
+  const title = () => screen.queryByRole('heading', { level: 2, name: 'Where to?' })
+  const favorites = () => screen.queryByRole('heading', { level: 2, name: 'Your journeys' })
+  const pane = () => document.querySelector('.planner-map-pane')
+  const located = (client: ReturnType<typeof setup>['client']) =>
+    client.planStationJourneys.mockResolvedValue(locatedJourneyFixture)
+
+  it('starts at home with the title, the form and the saved journeys, without a map', () => {
+    saveWork()
+    setup()
+
+    expect(screenName()).toBe('home')
+    expect(title()).toBeTruthy()
+    expect(find()).toBeTruthy()
+    expect(favorites()).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Home' })).toBeNull()
+    expect(pane()).toBeNull()
+    expectNotice()
+  })
+
+  it('shows the results as soon as a search starts, and the map only with a journey', async () => {
+    saveWork()
+    const { client } = setup()
+    const answer = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(answer.promise)
+    chooseRoute()
+    const field = screen.getByRole('combobox', { name: 'From' })
+    find().focus()
+    await search()
+
+    expect(screenName()).toBe('results')
+    expect(title()).toBeNull()
+    expect(favorites()).toBeNull()
+    expect(pane()).toBeNull()
+    expectNotice()
+    // The same form, so nothing typed and no focus gets lost.
+    expect(screen.getByRole('combobox', { name: 'From' })).toBe(field)
+    expect(document.activeElement).toBe(button('Searching…'))
+
+    await act(async () => answer.resolve(locatedJourneyFixture))
+    expect(pane()).toBeTruthy()
+    expectNotice()
+  })
+
+  it('does not leave home for a search that cannot start', () => {
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'))
+    saveWork()
+    setup()
+    click('Find journeys for Work')
+
+    expect(screenName()).toBe('home')
+  })
+
+  it.each([
+    ['after an error', () => Promise.reject(new PlannerApiError('internal_error', 'x', 500))],
+    ['without a journey', () => Promise.resolve({ ...directJourneyFixture, direct_journeys: [], transfer_suggestion: null })],
+  ])('has nothing beside the panel %s', async (_, answer) => {
+    const { client } = setup()
+    client.planStationJourneys.mockImplementationOnce(answer)
+    chooseRoute()
+    await search()
+
+    expect(screenName()).toBe('results')
+    expect(pane()).toBeNull()
+  })
+
+  it('takes the map away with the journeys when a field changes, and stays on the results', async () => {
+    const { client } = setup()
+    located(client)
+    chooseRoute()
+    await search()
+    expect(pane()).toBeTruthy()
+
+    pick('To', ZOO)
+
+    expect(cardOrNull()).toBeNull()
+    expect(pane()).toBeNull()
+    expect(screenName()).toBe('results')
+  })
+
+  it('goes home with the fields kept, the search stopped and the focus on the title', async () => {
+    const { client } = setup()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    chooseRoute()
+    await search()
+
+    click('Home')
+
+    expect(screenName()).toBe('home')
+    expect(document.activeElement).toBe(title())
+    expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(true)
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'From' }).value).toBe('Nollendorfplatz')
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'To' }).value).toBe('Alexanderplatz')
+    await act(async () => pending.resolve(locatedJourneyFixture))
+    expect(screenName()).toBe('home')
+    expect(pane()).toBeNull()
+  })
+
+  it('leaves no journey or map at home after the results', async () => {
+    const { client } = setup()
+    located(client)
+    chooseRoute()
+    await search()
+
+    click('Home')
+
+    expect(cardOrNull()).toBeNull()
+    expect(pane()).toBeNull()
+    expectNotice()
+  })
+
+  it('remembers "Hide map" across journeys, home and a visit to the radar', async () => {
+    const { client, update } = setup()
+    located(client)
+    chooseRoute()
+    await search()
+    click('Hide map')
+
+    click('Home')
+    await search()
+    update({}, false)
+    update({}, true)
+    await act(async () => { await vi.dynamicImportSettled() })
+
+    expect(screen.queryByTestId('journey-map')).toBeNull()
+    expect(button('Show map')).toBeTruthy()
+  })
+
+  it.each([
+    ['de', 'Wohin geht’s?', 'Jetzt losfahren', 'Verbindungen suchen', 'Start'],
+    ['pt', 'Para onde vamos?', 'Sair agora', 'Buscar viagens', 'Início'],
+  ] as const)('speaks %s', async (locale, where, leaveNow, findLabel, home) => {
+    setup({ locale })
+    expect(screen.getByRole('heading', { level: 2, name: where })).toBeTruthy()
+    expect(when().textContent).toBe(leaveNow)
+    screen.getAllByRole('combobox').forEach((input, index) => {
+      fireEvent.click(input)
+      fireEvent.change(input, { target: { value: [NOLLENDORF, ALEX][index].name } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+    })
+    click(findLabel)
+    await settle()
+
+    expect(button(home)).toBeTruthy()
   })
 })
 
@@ -726,7 +914,7 @@ describe('PlanView: saving a journey', () => {
   })
 
   it.each([
-    ['form', () => click('Other time')],
+    ['form', chooseOtherTime],
     ['selection', () => choose(1)],
     ['search', () => fireEvent.click(find())],
   ])('removes the saved message at the next change of %s', async (_, change) => {
@@ -808,7 +996,8 @@ describe('PlanView: saving a journey', () => {
       direct_limit: 5,
     })
     expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'From' }).value).toBe('Alexanderplatz')
-    expect(button('Other time').getAttribute('aria-pressed')).toBe('true')
+    expect(when().textContent).toBe('Today, 17:00')
+    expect(screenName()).toBe('results')
     expect(statuses()).toContain(HINT)
     expect(screen.queryByText(SAVED)).toBeNull()
     expect(document.activeElement).toBe(screen.getByText(HINT))
@@ -858,6 +1047,7 @@ describe('PlanView: saving a journey', () => {
     await chosen()
     await saveWithReturn('Casa → Trabalho')
 
+    openWhen()
     fireEvent.change(screen.getByRole('combobox', { name: 'Hour' }), { target: { value: '18' } })
     expect(statuses()).toContain(HINT)
     await search()
@@ -942,7 +1132,7 @@ describe('PlanView: saved journeys', () => {
   const storedNames = () =>
     JSON.parse(items.get('berlin-pulse-favorites') ?? 'null').journeys.map((other: { name: string }) => other.name)
   const field = (name: 'From' | 'To') => screen.getByRole<HTMLInputElement>('combobox', { name })
-  const heading = () => screen.queryByRole('heading', { name: 'Saved journeys' })
+  const heading = () => screen.queryByRole('heading', { name: 'Your journeys' })
   const blocked = () => {
     throw new Error('blocked')
   }
@@ -951,14 +1141,14 @@ describe('PlanView: saved journeys', () => {
     store(saved(1, 'Work'))
     const { client } = setup()
     chooseRoute(ZOO, ALEX)
-    click('Other time')
+    chooseOtherTime()
 
     click('Find journeys for Work')
     await settle()
 
     expect(field('From').value).toBe('Nollendorfplatz')
     expect(field('To').value).toBe('Alexanderplatz')
-    expect(button('Now').getAttribute('aria-pressed')).toBe('true')
+    expect(when().textContent).toBe('Leave now')
     expect(client.planStationJourneys).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         origin_station_id: NOLLENDORF.station_id,
@@ -993,6 +1183,8 @@ describe('PlanView: saved journeys', () => {
     await wait(6_000)
     expect(screen.getByText(SLOW)).toBeTruthy()
 
+    // The saved journeys are on the first screen.
+    click('Home')
     click('Find journeys for Zoo')
 
     expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(true)
@@ -1020,6 +1212,7 @@ describe('PlanView: saved journeys', () => {
     fireEvent.click(card())
     click('Save journey')
 
+    click('Home')
     click('Find journeys for Work')
     await settle()
 
@@ -1207,6 +1400,11 @@ describe('PlanView: bringing results into view', () => {
 
   /** The block that starts with the return hint. */
   const block = (container: HTMLElement) => container.querySelector('.planner-return-hint')!.parentElement!
+  const oneColumn = () => vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 859px)',
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
 
   function pending(options: Parameters<typeof setup>[0] = {}) {
     const rendered = setup(options)
@@ -1287,6 +1485,7 @@ describe('PlanView: bringing results into view', () => {
     const next = deferred<JourneySearchResponse>()
     client.planStationJourneys.mockReturnValueOnce(next.promise)
     open()
+    click('Home')
     open()
 
     await answer()
@@ -1316,6 +1515,32 @@ describe('PlanView: bringing results into view', () => {
     expect(scrolled).toEqual([])
   })
 
+  it.each([
+    ['its journeys', () => Promise.resolve(directJourneyFixture)],
+    ['its error', () => Promise.reject(new PlannerApiError('internal_error', 'x', 500))],
+  ])('in one column brings %s into view, which the map and the form push down', async (_, answer) => {
+    oneColumn()
+    const { client, container } = setup()
+    client.planStationJourneys.mockImplementationOnce(answer)
+    chooseRoute()
+    find().focus()
+
+    await search()
+
+    expect(scrolled.map((call) => call.element)).toEqual([block(container)])
+    expect(document.activeElement).toBe(block(container))
+  })
+
+  it('leaves the focus on the button of a search with the map beside the journeys', async () => {
+    setup()
+    chooseRoute()
+    find().focus()
+
+    await search()
+
+    expect(document.activeElement).toBe(find())
+  })
+
   it('does not scroll after the search was cancelled and repeated', async () => {
     const { open } = pending()
     open()
@@ -1340,7 +1565,7 @@ describe('PlanView: bringing results into view', () => {
     await answer()
 
     expect(scrolled).toEqual([])
-    expect(document.activeElement).toBe(button(OPEN))
+    expect(document.activeElement).not.toBe(outcome())
   })
 
   it('still scrolls after a key that does not scroll', async () => {

@@ -56,17 +56,17 @@ describe('StopTimeline', () => {
     renderTimeline(transferItem)
 
     expect(stops()).toEqual([
-      '23:52 Nollendorfplatz Platform 2',
+      '23:52 Nollendorfplatz Platform 2U2 → Pankow',
       '2 stops on the way23:54 Bülowstraße23:56 Gleisdreieck',
       '23:54 Bülowstraße',
       '23:56 Gleisdreieck',
       '23:58 Potsdamer Platz Platform 3',
-      '00:04 +1 Potsdamer Platz Platform 1',
+      '00:04 +1 Potsdamer Platz Platform 1S1 → Oranienburg',
       '1 stop on the way00:07 +1 Brandenburger Tor',
       '00:07 +1 Brandenburger Tor',
       '00:10 +1 Oranienburger Straße',
     ])
-    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent))
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent))
       .toEqual(['U2 → Pankow', 'S1 → Oranienburg'])
   })
 
@@ -143,7 +143,7 @@ describe('StopTimeline', () => {
     renderTimeline({ kind: 'direct', journey: directJourneyFixture.direct_journeys[0] })
 
     expect(stops()).toEqual([
-      '08:02 Nollendorfplatz Platform 4',
+      '08:02 Nollendorfplatz Platform 4U2 → Alexanderplatz',
       '08:18 Alexanderplatz Platform 2',
     ])
   })

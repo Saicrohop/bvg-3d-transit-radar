@@ -9,9 +9,12 @@ export const pt: Record<MessageKey, string> = {
   scheduleUnavailable: 'Não há horários disponíveis. É preciso atualizá-los antes de buscar.',
 
   // Search form
+  whereTo: 'Para onde vamos?',
+  home: 'Início',
   from: 'De',
   to: 'Para',
   swap: 'Trocar origem e destino',
+  leaveNow: 'Sair agora',
   now: 'Agora',
   otherTime: 'Outro horário',
   today: 'Hoje',
@@ -39,7 +42,7 @@ export const pt: Record<MessageKey, string> = {
   saveWithReturn: 'Salvar e criar a volta',
   chooseReturn: 'Agora escolha a viagem de volta. Você pode mudar o horário.',
   journeySaved: 'Trajeto salvo neste aparelho.',
-  favorites: 'Trajetos salvos',
+  favorites: 'Seus trajetos',
   openFavorite: 'Buscar viagens de {name}',
   editFavorite: 'Editar {name}',
   deleteFavorite: 'Apagar {name}',
@@ -73,7 +76,6 @@ export const pt: Record<MessageKey, string> = {
     'Nenhuma viagem direta após {time} e nenhuma sugestão com troca que chegue em até 4 horas. Isso não significa que não exista rota nem que haja cancelamento.',
 
   // Journey detail
-  chooseJourney: 'Escolha uma viagem para ver as paradas e o mapa.',
   platform: 'Plataforma {platform}',
   platformStop: 'Plataforma {platform}',
   leavesFrom: 'saída de {stop}',

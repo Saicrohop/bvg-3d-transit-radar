@@ -69,7 +69,7 @@ function setup({ journeys = [WORK, HOME], stations = [NOLLENDORF, ALEX] as Stati
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
 const queryButton = (name: string) => screen.queryByRole('button', { name })
 const click = (name: string) => fireEvent.click(button(name))
-const title = () => screen.getByRole('heading', { name: 'Saved journeys' })
+const title = () => screen.getByRole('heading', { name: 'Your journeys' })
 const titles = () => screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)
 const nameField = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' })
 const form = () => screen.queryByRole('textbox', { name: 'Name' })
@@ -112,6 +112,19 @@ describe('FavoriteList', () => {
     expect(within(card).getByText('I leave at 08:02')).toBeTruthy()
     expect(within(card).getByText('Mon, Tue, Sat').getAttribute('aria-hidden')).toBe('true')
     expect(within(card).getByText('Days: Monday, Tuesday, Saturday')).toBeTruthy()
+  })
+
+  it('has one button that opens a journey, and draws edit and delete as icons', () => {
+    setup({ journeys: [WORK] })
+    const buttons = within(screen.getByRole('article', { name: 'Work' })).getAllByRole('button')
+
+    expect(buttons.map((one) => [
+      one.getAttribute('aria-label'), one.textContent, one.querySelector('svg')?.getAttribute('data-icon'),
+    ])).toEqual([
+      ['Find journeys for Work', '', undefined],
+      ['Edit Work', '', 'edit'],
+      ['Delete Work', '', 'delete'],
+    ])
   })
 
   it('opens a journey with the current stations, found by id', () => {
@@ -269,9 +282,9 @@ describe('FavoriteList', () => {
   })
 
   it.each([
-    ['de', 'Gespeicherte Strecken', 'Verbindungen für Work suchen', 'Work bearbeiten', 'Work löschen', 'Work löschen?', 'Löschen',
+    ['de', 'Deine Wege', 'Verbindungen für Work suchen', 'Work bearbeiten', 'Work löschen', 'Work löschen?', 'Löschen',
       'Eine Haltestelle dieser Strecke ist nicht mehr im Fahrplan. Lösche sie und speichere sie neu.'],
-    ['pt', 'Trajetos salvos', 'Buscar viagens de Work', 'Editar Work', 'Apagar Work', 'Apagar Work?', 'Apagar',
+    ['pt', 'Seus trajetos', 'Buscar viagens de Work', 'Editar Work', 'Apagar Work', 'Apagar Work?', 'Apagar',
       'Uma estação deste trajeto não está mais na tabela de horários. Apague e salve de novo.'],
   ] as const)('speaks %s', (locale, heading, open, edit, remove, question, confirm, gone) => {
     setup({ journeys: [WORK], locale })

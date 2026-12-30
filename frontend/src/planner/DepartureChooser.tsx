@@ -1,11 +1,15 @@
-import { useMemo, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
 import { dateLocale, useI18n } from '../i18n'
+import { Icon } from '../ui/Icon'
 import { addDays, berlinNow } from './berlinTime'
 import './planner.css'
 import { TimeSelect } from './TimeSelect'
 
 export type DepartureChoice = { kind: 'now' } | { kind: 'at'; serviceDate: string; time: string }
+
+/** What takes the focus itself when it is clicked. */
+const CONTROLS = 'button, input, select, summary, a, label'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -23,6 +27,7 @@ function roundedTime(time: string): string {
   return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`
 }
 
+/** One button that says when to leave; the choice opens below it. */
 export function DepartureChooser({ coverage, value, onChange, now }: {
   coverage: { min: string; max: string }
   value: DepartureChoice
@@ -30,6 +35,33 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
   now: Date
 }) {
   const { t, locale } = useI18n()
+  const id = useId()
+  const rootRef = useRef<HTMLDivElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    const close = (refocus: boolean) => {
+      setOpen(false)
+      if (refocus) buttonRef.current?.focus({ preventScroll: true })
+    }
+    const onClick = (event: MouseEvent) => {
+      const target = event.target as Element
+      if (!rootRef.current?.contains(target)) close(target.closest(CONTROLS) === null)
+    }
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') close(true)
+    }
+    // Capturing: a click may remove what was clicked before it gets here.
+    document.addEventListener('click', onClick, true)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('click', onClick, true)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
   const { serviceDate: today, time: currentTime } = berlinNow(now)
   const { min, max } = coverage
   const days = useMemo(() => coveredDays(today, min, max), [today, min, max])
@@ -102,27 +134,52 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
   }
 
   return (
-    <div className="planner-departure">
-      <div className="planner-kinds">
-        <button
-          type="button"
-          className="planner-choice"
-          aria-pressed={value.kind === 'now'}
-          onClick={() => onChange({ kind: 'now' })}
-        >
-          {t('now')}
-        </button>
-        <button
-          type="button"
-          className="planner-choice"
-          aria-pressed={value.kind === 'at'}
-          disabled={value.kind === 'now' && days.length === 0}
-          onClick={selectOtherTime}
-        >
-          {t('otherTime')}
-        </button>
-      </div>
-      {otherTime()}
+    <div
+      ref={rootRef}
+      className="planner-departure"
+      onBlur={(event) => {
+        // Reached by Tab, the next control would lie under the open choice.
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        className="planner-choice planner-when"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name="clock" />
+        <span>
+          {value.kind === 'now' ? t('leaveNow') : `${labels.get(value.serviceDate) ?? value.serviceDate}, ${value.time}`}
+        </span>
+        <Icon name="down" />
+      </button>
+      {open && (
+        <div id={id} className="planner-when-choice">
+          <div className="planner-kinds">
+            <button
+              type="button"
+              className="planner-choice"
+              aria-pressed={value.kind === 'now'}
+              onClick={() => onChange({ kind: 'now' })}
+            >
+              {t('now')}
+            </button>
+            <button
+              type="button"
+              className="planner-choice"
+              aria-pressed={value.kind === 'at'}
+              disabled={value.kind === 'now' && days.length === 0}
+              onClick={selectOtherTime}
+            >
+              {t('otherTime')}
+            </button>
+          </div>
+          {otherTime()}
+        </div>
+      )}
     </div>
   )
 }

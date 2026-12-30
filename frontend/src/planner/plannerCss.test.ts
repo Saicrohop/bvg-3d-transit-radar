@@ -54,6 +54,40 @@ describe('planner.css', () => {
     expect([...new Set(own)].sort()).toEqual(['#1a1a1a', '#e7ff49', '#fffc'])
   })
 
+  /** The rules for the phone, by selector. */
+  const oneColumn = () => {
+    const media = Array.from(style.sheet!.cssRules).find((rule): rule is CSSMediaRule =>
+      rule.type === CSSRule.MEDIA_RULE && (rule as CSSMediaRule).conditionText === '(max-width: 859px)')
+    expect(media).toBeTruthy()
+    return new Map(Array.from(media!.cssRules).map((rule) => [(rule as CSSStyleRule).selectorText, (rule as CSSStyleRule).style]))
+  }
+
+  it('puts the panel beside a map that reaches the edges, and lets the panel scroll on its own', () => {
+    const results = declarations(".planner-view[data-screen='results']")
+    expect(results.getPropertyValue('grid-template-columns')).toBe('minmax(360px, 430px) 1fr')
+    // Without a bound on the row the panel would grow with its journeys instead of scrolling.
+    expect(results.getPropertyValue('grid-template-rows')).toBe('minmax(0, 1fr)')
+    expect(declarations('.planner-side').getPropertyValue('min-height')).toBe('0px')
+    expect(declarations('.planner-scroll').getPropertyValue('overflow-y')).toBe('auto')
+    expect(declarations('.planner-column').getPropertyValue('max-width')).toBe('860px')
+  })
+
+  it('puts the map above the panel on a phone, where the screen scrolls and the notice stays', () => {
+    const rules = oneColumn()
+    expect(rules.get(".planner-view[data-screen='results']")?.getPropertyValue('overflow-y')).toBe('auto')
+    expect(rules.get('.planner-map-pane')?.getPropertyValue('height')).toBe('36dvh')
+    expect(css).toMatch(/height: 36vh;\s*height: 36dvh;/)
+    const footer = rules.get(".planner-view[data-screen='results'] .planner-footer")
+    expect(footer?.getPropertyValue('position')).toBe('sticky')
+    expect(footer?.getPropertyValue('bottom')).toBe('0px')
+  })
+
+  it('writes nothing smaller than 12px', () => {
+    const sizes = [...css.matchAll(/font-size: (?:clamp\()?(\d+)px/g)].map(([, size]) => Number(size))
+    expect(sizes.length).toBeGreaterThan(10)
+    expect(sizes.filter((size) => size < 12)).toEqual([])
+  })
+
   // Otherwise the hidden text is placed against the page, far from its card.
   it('keeps the hidden weekdays inside their saved journey', () => {
     expect(declarations('.planner-favorite').getPropertyValue('position')).toBe('relative')

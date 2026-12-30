@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider, type Locale } from '../i18n'
@@ -76,10 +77,10 @@ const response = (over: Partial<JourneySearchResponse> = {}): JourneySearchRespo
 
 function renderList(r: JourneySearchResponse, {
   locale = 'en' as Locale, now = NOW, departureAfter = '21:45:00', alternatives = null as JourneySearchResponse | null, selected = null as JourneyItem | null,
-  origin = { station_id: 'a', name: 'A', child_stop_ids: [], lines: [] } as Station,
+  origin = { station_id: 'a', name: 'A', child_stop_ids: [], lines: [] } as Station, detail = null as ReactNode,
 } = {}) {
   const onSelect = vi.fn()
-  const view = render(
+  const view = (chosen: JourneyItem | null) => (
     <I18nProvider locale={locale}>
       <JourneyList
         response={r}
@@ -88,12 +89,14 @@ function renderList(r: JourneySearchResponse, {
         now={now}
         searchedServiceDate="2026-12-11"
         searchedDepartureAfter={departureAfter}
-        selected={selected}
+        selected={chosen}
         onSelect={onSelect}
-      />
-    </I18nProvider>,
+      >
+        {detail}
+      </JourneyList>
+    </I18nProvider>
   )
-  return { onSelect, ...view }
+  return { onSelect, view, ...render(view(selected)) }
 }
 
 const cards = () => screen.queryAllByRole('button')
@@ -295,11 +298,48 @@ describe('JourneyList', () => {
     const r = response({ direct_journeys: [first, second] })
     const { onSelect } = renderList(r, { selected: { kind: 'direct', journey: second } })
 
-    expect(cards().map((card) => card.getAttribute('aria-pressed'))).toEqual(['false', 'true'])
+    expect(cards().map((card) => card.getAttribute('aria-expanded'))).toEqual(['false', 'true'])
     fireEvent.click(cards()[0])
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(
       { kind: 'direct', journey: first, searchedServiceDate: '2026-12-11' },
     )
+  })
+
+  it('shows the detail inside the open card only, beside its button', () => {
+    const [first, second] = [journey(), journey({ trip_id: 't2', departure_time: '21:55:00' })]
+    const { onSelect } = renderList(response({ direct_journeys: [first, second] }), {
+      selected: { kind: 'direct', journey: second }, detail: <button type="button">Save</button>,
+    })
+    const detail = screen.getByRole('region', { name: 'Journey details' })
+    const [closed, open] = screen.getAllByRole('button', { name: /^U2/ })
+
+    expect(detail.id).toBeTruthy()
+    expect(open.getAttribute('aria-controls')).toBe(detail.id)
+    expect(open.contains(detail)).toBe(false)
+    expect(open.parentElement).toBe(detail.parentElement)
+    expect(closed.hasAttribute('aria-controls')).toBe(false)
+    // The open card stays open: choosing it again would move the map for nothing.
+    fireEvent.click(open)
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('keeps a card in sight that is opened by hand, because the one above it closes', () => {
+    const [first, second] = [journey(), journey({ trip_id: 't2', departure_time: '21:55:00' })]
+    const shown: unknown[] = []
+    Element.prototype.scrollIntoView = function (options) { shown.push([this, options]) }
+    try {
+      const { rerender, view } = renderList(response({ direct_journeys: [first, second] }), {
+        selected: { kind: 'direct', journey: first },
+      })
+      expect(shown).toEqual([])
+      const card = cards()[1]
+      fireEvent.click(card)
+      rerender(view({ kind: 'direct', journey: second }))
+
+      expect(shown).toEqual([[card, { block: 'nearest' }]])
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
   })
 
   it('says so when there is only a suggestion with a transfer', () => {
@@ -317,7 +357,7 @@ describe('JourneyList', () => {
       { selected: { kind: 'transfer', suggestion: first } },
     )
 
-    expect(cards().map((card) => card.getAttribute('aria-pressed'))).toEqual(['true', 'false'])
+    expect(cards().map((card) => card.getAttribute('aria-expanded'))).toEqual(['true', 'false'])
     expect(cards()[1].textContent).toContain('21:58 – 22:14')
     fireEvent.click(cards()[1])
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(

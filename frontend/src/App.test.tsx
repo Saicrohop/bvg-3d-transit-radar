@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -206,9 +206,8 @@ describe('Site areas', () => {
   it('removes one map before it creates the next, in both directions', async () => {
     mocks.useRealMap = true
     await searchJourney()
-    fireEvent.click(await journeyCard())
-    await settle()
-    expect(mocks.renderers).toEqual(['+journey'])
+    // The first journey opens by itself, and its map with it.
+    await waitFor(() => expect(mocks.renderers).toEqual(['+journey']))
 
     // The first time, the radar's map is still loading when the areas change.
     openArea('Live radar')

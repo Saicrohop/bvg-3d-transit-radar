@@ -155,7 +155,6 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
     try {
       const response = await client.planStationJourneys(body, controller.signal)
       if (requestSeq.current !== sequence) return
-      setSettled((count) => count + 1)
       setResult({ response, origin, destination, serviceDate, departureAfter })
       // Its stops, its map and the way to save it are then in sight without another click.
       const first = firstJourney(response, serviceDate)
@@ -166,11 +165,11 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
     } catch (caught) {
       // A cancelled or superseded search also rejects; it is not an error.
       if (requestSeq.current !== sequence) return
-      setSettled((count) => count + 1)
       setError(searchError(caught))
       // A station the server no longer knows means the station list is stale.
       if (errorCode(caught) === 'stop_not_found') reload()
     }
+    setSettled((count) => count + 1)
     setSearching(null)
     setSlow(false)
   }

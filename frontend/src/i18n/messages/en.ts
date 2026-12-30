@@ -8,9 +8,12 @@ export const en = {
   scheduleUnavailable: 'No schedule is available. It needs an update before you can search.',
 
   // Search form
+  whereTo: 'Where to?',
+  home: 'Home',
   from: 'From',
   to: 'To',
   swap: 'Swap origin and destination',
+  leaveNow: 'Leave now',
   now: 'Now',
   otherTime: 'Other time',
   today: 'Today',
@@ -38,7 +41,7 @@ export const en = {
   saveWithReturn: 'Save and create the return',
   chooseReturn: 'Now choose the return journey. You can change the time.',
   journeySaved: 'Journey saved on this device.',
-  favorites: 'Saved journeys',
+  favorites: 'Your journeys',
   openFavorite: 'Find journeys for {name}',
   editFavorite: 'Edit {name}',
   deleteFavorite: 'Delete {name}',
@@ -72,7 +75,6 @@ export const en = {
     'No direct journey after {time}, and no transfer suggestion arriving within 4 hours. This does not mean there is no route or that a service is cancelled.',
 
   // Journey detail
-  chooseJourney: 'Choose a journey to see its stops and map.',
   platform: 'Platform {platform}',
   platformStop: 'Platform {platform}',
   leavesFrom: 'from {stop}',

@@ -10,9 +10,12 @@ export const de: Record<MessageKey, string> = {
   scheduleUnavailable: 'Es ist kein Fahrplan verfügbar. Er muss aktualisiert werden, bevor du suchen kannst.',
 
   // Search form
+  whereTo: 'Wohin geht’s?',
+  home: 'Start',
   from: 'Von',
   to: 'Nach',
   swap: 'Start und Ziel tauschen',
+  leaveNow: 'Jetzt losfahren',
   now: 'Jetzt',
   otherTime: 'Andere Zeit',
   today: 'Heute',
@@ -40,7 +43,7 @@ export const de: Record<MessageKey, string> = {
   saveWithReturn: 'Speichern und Rückweg anlegen',
   chooseReturn: 'Wähle jetzt den Rückweg. Du kannst die Uhrzeit ändern.',
   journeySaved: 'Strecke auf diesem Gerät gespeichert.',
-  favorites: 'Gespeicherte Strecken',
+  favorites: 'Deine Wege',
   openFavorite: 'Verbindungen für {name} suchen',
   editFavorite: '{name} bearbeiten',
   deleteFavorite: '{name} löschen',
@@ -73,7 +76,6 @@ export const de: Record<MessageKey, string> = {
     'Keine direkte Verbindung nach {time} und kein Vorschlag mit Umstieg, der innerhalb von 4 Stunden ankommt. Das bedeutet weder, dass es keine Verbindung gibt, noch, dass eine Fahrt ausfällt.',
 
   // Journey detail
-  chooseJourney: 'Wähle eine Verbindung, um die Haltestellen und die Karte zu sehen.',
   platform: 'Gleis {platform}',
   platformStop: 'Steig {platform}',
   leavesFrom: 'ab {stop}',

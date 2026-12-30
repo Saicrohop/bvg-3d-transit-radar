@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 import { useI18n } from '../i18n'
 import { JourneyCard } from './JourneyCard'
 import { otherWays, sortDirect, transferSuggestions, type JourneyItem } from './journeyFormat'
@@ -5,7 +7,7 @@ import './planner.css'
 import { otherStopName } from './searchStations'
 import type { JourneySearchResponse, Station, TransferSuggestion } from './types'
 
-export function JourneyList({ response, alternatives = null, origin, now, searchedServiceDate, searchedDepartureAfter, selected, onSelect }: {
+export function JourneyList({ response, alternatives = null, origin, now, searchedServiceDate, searchedDepartureAfter, selected, onSelect, children }: {
   response: JourneySearchResponse
   /** The same search with its other ways, which come later. */
   alternatives?: JourneySearchResponse | null
@@ -18,6 +20,8 @@ export function JourneyList({ response, alternatives = null, origin, now, search
   searchedDepartureAfter: string
   selected: JourneyItem | null
   onSelect(item: JourneyItem): void
+  /** What the card of the selected journey shows below its head. */
+  children?: ReactNode
 }) {
   const { t } = useI18n()
   const direct = sortDirect(response.direct_journeys)
@@ -32,7 +36,9 @@ export function JourneyList({ response, alternatives = null, origin, now, search
         now={now}
         open={selected?.kind === 'transfer' && selected.suggestion === suggestion}
         onClick={() => onSelect(item)}
-      />
+      >
+        {children}
+      </JourneyCard>
     )
   }
 
@@ -86,7 +92,9 @@ export function JourneyList({ response, alternatives = null, origin, now, search
               now={now}
               open={selected?.kind === 'direct' && selected.journey === journey}
               onClick={() => onSelect({ kind: 'direct', journey, searchedServiceDate })}
-            />
+            >
+              {children}
+            </JourneyCard>
           </li>
         ))}
       </ul>

@@ -1,151 +1,246 @@
 /* Colours come from theme.css. */
 .planner { color: var(--ink); background: var(--ground); }
 
-.planner-station,
-.planner-departure { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.planner-label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--soft); }
+/* ---- Text and controls ---- */
+.planner-title,
+.planner-heading,
+.planner-card-headline {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  font-weight: 650;
+  letter-spacing: -.022em;
+}
+.planner-title { margin: 0 0 6px; font-size: clamp(34px, 5vw, 52px); line-height: 1.08; }
+.planner-heading { margin: 8px 2px 0; font-size: 20px; line-height: 1.25; overflow-wrap: anywhere; }
+.planner-message { margin: 0; font-size: 15px; line-height: 1.5; color: var(--soft); }
+.planner-label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--soft); }
 
-/* Borders of controls use --soft: --rule does not reach 3:1 against the background. */
+.planner-choice,
+.planner-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--inset);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+.planner-submit { min-height: 48px; padding: 0 20px; background: var(--action); color: var(--action-ink); font-size: 16px; }
+.planner-choice[aria-pressed='true'],
+.planner-choice[aria-checked='true'] { background: var(--action); color: var(--action-ink); font-weight: 700; }
+.planner .icon { flex: none; }
+
+/* The borders of fields use --soft: --rule does not reach 3:1 against the background. */
 .planner-input,
-.planner-select,
-.planner-choice {
+.planner-select {
   min-height: 44px;
   border: 1px solid var(--soft);
-  border-radius: 8px;
+  border-radius: 13px;
   background: var(--panel);
   color: var(--ink);
   font-size: 16px;
 }
-.planner-input { box-sizing: border-box; width: 100%; padding: 0 12px; text-overflow: ellipsis; }
+.planner-input { width: 100%; padding: 0 12px; text-overflow: ellipsis; }
 .planner-input::placeholder { color: var(--soft); opacity: 1; }
+.planner-select { min-width: 88px; padding: 0 12px; }
+.planner-time { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.planner-combobox { position: relative; }
+/* Instead of the site's half-transparent style, which would take the text below 4.5:1. */
+.planner button:disabled { border: 1px dashed var(--soft); background: var(--inset); color: var(--soft); opacity: 1; }
+
+/* Square for the U-Bahn, round for the S-Bahn, as on the signs. */
+.planner-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.planner-chip { min-width: 34px; padding: 3px 7px; border-radius: 5px; font-size: 13px; font-weight: 700; line-height: 1.3; text-align: center; }
+.planner-chip[data-shape='round'] { border-radius: 999px; }
+.planner-chip-more { background: var(--inset); color: var(--ink); }
+
+/* Read by a screen reader, not shown. */
+.planner-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- Screens ---- */
+/* The page itself does not scroll: the planner is as high as what the header leaves. */
+.planner-view { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.planner-side { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.planner-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(28px, 8vh, 88px) 20px 40px; }
+/* One column of a grid, so that no child is squeezed and long words cannot widen it. */
+.planner-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; max-width: 860px; margin: 0 auto; }
+.planner-footer { padding: 10px 16px 12px; border-top: 1px solid var(--rule); background: var(--panel); }
+.planner-footer p { max-width: 860px; margin: 0 auto; font-size: 14px; line-height: 1.4; color: var(--soft); }
+
+/* The rows are bounded, so the panel scrolls on its own and the map fills its cell. */
+.planner-view[data-screen='results'] {
+  display: grid;
+  grid-template-columns: minmax(360px, 430px) 1fr;
+  grid-template-rows: minmax(0, 1fr);
+}
+.planner-view[data-screen='results'] .planner-side { border-right: 1px solid var(--rule); }
+.planner-view[data-screen='results'] .planner-scroll { padding: 12px 16px 24px; }
+.planner-view[data-screen='results'] .planner-column { gap: 12px; }
+.planner-home {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  min-height: 44px;
+  margin-left: -8px;
+  padding: 0 12px 0 8px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 600;
+}
+.planner-home:hover { background: var(--inset); }
+
+/* ---- Form ---- */
+.planner-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.planner-route { position: relative; border-radius: 16px; background: var(--panel); box-shadow: var(--lift); }
+/* Name of the field, station and star in one row; its lines below. The right side is for the swap button. */
+.planner-station {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 44px;
+  align-items: center;
+  min-height: 56px;
+  padding: 4px 58px 4px 16px;
+}
+.planner-station + .planner-station::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 60px;
+  left: 56px;
+  height: 1px;
+  background: var(--rule);
+}
+.planner-route .planner-input { min-height: 48px; padding: 0 4px; border: 0; border-radius: 8px; background: transparent; font-size: 17px; font-weight: 600; }
+.planner-route .planner-input::placeholder { font-weight: 400; }
+.planner-station-chosen { display: contents; }
+.planner-station-chosen > span { grid-row: 2; grid-column: 2 / 4; padding: 0 4px 8px; }
+/* The journeys below show their lines, and the room is for them. */
+.planner-view[data-screen='results'] .planner-station-chosen > span { display: none; }
+.planner-star { grid-row: 1; grid-column: 3; width: 44px; padding: 0; background: transparent; color: var(--soft); }
+.planner-star[aria-pressed='true'] { background: transparent; color: var(--action); }
+.planner-swap {
+  position: absolute;
+  top: calc(50% - 22px);
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--inset);
+  color: var(--action);
+}
+
+/* The stations open below their row and as wide as the form. */
 .planner-popup {
   position: absolute;
   z-index: 20;
   top: calc(100% + 4px);
   right: 0;
   left: 0;
-  max-height: min(360px, 50dvh);
+  max-height: min(360px, 45dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--soft);
-  border-radius: 8px;
+  border-radius: 16px;
   background: var(--panel);
-  box-shadow: 0 12px 30px #0003;
+  box-shadow: 0 0 0 1px var(--rule), 0 16px 40px #0003;
 }
 /* Closed, the popup is empty; it stays rendered so the status region is announced. */
-.planner-popup:not([data-open]) { border: 0; box-shadow: none; }
-.planner-options { margin: 0; padding: 4px; list-style: none; }
+.planner-popup:not([data-open]) { box-shadow: none; }
+.planner-options { margin: 0; padding: 6px; list-style: none; }
 .planner-option {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  min-height: 44px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 52px;
   padding: 6px 10px;
   border: 2px solid transparent;
-  border-radius: 6px;
+  border-radius: 11px;
   cursor: pointer;
 }
-.planner-option:hover { background: var(--action-soft); }
+.planner-option:hover { background: var(--inset); }
 .planner-option[aria-selected='true'] { border-color: var(--action); background: var(--action-soft); }
-.planner-option-name { overflow-wrap: anywhere; font-size: 15px; }
-.planner-popup-status { margin: 0; padding: 12px; font-size: 14px; color: var(--soft); }
+.planner-option-name { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; font-size: 16px; font-weight: 600; }
+.planner-option-name .icon { margin-right: 4px; vertical-align: -.25em; }
+.planner-popup-status { margin: 0; padding: 14px; font-size: 15px; color: var(--soft); }
 .planner-popup-status:empty { padding: 0; }
 
-.planner-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.planner-chip { min-width: 28px; padding: 2px 6px; border-radius: 5px; font-size: 12px; font-weight: 700; text-align: center; }
-/* Square for the U-Bahn, round for the S-Bahn, as on the signs. */
-.planner-chip[data-shape='round'] { border-radius: 999px; }
-.planner-chip-more { background: var(--inset); color: var(--ink); }
-
-.planner-kinds,
-.planner-time { display: flex; flex-wrap: wrap; gap: 8px; }
+.planner-form-row { position: relative; display: flex; flex-wrap: wrap; gap: 10px; }
+.planner-when { min-height: 48px; padding: 0 14px; font-size: 16px; white-space: nowrap; }
+/* Placed against the row, whose first item is the button of 48px: so it is as wide as it may be. */
+.planner-when-choice {
+  position: absolute;
+  z-index: 20;
+  top: 56px;
+  left: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  width: min(340px, 100%);
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--rule), 0 16px 40px #0003;
+}
+.planner-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border-radius: 13px; background: var(--inset); }
+.planner-kinds .planner-choice { padding: 0 8px; border-radius: 10px; background: transparent; }
+.planner-kinds .planner-choice[aria-pressed='true'] { background: var(--action); }
 /* Padding keeps the focus outline inside the scrolling strip. */
-.planner-days { display: flex; gap: 8px; min-width: 0; overflow-x: auto; padding: 5px; }
-.planner-choice { flex: 0 0 auto; min-width: 64px; padding: 0 16px; white-space: nowrap; }
-.planner-choice[aria-pressed='true'],
-.planner-choice[aria-checked='true'] { border-color: var(--action); background: var(--action); color: var(--action-ink); font-weight: 700; }
-.planner-select { min-width: 88px; padding: 0 12px; }
-.planner-option-name .icon { margin-right: 4px; vertical-align: -0.25em; }
-.planner-station-chosen { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.planner-star { display: grid; place-items: center; min-width: 44px; padding: 0; }
+.planner-days { display: flex; gap: 6px; overflow-x: auto; margin: 0 -5px; padding: 5px; }
+.planner-days .planner-choice { flex: none; min-height: 52px; padding: 0 14px; border-radius: 11px; font-size: 14px; white-space: nowrap; }
+.planner-when-choice .planner-label { flex: 1; }
 
-/* Instead of the site's half-transparent style, which would take the text below 4.5:1. */
-.planner button:disabled { border: 1px dashed var(--soft); background: var(--inset); color: var(--soft); opacity: 1; }
+/* On the results and on a phone the two buttons fill the row, in one line or two. */
+.planner-view[data-screen='results'] :is(.planner-departure, .planner-when, .planner-submit) { flex: 1 1 auto; }
+.planner-view[data-screen='results'] .planner-departure { display: flex; }
 
-.planner-input:focus-visible,
-.planner-select:focus-visible,
-.planner-choice:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
-
-/* The site body does not scroll on desktop, so the planner scrolls inside its parent. */
-.planner-view { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.planner-columns { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; }
-.planner-column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.planner-column > * { flex-shrink: 0; }
-.planner-detail { margin-top: 24px; }
-@media (min-width: 900px) {
-  .planner-columns {
-    display: grid;
-    /* The form needs no more room than this; the stops and the map take the rest. */
-    grid-template-columns: minmax(340px, 440px) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    gap: 24px;
-    overflow: hidden;
-    padding: 16px 24px;
-  }
-  /* Each column scrolls on its own, so the detail stays beside a long list. */
-  .planner-column { overflow-y: auto; padding: 4px; }
-  .planner-detail { margin-top: 0; }
-}
-
-.planner-form { display: flex; flex-direction: column; gap: 16px; }
-.planner-route { display: flex; align-items: center; gap: 8px; }
-.planner-route-fields { display: flex; flex: 1; flex-direction: column; gap: 8px; min-width: 0; }
-.planner-swap { display: grid; place-items: center; min-width: 48px; min-height: 48px; padding: 0; }
-.planner-submit {
-  min-height: 48px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--action);
-  color: var(--action-ink);
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.planner-message { margin: 0; font-size: 14px; line-height: 1.5; color: var(--soft); }
+/* ---- Outcome ---- */
+/* Flex, not grid: a negative margin takes back the gap only here. */
+.planner-outcome { display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 8px; }
 .planner-progress,
 .planner-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.planner-problem p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink); }
-/* The status region stays rendered to be announced; without text it takes no room. */
-.planner-progress:has(.planner-message:empty) { margin-top: -16px; }
+.planner-problem p { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink); }
+/* Status regions stay rendered to be announced; without text they take no room. */
+.planner-outcome > .planner-return-hint:empty,
+.planner-progress:has(.planner-message:empty) { margin-bottom: -12px; }
 
-.planner-results { display: flex; flex-direction: column; gap: 8px; }
-.planner-heading { margin: 8px 0 0; font-size: 15px; }
-.planner-cards { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-/* No border: the lift sets a card apart, and the outline marks the open one. */
+.planner-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.planner-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
+
+/* ---- Journey ---- */
+/* No border: the lift sets a journey apart, and the outline marks the open one. */
+.planner-journey { border-radius: 18px; background: var(--panel); box-shadow: var(--lift); }
+.planner-journey[data-open] { outline: 2px solid var(--action); }
+/* Departed: recessed, with muted text below. Transparency would lose contrast. */
+.planner-journey:has(> .planner-card-departed) { background: var(--inset); box-shadow: none; }
 .planner-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
   width: 100%;
-  min-height: 56px;
-  padding: 14px 16px;
+  padding: 16px;
   border: 0;
   border-radius: 18px;
-  background: var(--panel);
-  box-shadow: var(--lift);
+  background: transparent;
   color: var(--ink);
   text-align: left;
+  scroll-margin: 8px;
 }
-.planner-card[aria-pressed='true'] { outline: 2px solid var(--action); outline-offset: -2px; }
-/* Dimmed with a muted colour on a recessed card: transparency would lose contrast. */
-.planner-card-departed { background: var(--inset); box-shadow: none; color: var(--soft); }
+.planner-card-departed { color: var(--soft); }
 .planner-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
-.planner-card-headline { font-size: 24px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.planner-card-times { font-size: 15px; font-variant-numeric: tabular-nums; }
-.planner-card-facts { overflow-wrap: anywhere; font-size: 14px; color: var(--soft); }
+.planner-card-headline { font-size: 24px; line-height: 1.1; }
+.planner-card-times { font-size: 17px; font-weight: 600; }
+.planner-card-facts { overflow-wrap: anywhere; font-size: 15px; color: var(--soft); }
 
 /* The widths are the times of the parts (flex, set by JourneyRibbon). */
 .planner-ribbon { display: flex; align-items: center; gap: 3px; height: 28px; }
@@ -153,7 +248,6 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  box-sizing: border-box;
   min-width: 38px;
   height: 28px;
   padding: 0 4px;
@@ -170,98 +264,137 @@
 .planner-ribbon-walk { height: 6px; background: radial-gradient(circle at 3px 3px, var(--soft) 2.4px, transparent 2.8px) 0 0 / 9px 6px repeat-x; }
 .planner-ribbon-wait { height: 2px; border-radius: 2px; background: var(--rule); }
 
-.planner-journey-stops,
-.planner-timeline,
-.planner-leg { display: flex; flex-direction: column; gap: 8px; }
-.planner-leg-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; overflow-wrap: anywhere; font-size: 15px; }
-.planner-stops { margin: 0; padding: 0 0 0 10px; border-left: 3px solid; list-style: none; }
-.planner-stops .planner-stops { padding: 0; border: 0; }
-.planner-stops-between summary { min-height: 44px; align-content: center; cursor: pointer; font-size: 14px; color: var(--soft); }
-.planner-stop { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 14px; color: var(--soft); }
-.planner-stop-end { font-weight: 700; color: var(--ink); }
-.planner-stop-time { flex: 0 0 4.5em; font-variant-numeric: tabular-nums; }
-.planner-stop-dot { flex: 0 0 12px; height: 12px; border: 2px solid; border-radius: 50%; }
-.planner-stop-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
-.planner-stop-platform { font-size: 12px; font-weight: 400; color: var(--soft); }
-.planner-transfer { padding: 10px 12px; border-radius: 10px; background: var(--panel); font-size: 13px; color: var(--soft); }
-.planner-transfer p,
-.planner-missed { margin: 0; }
-.planner-missed { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
-.planner-transfer .planner-missed-connection { margin-top: 4px; color: var(--ink); overflow-wrap: anywhere; }
-.planner-transfer p:first-child { font-size: 14px; font-weight: 700; color: var(--ink); }
+.planner-journey-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 16px 16px; }
 
-.planner-journey { display: flex; flex-direction: column; gap: 12px; }
-.planner-journey > * { flex-shrink: 0; }
-.planner-journey-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
-/* The form to save a journey takes the whole row; "Hide map" goes below it. */
-.planner-journey-actions > .planner-save-area:has(form) { flex-basis: 100%; }
-/* Without buttons the row takes no room above the detail. */
-.planner-journey-actions:not(:has(button)) { margin-bottom: -12px; }
-/* MapLibre follows the size of its container, which therefore needs an explicit height. */
-.planner-map { height: 280px; overflow: hidden; border-radius: 10px; background: var(--panel); }
-@media (min-width: 900px) { .planner-map { height: 360px; } }
-/* On a wide screen the map fills the right side, from the top, while the stops scroll. */
-@media (min-width: 1300px) {
-  .planner-journey:has(.planner-map) {
-    display: grid;
-    grid-template: auto 1fr / minmax(300px, 400px) minmax(0, 1fr);
-    align-items: start;
-    gap: 12px 24px;
-  }
-  .planner-journey:has(.planner-map) > .planner-journey-actions { grid-area: 1 / 1; }
-  .planner-journey:has(.planner-map) > .planner-journey-stops { grid-area: 2 / 1; }
-  .planner-journey > .planner-map { position: sticky; top: 0; grid-area: 1 / 2 / span 2; height: min(75dvh, 900px); }
+/* Time, rail and name in three columns (48, 14 and the rest, 12 apart); the rail is 64px from the left. */
+.planner-timeline { padding-top: 14px; border-top: 1px solid var(--rule); }
+.planner-stops { margin: 0; padding: 0; list-style: none; }
+.planner-stops > li { position: relative; padding-bottom: 16px; }
+.planner-stops > li:last-child { padding-bottom: 0; }
+.planner-stop { display: grid; grid-template-columns: 48px 14px minmax(0, 1fr); column-gap: 12px; }
+.planner-stops > li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: 11px;
+  bottom: -11px;
+  left: 64px;
+  width: 6px;
+  border-radius: 3px;
+  background: var(--rail);
 }
+.planner-stop-time { font-size: 15px; font-weight: 600; line-height: 22px; }
+.planner-stop-dot { position: relative; width: 14px; height: 14px; margin-top: 4px; border: 4px solid var(--rail); border-radius: 50%; background: var(--panel); }
+.planner-stop-text { min-width: 0; overflow-wrap: anywhere; line-height: 22px; }
+.planner-stop-name { font-weight: 600; }
+.planner-stop-platform { display: block; font-size: 15px; color: var(--soft); }
+.planner-leg-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0; font-size: 15px; font-weight: 400; }
+.planner-stops-more { padding-left: 86px; }
+.planner-stops > .planner-stops-more { margin-top: -10px; }
+.planner-stops-between summary { width: max-content; max-width: 100%; min-height: 44px; align-content: center; font-size: 15px; color: var(--action); }
+/* The stops on the way are a plain list, without a rail of their own. */
+.planner-stops-between .planner-stop { grid-template-columns: 48px minmax(0, 1fr); padding: 3px 0; font-size: 15px; color: var(--soft); }
+.planner-stops-between .planner-stop::before,
+.planner-stops-between .planner-stop-dot { display: none; }
+.planner-stops-between :is(.planner-stop-time, .planner-stop-name) { font-weight: 400; }
+
+.planner-transfer { position: relative; padding: 12px 0 16px 86px; font-size: 15px; color: var(--soft); }
+.planner-transfer::before {
+  content: '';
+  position: absolute;
+  top: 14px;
+  bottom: 6px;
+  left: 64px;
+  width: 6px;
+  background: radial-gradient(circle at 3px 3px, var(--soft) 2.4px, transparent 2.8px) 0 0 / 6px 10px repeat-y;
+}
+.planner-transfer p { margin: 0; overflow-wrap: anywhere; }
+.planner-transfer p:first-child { font-size: 16px; font-weight: 600; color: var(--ink); }
+.planner-missed,
+.planner-transfer .planner-missed-connection {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--action-soft);
+  color: var(--ink);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.planner-transfer .planner-missed-connection { margin-top: 8px; }
+
+/* ---- Map ---- */
+/* Isolated: the controls of the map stay below the sheet. */
+.planner-map-pane { position: relative; isolation: isolate; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
+/* MapLibre follows the size of its container, which therefore needs an explicit height. */
+.planner-map { width: 100%; height: 100%; overflow: hidden; background: var(--inset); }
+.planner-map-pane > .planner-message { place-self: center; max-width: 420px; padding: 64px 24px 24px; text-align: center; }
+.planner-map-toggle { position: absolute; z-index: 1; top: 12px; right: 12px; background: var(--panel); box-shadow: 0 0 0 1px var(--rule), 0 4px 14px #0003; }
 /* The attribution box is light; the planner's light text would disappear on it. */
 .planner-map .maplibregl-ctrl-attrib { background: #fffc; color: #1a1a1a; font-size: 12px; }
 /* Inset rings: the map clips outlines drawn outside it. Dark on the light attribution box. */
 .planner-map .maplibregl-canvas:focus-visible { outline: 2px solid #e7ff49; outline-offset: -2px; }
 .planner-map .maplibregl-ctrl-attrib a:focus-visible { outline: 2px solid #1a1a1a; outline-offset: -2px; }
 
+/* ---- Saving and saved journeys ---- */
 .planner-save-area,
 .planner-save,
 .planner-save-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.planner-save-area > .planner-choice { align-self: flex-start; }
-.planner-save { gap: 12px; padding: 12px; border: 1px solid var(--rule); border-radius: 10px; }
-.planner-save-route { margin: 0; overflow-wrap: anywhere; font-size: 15px; font-weight: 700; }
-.planner-save-lines { margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--soft); }
+.planner-save { gap: 12px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.planner-save-area > .planner-choice { min-height: 48px; }
+.planner-save-route { margin: 0; overflow-wrap: anywhere; font-weight: 600; }
+.planner-save-lines { margin: 0; padding: 0; list-style: none; font-size: 15px; color: var(--soft); }
 .planner-weekdays,
 .planner-save-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .planner-weekday { min-width: 48px; padding: 0 8px; }
-.planner-save-actions button { min-height: 44px; white-space: normal; }
-.planner-save-actions .planner-submit { padding: 0 24px; }
-/* Status regions stay rendered to be announced; without text they take no room. */
 .planner-save-status:empty { margin-top: -8px; }
-.planner-outcome { display: flex; flex-direction: column; gap: 16px; }
-.planner-outcome > .planner-return-hint:empty { margin-bottom: -16px; }
+.planner-save > .planner-save-status:empty { margin-top: -12px; }
 
-.planner-favorites,
-.planner-favorite,
-.planner-favorite-confirm { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.planner-favorites .planner-heading { margin: 0; }
-.planner-favorites .planner-cards > li { min-width: 0; }
-.planner-favorite { position: relative; padding: 12px; border: 1px solid var(--rule); border-radius: 10px; }
+.planner-favorites { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.planner-favorites .planner-heading { margin: 20px 0 0; font-size: 22px; }
+.planner-favorite-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.planner-favorite-cards > li { min-width: 0; }
+/* The form needs the room of the whole row. */
+.planner-favorite-cards > li:has(form) { grid-column: 1 / -1; }
+.planner-favorite { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; height: 100%; padding: 18px; border-radius: 20px; background: var(--panel); box-shadow: var(--lift); }
 .planner-favorite h3,
-.planner-favorite p { margin: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
-.planner-favorite h3 { font-size: 15px; }
+.planner-favorite p { margin: 0; overflow-wrap: anywhere; font-size: 15px; line-height: 1.4; }
+/* Beside the two icons, which are drawn above the button that covers the card. */
+.planner-favorite h3 { padding-right: 88px; font-size: 16px; font-weight: 600; }
+.planner-favorite > p { color: var(--soft); }
 .planner-favorite .planner-chips { margin: 0; padding: 0; list-style: none; }
-/* Names make the buttons long, so their text may wrap. */
-.planner-favorite .planner-choice { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-/* Read by a screen reader, not shown. */
-.planner-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.planner-favorite-open { position: absolute; inset: 0; padding: 0; border: 0; border-radius: 20px; background: transparent; }
+.planner-favorite:has(> .planner-favorite-open:enabled:hover) { box-shadow: 0 0 0 2px var(--rule); }
+/* It has no text and covers the card, so it does not take the look of other disabled buttons. */
+.planner .planner-favorite-open:disabled { border: 0; background: transparent; }
+.planner-favorite-actions { position: absolute; top: 6px; right: 6px; display: flex; }
+.planner-icon-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 13px; background: transparent; color: var(--soft); }
+.planner-icon-button:hover { background: var(--inset); color: var(--ink); }
+.planner-favorite-confirm { display: grid; gap: 8px; }
 
-.planner-footer { padding: 8px 16px 12px; border-top: 1px solid var(--rule); }
-.planner-footer p { margin: 0; font-size: 14px; }
-.planner-footer .planner-footer-date { font-size: 12px; color: var(--soft); }
-
-.planner-card:focus-visible,
-.planner-stops-between summary:focus-visible,
-.planner-submit:focus-visible,
-.planner-detail:focus-visible,
-.planner-return-hint:focus-visible,
-.planner-outcome:focus-visible,
-.planner-favorites h2:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+/* ---- Focus ---- */
+.planner :is(button, input, select, summary, h2, .planner-outcome, .planner-return-hint):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+/* Inside a box of its own, so the ring stays within it. */
+.planner-route .planner-input:focus-visible { outline-offset: -2px; }
 /* The open card already has an outline, so its focus adds a second ring inside. */
-.planner-card[aria-pressed='true']:focus-visible { outline-offset: 2px; box-shadow: inset 0 0 0 2px var(--action); }
+.planner-card[aria-expanded='true']:focus-visible { outline-offset: -6px; }
 /* Inset: the planner reaches the edges of the page. */
 .planner-view:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+
+/* ---- Phone: the map above, the panel as a sheet over its lower edge ---- */
+@media (max-width: 859px) {
+  /* Here the whole screen scrolls, so the map does not take the room of the journeys for good. */
+  .planner-view[data-screen='results'] { display: flex; overflow-y: auto; scroll-padding-bottom: 100px; }
+  .planner-view[data-screen='results'] .planner-side { position: relative; z-index: 1; flex: 1 0 auto; border-right: 0; background: var(--ground); }
+  .planner-view[data-screen='results'] .planner-scroll { flex: 1 0 auto; overflow: visible; }
+  /* Above the open lists too: the notice is never covered. */
+  .planner-view[data-screen='results'] .planner-footer { position: sticky; z-index: 30; bottom: 0; }
+
+  .planner-map-pane { order: -1; flex: none; height: 36vh; height: 36dvh; min-height: 160px; }
+  .planner-map-pane[data-hidden] { height: auto; min-height: 0; padding: 12px 16px 0; }
+  .planner-map-pane[data-hidden] .planner-map-toggle { position: static; justify-self: end; }
+  .planner-view:has(> .planner-map-pane:not([data-hidden])) .planner-side { margin-top: -18px; border-radius: 20px 20px 0 0; }
+  /* Above the edge of the sheet. */
+  .planner-map .maplibregl-ctrl-bottom-right { bottom: 18px; }
+
+  .planner-departure { display: flex; }
+  :is(.planner-departure, .planner-when, .planner-submit) { flex: 1 1 auto; }
+}

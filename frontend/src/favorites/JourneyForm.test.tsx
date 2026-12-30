@@ -23,7 +23,7 @@ function setup({ draft = DRAFT, allowReturn = true, locale = 'en' as Locale } = 
   const onCancel = vi.fn()
   render(
     <I18nProvider locale={locale}>
-      <JourneyForm label="Save journey" draft={draft} allowReturn={allowReturn} onSave={onSave} onCancel={onCancel} />
+      <JourneyForm label="Save journey" draft={draft} names={['Nollendorfplatz', 'Alexanderplatz']} allowReturn={allowReturn} onSave={onSave} onCancel={onCancel} />
     </I18nProvider>,
   )
   return { onSave, onCancel }
@@ -52,6 +52,15 @@ describe('JourneyForm', () => {
     expect(dayButtons().map((day) => day.getAttribute('aria-label')))
       .toEqual(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'])
     expect(pressed()).toEqual([true, true, true, true, true, false, false])
+  })
+
+  it('shows the destination of a line short and saves it as it was', () => {
+    const lines = [{ ...DRAFT.lines[0], headsign: 'S+U Pankow (Berlin)' }]
+    const { onSave } = setup({ draft: { ...DRAFT, lines } })
+
+    expect(screen.getByRole('listitem').textContent).toBe('U2 → Pankow')
+    click('Save')
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ lines }), false)
   })
 
   it.each([

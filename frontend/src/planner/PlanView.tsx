@@ -215,7 +215,7 @@ export function PlanView({ client, stations, active, ref }: {
   const chosenSource = selected && (selected.kind === 'direct' ? selected.journey : selected.suggestion)
   let draft: JourneyDraft | null = null
   if (selected && origin && destination) {
-    draft = draftOf(selected, origin, destination)
+    draft = draftOf(selected, origin, destination, listed)
     if (returning && result) {
       draft = {
         ...draft,
@@ -408,6 +408,7 @@ export function PlanView({ client, stations, active, ref }: {
             <SaveJourney
               source={chosenSource}
               draft={draft}
+              stations={listed}
               allowReturn={returning === null}
               onSave={saveJourney}
             />

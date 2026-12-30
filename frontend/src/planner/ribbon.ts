@@ -16,7 +16,8 @@ export function ribbonOf(item: JourneyItem): RibbonPart[] {
   return legs.flatMap((leg, index) => {
     const ride: RibbonPart = {
       kind: 'ride',
-      seconds: seconds(leg.stops[0].time, leg.stops.at(-1)!.time),
+      // An arrival written without its day would run backwards.
+      seconds: Math.max(0, seconds(leg.stops[0].time, leg.stops.at(-1)!.time)),
       mode: leg.mode,
       shortName: leg.lineName,
       color: leg.color,

@@ -51,7 +51,7 @@ export function StopTimeline({ item }: { item: JourneyItem }) {
             )}
             <h2 className="planner-leg-header">
               <LineChip name={line} mode={leg.mode} color={leg.color} />
-              {leg.headsign && <>{' '}<span>{`→ ${leg.headsign}`}</span></>}
+              {leg.headsign && <>{' '}<span>{`→ ${shortStopName(leg.headsign)}`}</span></>}
             </h2>
             <ol className="planner-stops" style={{ borderColor: rail }}>
               {row(leg.stops[0], true)}
@@ -59,7 +59,7 @@ export function StopTimeline({ item }: { item: JourneyItem }) {
                 <li>
                   <details className="planner-stops-between">
                     <summary>{countText(t, locale, 'stopsOnTheWay', between.length)}</summary>
-                    <ol>{between.map((stop) => row(stop, false))}</ol>
+                    <ol className="planner-stops">{between.map((stop) => row(stop, false))}</ol>
                   </details>
                 </li>
               )}

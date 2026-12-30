@@ -3,6 +3,7 @@
 import { addDays, berlinNow, gtfsTimeToEpochMs } from '../planner/berlinTime'
 import type { JourneyItem } from '../planner/journeyFormat'
 import type { ScheduledJourney, ScheduledLeg, Station, TransitMode } from '../planner/types'
+import { shownPair } from '../planner/stopName'
 
 export const FAVORITES_KEY = 'berlin-pulse-favorites'
 
@@ -124,15 +125,18 @@ function weekdayOf(date: string): number {
 }
 
 /** What the save form starts with for a chosen journey. */
-export function draftOf(item: JourneyItem, origin: Station, destination: Station): JourneyDraft {
+export function draftOf(
+  item: JourneyItem, origin: Station, destination: Station, stations: Station[] | null = null,
+): JourneyDraft {
   // Time and weekday of the real departure.
   const departure = departureOf(item)
   const weekday = weekdayOf(departure.serviceDate)
-  const short = (name: string) => name.replace(/ \(Berlin\)$/, '')
+  const from = { stationId: origin.station_id, name: origin.name }
+  const to = { stationId: destination.station_id, name: destination.name }
   return {
-    name: `${short(origin.name)}${SEPARATOR}${short(destination.name)}`,
-    origin: { stationId: origin.station_id, name: origin.name },
-    destination: { stationId: destination.station_id, name: destination.name },
+    name: shownPair(from, to, stations).join(SEPARATOR),
+    origin: from,
+    destination: to,
     lines: item.kind === 'direct' ? [lineOf(item.journey)] : item.suggestion.legs.map(lineOf),
     time: departure.time,
     days: weekday <= 5 ? [...WORKDAYS] : [weekday],

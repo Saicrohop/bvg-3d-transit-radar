@@ -649,7 +649,7 @@ describe('PlanView: saving a journey', () => {
   const HINT = 'Now choose the return journey. You can change the time.'
   const SAVED = 'Journey saved on this device.'
   const NOT_SAVED = 'This could not be saved on this device.'
-  const SUGGESTED = 'U Nollendorfplatz → S+U Alexanderplatz Bhf'
+  const SUGGESTED = 'Nollendorfplatz → Alexanderplatz'
   const WITH_RETURN = 'Save and create the return'
 
   const journey = directJourneyFixture.direct_journeys[0]
@@ -851,7 +851,7 @@ describe('PlanView: saving a journey', () => {
     choose()
     click('Save journey')
 
-    expect(nameField().value).toBe('S+U Alexanderplatz Bhf → U Nollendorfplatz')
+    expect(nameField().value).toBe('Alexanderplatz → Nollendorfplatz')
   })
 
   it('stays in the return when the time changes or the form is cancelled', async () => {
@@ -1137,11 +1137,26 @@ describe('PlanView: saved journeys', () => {
     expect(screen.getByRole('alert')).not.toBe(first)
   })
 
+  it('keeps the full names in the form of two stations that would look the same', async () => {
+    const [from, to] = [station('de:s-buch', 'S Buch (Berlin)'), station('de:buch', 'Buch')]
+    setup({ stations: { list: { ...stationList(), stations: [from, to] } } })
+    // Typed text finds both, so each is picked in the list.
+    for (const [field, name] of [['From', from.name], ['To', to.name]]) {
+      fireEvent.click(screen.getByRole('combobox', { name: field }))
+      fireEvent.click(screen.getByRole('option', { name: `${name}, U2` }))
+    }
+    await search()
+    click('Save journey')
+
+    expect(screen.getByText('S Buch (Berlin) → Buch')).toBeTruthy()
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('S Buch (Berlin) → Buch')
+  })
+
   const LONG_ORIGIN = station('de:long-a', 'S+U Aaaaaaaaaa Bbbbbbbbbb Strasse (Berlin)')
-  const LONG_DESTINATION = station('de:long-b', 'S+U Cccccccccc Dddddddddd Platz (Berlin)')
+  const LONG_DESTINATION = station('de:long-b', 'S+U Cccccccccc Dddddddddd Eeeeeeeeee Platz (Berlin)')
 
   it.each([
-    ['kept', undefined, 'S+U Cccccccccc Dddddddddd Platz → S+U Aaaaaaaaaa Bbbbbbbbbb '],
+    ['kept', undefined, 'Cccccccccc Dddddddddd Eeeeeeeeee Platz → Aaaaaaaaaa Bbbbbbbb'],
     ['replaced', 'Casa → Trabalho', 'Trabalho → Casa'],
   ])('names the return of a journey whose cut suggestion was %s', async (_, typed, expected) => {
     setup({ stations: { list: { ...stationList(), stations: [LONG_ORIGIN, LONG_DESTINATION] } } })

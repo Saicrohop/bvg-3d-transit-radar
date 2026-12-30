@@ -56,9 +56,9 @@ const parseJourneys = (...journeys: unknown[]) =>
   parseFavorites(JSON.stringify({ version: 1, nextId: 1, journeys, stations: [] })).journeys
 
 describe('draftOf', () => {
-  it('names the journey without the city and keeps the stations as they are', () => {
+  it('names the journey with the shown names and keeps the stations as they are', () => {
     expect(draftOf(directItem, origin, destination)).toEqual({
-      name: 'U Nollendorfplatz → S+U Alexanderplatz Bhf',
+      name: 'Nollendorfplatz → Alexanderplatz',
       origin: { stationId: origin.station_id, name: origin.name },
       destination: { stationId: destination.station_id, name: destination.name },
       lines: [

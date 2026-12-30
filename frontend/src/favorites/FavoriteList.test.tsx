@@ -85,6 +85,22 @@ describe('FavoriteList', () => {
     expect(container.innerHTML).toBe('')
   })
 
+  it.each([
+    ['with the station list', [station('de:s-buch', 'S Buch (Berlin)'), station('de:buch', 'Buch')]],
+    ['before the list arrives', null],
+  ])('keeps the full names of two stations that would look the same, %s', (_, stations) => {
+    const journey = {
+      ...WORK,
+      origin: { stationId: 'de:s-buch', name: 'S Buch (Berlin)' },
+      destination: { stationId: 'de:buch', name: 'Buch' },
+    }
+    setup({ journeys: [journey], stations })
+
+    expect(screen.getByText('S Buch (Berlin) → Buch')).toBeTruthy()
+    click('Edit Work')
+    expect(screen.getByRole('form').textContent).toContain('S Buch (Berlin) → Buch')
+  })
+
   it('shows each journey in saved order with stations, lines, time and days', () => {
     setup({ journeys: [HOME, WORK] })
 

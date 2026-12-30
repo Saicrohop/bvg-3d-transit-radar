@@ -32,6 +32,12 @@ describe('ribbonOf', () => {
     expect(ribbonOf(item).map((part) => part.kind)).toEqual(['ride', 'ride'])
   })
 
+  // A negative share would make the style of the part invalid.
+  it('gives a ride whose arrival is written without its day no time', () => {
+    const item = u2S25Item({}, {}, { departure_time: '23:50:00', arrival_time: '00:10:00' })
+    expect(ribbonOf(item)[0]).toMatchObject({ kind: 'ride', seconds: 0 })
+  })
+
   it('counts the gap across midnight', () => {
     const item = u2S25Item(
       { pathway_traversal_seconds: null },

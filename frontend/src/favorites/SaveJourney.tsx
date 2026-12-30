@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 
 import { useI18n } from '../i18n'
 import '../planner/planner.css'
+import { shownPair } from '../planner/stopName'
+import type { Station } from '../planner/types'
 import type { JourneyDraft } from './favorites'
 import { JourneyForm } from './JourneyForm'
 import { NotSaved } from './NotSaved'
@@ -9,11 +11,13 @@ import { NotSaved } from './NotSaved'
 type View = 'closed' | 'open' | 'failed' | 'saved'
 
 /** The way from a chosen journey to a saved one: a button, then the form in its place. */
-export function SaveJourney({ source, draft, allowReturn, onSave }: {
+export function SaveJourney({ source, draft, stations, allowReturn, onSave }: {
   /** The chosen journey of the results; another one, or none, closes the form. */
   source: object | null
   /** What the form starts with; null without a chosen journey. */
   draft: JourneyDraft | null
+  /** Null until the first station list arrives. */
+  stations: Station[] | null
   allowReturn: boolean
   /** False when the journey could not be saved. */
   onSave(draft: JourneyDraft, withReturn: boolean): boolean
@@ -57,7 +61,14 @@ export function SaveJourney({ source, draft, allowReturn, onSave }: {
         </button>
       )}
       {draft && formShown && (
-        <JourneyForm label={t('saveJourney')} draft={draft} allowReturn={allowReturn} onSave={save} onCancel={cancel} />
+        <JourneyForm
+          label={t('saveJourney')}
+          draft={draft}
+          names={shownPair(draft.origin, draft.destination, stations)}
+          allowReturn={allowReturn}
+          onSave={save}
+          onCancel={cancel}
+        />
       )}
       <NotSaved attempt={view === 'failed' ? state.failures : 0} />
       {/* Always rendered, so that the message is announced. */}

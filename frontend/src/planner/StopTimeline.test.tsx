@@ -33,6 +33,9 @@ describe('StopTimeline', () => {
       [false, '2 stops on the way'],
       [false, '1 stop on the way'],
     ])
+    // The inner list takes the look of the outer one, without the browser's indent.
+    expect(between.map((details) => details.querySelector('ol')?.className))
+      .toEqual(['planner-stops', 'planner-stops'])
     expect([...between[0].querySelectorAll('.planner-stop-name')].map((name) => name.textContent))
       .toEqual(['Bülowstraße', 'Gleisdreieck'])
   })
@@ -41,6 +44,12 @@ describe('StopTimeline', () => {
     const { container } = renderTimeline({ kind: 'direct', journey: directJourneyFixture.direct_journeys[0] })
 
     expect(container.querySelector('details')).toBeNull()
+  })
+
+  it('shows the destination of a line short, like the stops', () => {
+    renderTimeline({ kind: 'direct', journey: directJourneyFixture.direct_journeys[0] })
+
+    expect(screen.getByRole('heading').textContent).toBe('U2 → Alexanderplatz')
   })
 
   it('lists every stop with its scheduled time and platform where there is one', () => {

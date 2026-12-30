@@ -9,10 +9,12 @@ import { NAME_LIMIT, type JourneyDraft } from './favorites'
 import { WEEKDAYS, weekdayName } from './weekdays'
 
 /** Saves a new journey or edits a saved one; storing it is up to the caller. */
-export function JourneyForm({ label, draft, allowReturn, onSave, onCancel }: {
+export function JourneyForm({ label, draft, names, allowReturn, onSave, onCancel }: {
   /** Accessible name of the form. */
   label: string
   draft: JourneyDraft
+  /** The origin and destination as they are shown. */
+  names: [string, string]
   allowReturn: boolean
   onSave(draft: JourneyDraft, withReturn: boolean): void
   onCancel(): void
@@ -43,13 +45,11 @@ export function JourneyForm({ label, draft, allowReturn, onSave, onCancel }: {
 
   return (
     <form className="planner-save" aria-label={label} onSubmit={onSubmit}>
-      <p className="planner-save-route">
-        {`${shortStopName(draft.origin.name)} → ${shortStopName(draft.destination.name)}`}
-      </p>
+      <p className="planner-save-route">{names.join(' → ')}</p>
       <ul className="planner-save-lines">
         {draft.lines.map((line, index) => {
           const lineName = lineLabel(line.shortName, line.mode, t)
-          return <li key={index}>{line.headsign ? `${lineName} → ${line.headsign}` : lineName}</li>
+          return <li key={index}>{line.headsign ? `${lineName} → ${shortStopName(line.headsign)}` : lineName}</li>
         })}
       </ul>
       <label className="planner-label">

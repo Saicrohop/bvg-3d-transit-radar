@@ -53,14 +53,15 @@ function walkMinutes(seconds: number): number {
   return Math.max(1, Math.ceil(seconds / 60))
 }
 
-/** "13 min, 1 change, about 4 min walk, Platform 2"; the walk only when the timetable has one. */
+/** "13 min, 1 change, about 4 min walk, Platform 2"; the walk only when the timetable has all of it. */
 export function journeyFacts(item: JourneyItem, t: Translator, locale: Locale): string {
   const { departure_time, arrival_time } = timesOf(item)
   const { duration_seconds } = item.kind === 'direct' ? item.journey : item.suggestion
   const { legs, transfers } = timelineOf(item)
-  const walks = transfers.flatMap((transfer) => (
-    transfer.pathway_traversal_seconds === null ? [] : [walkMinutes(transfer.pathway_traversal_seconds)]
-  ))
+  // With one walk unknown, a sum of the others would claim less than the walk is.
+  const walks = transfers.every((transfer) => transfer.pathway_traversal_seconds !== null)
+    ? transfers.map((transfer) => walkMinutes(transfer.pathway_traversal_seconds!))
+    : []
   return [
     t('durationMinutes', { minutes: displayedMinutes(departure_time, arrival_time, Math.round(duration_seconds / 60)) }),
     legs.length === 1 ? t('direct') : countText(t, locale, 'changes', legs.length - 1),

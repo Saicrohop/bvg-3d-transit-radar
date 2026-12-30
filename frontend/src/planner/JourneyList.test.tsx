@@ -149,6 +149,23 @@ describe('JourneyList', () => {
     expect(parts.map((part) => part.dataset.shape)).toEqual(['square', undefined, undefined, 'round'])
   })
 
+  // A sum of only the known walks would claim less than the walk is.
+  it.each([
+    ['the only transfer has no walking time', [null]],
+    ['one of two transfers has none', [61, null]],
+  ])('says no minutes on foot when %s', (_, walks) => {
+    const [transfer] = u2S25Item().suggestion.transfers
+    renderList(response({
+      direct_journeys: [],
+      transfer_suggestion: {
+        ...suggestion(['U2', 'U6', 'M10'].slice(0, walks.length + 1)),
+        transfers: walks.map((seconds) => ({ ...transfer, pathway_traversal_seconds: seconds })),
+      },
+    }))
+
+    expect(cards()[0].querySelector('.planner-card-facts')?.textContent).not.toContain('walk')
+  })
+
   it('keeps every line of a long journey in the ribbon', () => {
     renderList(response({ direct_journeys: [], transfer_suggestion: suggestion(['U1', 'U2', 'U3', 'U5', 'M10']) }))
 
@@ -171,7 +188,7 @@ describe('JourneyList', () => {
     ['en', '2 changes, about 3 min walk'],
     ['de', '2 Umstiege, ca. 3 min Fußweg'],
     ['pt', '2 trocas, cerca de 3 min a pé'],
-  ] as const)('sums the known walks of all transfers, each rounded up (%s)', (locale, text) => {
+  ] as const)('sums the walks of all transfers, each rounded up (%s)', (locale, text) => {
     const { transfers } = u2S25Item().suggestion
     renderList(response({
       direct_journeys: [],

@@ -68,12 +68,13 @@ As estações vão apenas ao planejador deste computador, como já acontece ao c
 
 ### 4.2 Resultados
 - A primeira busca troca o início por painel à esquerda e mapa à direita, até as bordas.
-- A troca acontece ao iniciar a busca. Enquanto não há viagem, ou se houver erro, o lado direito
-  fica vazio, sem mapa.
+- A troca acontece ao iniciar a busca. Até a primeira viagem aparecer, o lado direito fica vazio.
+  Depois o mapa permanece o mesmo entre as buscas, sem rota enquanto não há viagem ou se houver erro.
 - Os grupos e títulos de hoje continuam: viagens diretas com uma sugestão com troca, ou as próximas
   com troca quando não há direta. O seletor de estações e o de dia e hora mudam só na aparência.
 - O painel tem um botão "Início", os campos, o horário e as viagens. Mudar um campo limpa as
-  viagens, como hoje, mas não volta ao início.
+  viagens, não volta ao início e busca de novo sozinho: na hora para estações, e meio segundo depois
+  da última mudança para dia e hora. A tela não rola e o foco não sai do campo.
 - **Cartão:** "Sai em 6 min" em destaque, horários, faixa e uma linha com duração, trocas, minutos
   a pé e plataforma. Acima de 60 min, o destaque são os horários. O que já partiu fica apagado e
   diz "partiu (programado)".
@@ -83,7 +84,8 @@ As estações vão apenas ao planejador deste computador, como já acontece ao c
 - **Nomes de estação** aparecem sem "U", "S+U", "Bhf" e "(Berlin)", como na maquete. Ficam inteiros
   quando duas estações teriam o mesmo nome curto e quando dizem de qual outra parada sair.
   (Acrescentado depois da aprovação; a maquete já mostrava assim.)
-- **Ações:** Iniciar viagem, Salvar, Copiar e Calendário. O formulário de salvar não muda de função.
+- **Ações:** Iniciar viagem fica no alto do cartão aberto, antes das paradas; Salvar, Copiar e
+  Calendário ficam no fim. O formulário de salvar não muda de função.
 - **Mais tarde** aumenta o grupo principal: as diretas, se houver; senão, as com troca. Busca a partir
   de um minuto depois da última saída listada e acrescenta ao fim,
   sem repetir viagens nem fechar a escolhida. Sem novidade, diz "Nenhuma viagem mais tarde
@@ -216,7 +218,7 @@ dos ícones e campos técnicos do `.ics` (horários em UTC). O nome do site cont
 ## 11. Construção e verificação (2026-12-30)
 
 **Resultados em CPU** (`frontend/`, mapa simulado):
-- `npm test`: 1432 testes em 74 arquivos, todos passaram.
+- `npm test`: 1457 testes em 74 arquivos, todos passaram (contagem depois da revisão do §12).
 - `npm run lint`: sem avisos.
 - `npm run build`: passou, com `"isolation": "passed"` na separação dos renderizadores. O Vite
   avisa que há arquivos acima de 500 kB (`mapStyle` e `RadarMap`).
@@ -249,6 +251,17 @@ do Node, com `plannerClient.ts`. Nada foi ligado ou desligado e nenhuma resposta
 - [ ] Reiniciar o planejador da porta 8012, que ainda roda o código anterior às alternativas.
 
 ## 12. Mudanças feitas depois da aprovação
+- Revisão com as skills `apple-design` e `emil-design-eng`, aprovada pelo usuário em 2026-12-30:
+  - mapa mantido entre buscas, busca sozinha após mudanças e "Iniciar viagem" no alto (§4.2);
+  - nos resultados, "Buscar viagens" fica discreto: a ação em azul cheio é "Iniciar viagem";
+  - "Agora / Outro horário" tem a mesma aparência de "Planejar / Radar";
+  - botões encolhem para 97% ao apertar, em 160 ms; cartões e listas mudam de fundo;
+  - cartão fechado tem uma seta e realce; o realce do mouse só existe em aparelhos com mouse;
+  - a escolha de horário entra em 150 ms e o modo viagem em 250 ms. Nada mais tem entrada animada;
+  - com menos movimento no sistema, nada se move e o botão apertado só clareia;
+  - textos seguem o tamanho de letra do navegador; com mais contraste no sistema, textos chegam a
+    7:1 e bordas a 3:1.
+  - Fora: vidro translúcido, porque exige mais da GPU.
 - Com viagens diretas e com troca no mesmo grupo, o título é neutro: "Viagens. As com troca não são
   uma lista completa:".
 - Os minutos a pé ficam fora do cartão quando não se sabe a caminhada de alguma das trocas.

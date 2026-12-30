@@ -111,6 +111,8 @@ branco ter contraste, e o mapa fica à direita. No celular, sem mapa.
 | Depois do fim | nenhum | "A chegada estava programada para as 20:10" |
 
 - Os minutos seguem a regra dos cartões: arredondados para baixo e "agora" no minuto da saída.
+- "Pegue a linha" e "Troque para" ficam durante todo o minuto da saída, com linha, sentido e
+  plataforma; só depois vem "Desça em".
 - Vale para qualquer viagem que ainda não terminou, com qualquer número de linhas. A mais de 60 min
   da saída, mostra dia e hora em vez dos minutos.
 - Sempre visível: "Contagem pelo horário programado. Não usamos sua localização nem confirmamos se o
@@ -214,20 +216,29 @@ dos ícones e campos técnicos do `.ics` (horários em UTC). O nome do site cont
 ## 11. Construção e verificação (2026-12-30)
 
 **Resultados em CPU** (`frontend/`, mapa simulado):
-- `npm test`: 1385 testes em 74 arquivos, todos passaram.
+- `npm test`: 1432 testes em 74 arquivos, todos passaram.
 - `npm run lint`: sem avisos.
 - `npm run build`: passou, com `"isolation": "passed"` na separação dos renderizadores. O Vite
   avisa que há arquivos acima de 500 kB (`mapStyle` e `RadarMap`).
 
-**Um pedido real por HTTP** ao planejador local que já estava ligado em `127.0.0.1:8012`, a partir
+**Três pedidos reais por HTTP** ao planejador local que já estava ligado em `127.0.0.1:8012`, a partir
 do Node, com `plannerClient.ts`. Nada foi ligado ou desligado e nenhuma resposta foi guardada.
 - Lista: 13 114 estações em 242 ms; tabela de 2026-12-23 a 2027-12-11, baixada em 2026-12-29.
 - Busca Nollendorfplatz → Brandenburger Tor, 2026-12-30 a partir de 12:00: 128 ms, nenhuma direta e
   uma sugestão com uma troca (U2 12:02, S2 12:14, chegada 12:15).
 - Da resposta saíram a faixa (390 s na linha, 236 s a pé, 112 s de espera, 96 s na linha), o texto
   de copiar e o `.ics`, nos três idiomas, com início e fim e linhas de no máximo 75 bytes.
-- **Não verificado:** com `include_alternatives` o processo respondeu 422 (`invalid_request`),
-  porque é anterior ao código atual. Outros caminhos e "se perder a conexão" ficaram sem pedido real.
+- Com `include_alternatives` o processo respondeu 422 (`invalid_request`), porque é anterior ao
+  código atual. Outros caminhos e "se perder a conexão" foram verificados na conferência abaixo.
+
+**Conferência do coordenador em 2026-12-30**, com o código atual do planejador numa porta temporária:
+- 10 pedidos, de 28 a 427 ms.
+- Nollendorfplatz → Brandenburger Tor com alternativas: 4 viagens com troca, 1 outro caminho e 7
+  respostas para uma conexão perdida.
+- Faixa de 390, 236, 112 e 96 s; linhas do `.ics` de no máximo 75 bytes.
+- "Mais tarde" duas vezes a partir de 23:20, passando da meia-noite, e duas vezes a partir de 18:00
+  trouxe só viagens novas.
+- O planejador do usuário na porta 8012 ainda precisa ser reiniciado para usar o código atual.
 
 **Pendente para o usuário**
 - [ ] Ver as telas no tema claro e no escuro.
@@ -235,7 +246,7 @@ do Node, com `plannerClient.ts`. Nada foi ligado ou desligado e nenhuma resposta
 - [ ] Ver na largura de um celular (abaixo de 860 px).
 - [ ] Seguir uma viagem no modo viagem, do embarque à chegada.
 - [ ] Abrir o arquivo do calendário no calendário que usa.
-- [ ] Reiniciar o planejador e conferir outros caminhos e "se perder a conexão".
+- [ ] Reiniciar o planejador da porta 8012, que ainda roda o código anterior às alternativas.
 
 ## 12. Mudanças feitas depois da aprovação
 - Com viagens diretas e com troca no mesmo grupo, o título é neutro: "Viagens. As com troca não são
@@ -251,4 +262,6 @@ do Node, com `plannerClient.ts`. Nada foi ligado ou desligado e nenhuma resposta
   hora as viagens noturnas do dia anterior.
 - Limite conhecido de "Mais tarde": no último dia da tabela, ele não acha as viagens depois da
   meia-noite.
+- Limite conhecido de "Mais tarde": cada busca traz no máximo 5 viagens diretas. Se
+  mais que isso sair no mesmo minuto, as que passam do limite não são listadas.
 

@@ -26,7 +26,8 @@ describe('planner.css', () => {
 
   // Both rings are inset: the map clips whatever is drawn outside it.
   it.each([
-    ['.planner-map .maplibregl-canvas:focus-visible', '#e7ff49'],
+    // The colour of the scheme, which the base map follows too.
+    ['.planner-map .maplibregl-canvas:focus-visible', 'var(--action)'],
     // Dark, because the attribution box is light.
     ['.planner-map .maplibregl-ctrl-attrib a:focus-visible', '#1a1a1a'],
   ])('draws an inset ring for %s', (selector, color) => {
@@ -43,15 +44,21 @@ describe('planner.css', () => {
     expect(rule.getPropertyValue('background')).toBe('var(--inset)')
   })
 
+  it('rings the rail and its dots, so that any line shows on the panel', () => {
+    expect(declarations('.planner-stops > li:not(:last-child)::before').getPropertyValue('box-shadow'))
+      .toBe('-1px 0 var(--rail-ring), 1px 0 var(--rail-ring)')
+    expect(declarations('.planner-stop-dot').getPropertyValue('box-shadow')).toBe('0 0 0 1px var(--rail-ring)')
+  })
+
   it('writes errors and placeholders in colours of the current scheme', () => {
     expect(declarations('.planner-problem p').getPropertyValue('color')).toBe('var(--ink)')
     expect(declarations('.planner-input::placeholder').getPropertyValue('color')).toBe('var(--soft)')
   })
 
-  // Every other colour comes from theme.css; these rings sit on the dark map and its light attribution.
+  // Every other colour comes from theme.css; the attribution box of the map stays light in both schemes.
   it('has no colour of its own apart from the map', () => {
     const own = css.match(/#[0-9a-f]{3,8}\b/gi)!.filter((color) => !color.startsWith('#000'))
-    expect([...new Set(own)].sort()).toEqual(['#1a1a1a', '#e7ff49', '#fffc'])
+    expect([...new Set(own)].sort()).toEqual(['#1a1a1a', '#fffc'])
   })
 
   /** The rules for the phone, by selector. */

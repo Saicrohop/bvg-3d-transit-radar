@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { BERLIN_TRANSIT_LINE_COLORS } from '../ui/berlinTransitColors'
 import {
-  MAP_BACKGROUND,
   MODE_COLORS,
   MODE_ORDER,
   contrastRatio,
   darkenForWhite,
   lineColor,
   lineOutline,
-  mapLineColor,
   readableTextColor,
 } from './modes'
 
@@ -105,31 +103,21 @@ describe('darkenForWhite', () => {
   })
 })
 
-describe('map line colours', () => {
-  it('contrastRatio follows the WCAG formula', () => {
+describe('line or ring on the panels', () => {
+  // The panels of theme.css, light and dark.
+  it.each(['#ffffff', '#1e2024'])('one of the two reaches 3:1 on %s', (panel) => {
+    // Black and white stand for the ends of the route colours a feed may send.
+    for (const color of [...FILLS, '#000000', '#ffffff']) {
+      const best = Math.max(contrast(color, panel), contrast(lineOutline(color), panel))
+      expect(best, color).toBeGreaterThanOrEqual(3)
+    }
+  })
+})
+
+describe('contrastRatio', () => {
+  it('follows the WCAG formula', () => {
     expect(contrastRatio('#FFFFFF', '#000000')).toBeCloseTo(21, 5)
     expect(contrastRatio('#000000', '#FFFFFF')).toBeCloseTo(21, 5)
     expect(contrastRatio('#0E0E0E', '#0E0E0E')).toBeCloseTo(1, 5)
-  })
-
-  it('keeps a route colour with at least 3:1 contrast on the dark basemap', () => {
-    expect(MAP_BACKGROUND).toBe('#0E0E0E')
-    expect(mapLineColor('u_bahn', null, '#FFD800')).toBe('#FFD800')
-  })
-
-  it('falls back to the mode colour when the route colour is too dark for the basemap', () => {
-    expect(contrastRatio('#9C2D91', MAP_BACKGROUND)).toBeLessThan(3)
-    expect(mapLineColor('u_bahn', null, '#9C2D91')).toBe(MODE_COLORS.u_bahn)
-    expect(mapLineColor('bus', null, null)).toBe(MODE_COLORS.bus)
-  })
-
-  it('replaces an official line colour that is too dark for the basemap', () => {
-    expect(contrastRatio(lineColor('u_bahn', 'U8', null), MAP_BACKGROUND)).toBeLessThan(3)
-    expect(mapLineColor('u_bahn', 'U8', null)).toBe(MODE_COLORS.u_bahn)
-    expect(mapLineColor('u_bahn', 'U2', null)).toBe('#da421e')
-  })
-
-  it.each(MODE_ORDER)('%s mode colour reaches 3:1 on the basemap', (mode) => {
-    expect(contrastRatio(MODE_COLORS[mode], MAP_BACKGROUND)).toBeGreaterThanOrEqual(3)
   })
 })

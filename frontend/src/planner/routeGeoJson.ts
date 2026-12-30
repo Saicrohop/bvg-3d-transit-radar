@@ -1,6 +1,6 @@
 import type { Feature, FeatureCollection, LineString, Point, Position } from 'geojson'
 import type { JourneyItem } from './journeyFormat'
-import { mapLineColor } from './modes'
+import { lineColor, lineOutline } from './modes'
 import type { PathStop, TransitMode } from './types'
 
 export type MapLeg = { mode: TransitMode; shortName: string | null; color: string | null; path: PathStop[] }
@@ -44,10 +44,11 @@ export function buildRouteGeoJson(legs: MapLeg[]): FeatureCollection {
   legs.forEach((leg, legIndex) => {
     const coordinates = leg.path.map(position).filter((p): p is Position => p !== null)
     if (coordinates.length >= 2) {
+      const color = lineColor(leg.mode, leg.shortName, leg.color)
       lines.push({
         type: 'Feature',
         geometry: { type: 'LineString', coordinates },
-        properties: { color: mapLineColor(leg.mode, leg.shortName, leg.color) },
+        properties: { color, outline: lineOutline(color) },
       })
     }
 

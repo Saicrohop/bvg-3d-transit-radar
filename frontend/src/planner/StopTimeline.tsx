@@ -4,7 +4,7 @@ import { countText, useI18n } from '../i18n'
 import { dayContextOf, formatGtfsTime, timelineOf, type JourneyItem, type TimelineStop } from './journeyFormat'
 import { lineLabel, missedConnectionText, platformLabel, transferLines } from './journeyText'
 import { LineChip } from './LineChip'
-import { mapLineColor } from './modes'
+import { lineColor, lineOutline } from './modes'
 import './planner.css'
 import { shortStopName } from './stopName'
 
@@ -20,8 +20,7 @@ export function StopTimeline({ item }: { item: JourneyItem }) {
         const line = lineLabel(leg.lineName, leg.mode, t)
         const missed = transfer && missedConnectionText(transfer, line, day.searchedServiceDate ?? day.serviceDate, t)
         const arrival = legs[legIndex - 1]?.stops.at(-1)?.time ?? ''
-        // The rail has to stand out from the page even for lines with a very dark colour.
-        const rail = mapLineColor(leg.mode, leg.lineName, leg.color)
+        const rail = lineColor(leg.mode, leg.lineName, leg.color)
         const row = (stop: TimelineStop, below?: ReactNode) => {
           const platform = platformLabel(stop.platform, leg.mode, t)
           return (
@@ -48,7 +47,7 @@ export function StopTimeline({ item }: { item: JourneyItem }) {
                 {missed && <p className="planner-missed-connection">{missed}</p>}
               </div>
             )}
-            <ol className="planner-stops" style={{ '--rail': rail } as CSSProperties}>
+            <ol className="planner-stops" style={{ '--rail': rail, '--rail-ring': lineOutline(rail) } as CSSProperties}>
               {/* The line comes where one boards it: after the platform, before the stops on the way. */}
               {row(leg.stops[0], (
                 <h3 className="planner-leg-header">

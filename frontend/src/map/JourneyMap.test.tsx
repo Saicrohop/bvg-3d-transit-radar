@@ -7,7 +7,7 @@ const runtime = vi.hoisted(() => ({
   listeners: new Map<string, () => void>(),
   source: { setData: vi.fn() },
   construct: vi.fn(), addSource: vi.fn(), addLayer: vi.fn(), addControl: vi.fn(),
-  fitBounds: vi.fn(), jumpTo: vi.fn(), remove: vi.fn(), geolocate: vi.fn(),
+  fitBounds: vi.fn(), jumpTo: vi.fn(), remove: vi.fn(), geolocate: vi.fn(), setStyle: vi.fn(),
 }))
 vi.mock('maplibre-gl', () => ({ default: {
   Map: class {
@@ -20,6 +20,7 @@ vi.mock('maplibre-gl', () => ({ default: {
     fitBounds = runtime.fitBounds
     jumpTo = runtime.jumpTo
     remove = runtime.remove
+    setStyle = runtime.setStyle
   },
   GeolocateControl: class { constructor() { runtime.geolocate() } },
 } }))
@@ -28,7 +29,7 @@ import { I18nProvider } from '../i18n'
 import { buildRouteGeoJson, routeBounds, type MapLeg } from '../planner/routeGeoJson'
 import type { PathStop } from '../planner/types'
 import { JourneyMap } from './JourneyMap'
-import { DARK_CARTO_STYLE_URL } from './mapStyle'
+import { DARK_CARTO_STYLE_URL, LIGHT_CARTO_STYLE_URL } from './mapStyle'
 
 const FAILED = 'The map could not be loaded. The stops are still listed.'
 const stop = (stop_id: string, lat: number, lon: number): PathStop => ({
@@ -38,8 +39,8 @@ const leg = (...path: PathStop[]): MapLeg => ({ mode: 'u_bahn', shortName: 'U2',
 const LEGS = [leg(stop('a', 52.5, 13.35), stop('b', 52.52, 13.41))]
 const OTHER = [leg(stop('c', 52.51, 13.33), stop('d', 52.53, 13.45))]
 
-const view = (legs: MapLeg[], reducedMotion = false) => (
-  <I18nProvider locale="en"><JourneyMap legs={legs} reducedMotion={reducedMotion} /></I18nProvider>
+const view = (legs: MapLeg[], reducedMotion = false, scheme: 'light' | 'dark' = 'dark') => (
+  <I18nProvider locale="en"><JourneyMap legs={legs} reducedMotion={reducedMotion} scheme={scheme} /></I18nProvider>
 )
 const emit = (event: string) => act(() => runtime.listeners.get(event)?.())
 
@@ -63,6 +64,16 @@ describe('JourneyMap (mocked renderer)', () => {
     expect(screen.getByRole('group', { name: 'Map of the journey' })).toBeTruthy()
   })
 
+  it.each([['light', LIGHT_CARTO_STYLE_URL], ['dark', DARK_CARTO_STYLE_URL]] as const)(
+    'starts with the %s base map in that scheme',
+    (scheme, url) => {
+      render(view(LEGS, false, scheme))
+
+      expect(runtime.options[0].style).toBe(url)
+      expect(runtime.setStyle).not.toHaveBeenCalled()
+    },
+  )
+
   it('draws one GeoJSON source with coloured lines, dotted walks and stop circles, framed to the route', () => {
     render(view(LEGS))
     emit('style.load')
@@ -71,18 +82,118 @@ describe('JourneyMap (mocked renderer)', () => {
       'journey-route', { type: 'geojson', data: buildRouteGeoJson(LEGS) },
     )
     const layers = runtime.addLayer.mock.calls.map(([layer]) => layer)
-    expect(layers.map((layer) => layer.type)).toEqual(['line', 'line', 'circle'])
+    expect(layers.map((layer) => [layer.id, layer.type])).toEqual([
+      ['journey-route-outline', 'line'], ['journey-route-lines', 'line'],
+      ['journey-route-walk', 'line'], ['journey-route-stops', 'circle'],
+    ])
     expect(layers.every((layer) => layer.source === 'journey-route')).toBe(true)
-    expect(layers[0].paint).toEqual({ 'line-color': ['get', 'color'], 'line-width': 5 })
-    expect(layers[1].filter).toEqual(['==', ['get', 'role'], 'walk'])
+    expect(layers[0].paint).toEqual({ 'line-color': ['get', 'outline'], 'line-width': 9 })
+    expect(layers[1].paint).toEqual({ 'line-color': ['get', 'color'], 'line-width': 5 })
+    expect(layers[0].filter).toEqual(layers[1].filter)
+    expect(layers[2].filter).toEqual(['==', ['get', 'role'], 'walk'])
     // Round caps on dashes without a length are dots.
-    expect(layers[1].layout['line-cap']).toBe('round')
-    expect(layers[1].paint['line-dasharray'][0]).toBe(0)
-    expect(layers[2].paint['circle-radius'])
+    expect(layers[2].layout['line-cap']).toBe('round')
+    expect(layers[2].paint['line-dasharray'][0]).toBe(0)
+    expect(layers[3].paint['circle-radius'])
       .toEqual(['match', ['get', 'role'], ['origin', 'destination'], 7, 'transfer', 6, 3.5])
     expect(runtime.fitBounds).toHaveBeenCalledExactlyOnceWith(routeBounds(LEGS), {
       padding: { top: 48, right: 32, bottom: 48, left: 32 }, duration: 0,
     })
+  })
+
+  it.each([['light', '#17181c', '#ffffff'], ['dark', '#ffffff', '#0E0E0E']] as const)(
+    'marks walks and stops to show on the %s base map',
+    (scheme, mark, ground) => {
+      render(view(LEGS, false, scheme))
+      emit('style.load')
+
+      const [, , walk, stops] = runtime.addLayer.mock.calls.map(([layer]) => layer)
+      expect(walk.paint['line-color']).toBe(mark)
+      expect(stops.paint['circle-stroke-color']).toBe(mark)
+      expect(stops.paint['circle-color']).toEqual(['match', ['get', 'role'], 'stop', ground, '#ffffff'])
+    },
+  )
+
+  it('changes the base map on the same map and draws the route again where the camera is', () => {
+    const rendered = render(view(LEGS, false, 'light'))
+    emit('style.load')
+    rendered.rerender(view(LEGS, false, 'dark'))
+    rendered.rerender(view(LEGS, false, 'dark'))
+
+    expect(runtime.setStyle).toHaveBeenCalledExactlyOnceWith(DARK_CARTO_STYLE_URL, { diff: false })
+    emit('style.load')
+
+    expect(runtime.construct).toHaveBeenCalledTimes(1)
+    expect(runtime.addSource).toHaveBeenCalledTimes(2)
+    expect(runtime.addLayer).toHaveBeenCalledTimes(8)
+    expect(runtime.addLayer.mock.calls[6][0].paint['line-color']).toBe('#ffffff')
+    expect(runtime.fitBounds).toHaveBeenCalledTimes(1)
+  })
+
+  it('draws a journey picked while the new base map loads, and frames it', () => {
+    const rendered = render(view(LEGS, false, 'light'))
+    emit('style.load')
+    rendered.rerender(view(LEGS, false, 'dark'))
+    rendered.rerender(view(OTHER, false, 'dark'))
+
+    expect(runtime.fitBounds).toHaveBeenLastCalledWith(routeBounds(OTHER), expect.anything())
+    emit('style.load')
+
+    expect(runtime.addSource.mock.calls[1][1].data).toEqual(buildRouteGeoJson(OTHER))
+    expect(runtime.fitBounds).toHaveBeenCalledTimes(2)
+  })
+
+  it('draws once, in the last scheme, when it changes twice before the first load', () => {
+    const rendered = render(view(LEGS, false, 'light'))
+    rendered.rerender(view(LEGS, false, 'dark'))
+    rendered.rerender(view(LEGS, false, 'light'))
+
+    expect(runtime.setStyle).toHaveBeenLastCalledWith(LIGHT_CARTO_STYLE_URL, { diff: false })
+    emit('style.load')
+
+    expect(runtime.addSource).toHaveBeenCalledTimes(1)
+    expect(runtime.addLayer.mock.calls[2][0].paint['line-color']).toBe('#17181c')
+    expect(runtime.fitBounds).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a failure when the new base map fails to load', () => {
+    const rendered = render(view(LEGS))
+    emit('style.load')
+    rendered.rerender(view(LEGS, false, 'light'))
+    emit('error')
+
+    expect(screen.getByRole('status').textContent).toBe(FAILED)
+    expect(runtime.remove).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a failure when the base map cannot be changed', () => {
+    runtime.setStyle.mockImplementationOnce(() => { throw new Error('style') })
+    const rendered = render(view(LEGS))
+    emit('style.load')
+    rendered.rerender(view(LEGS, false, 'light'))
+
+    expect(screen.getByRole('status').textContent).toBe(FAILED)
+  })
+
+  it('keeps the map when a tile fails after the route is drawn again', () => {
+    const rendered = render(view(LEGS))
+    emit('style.load')
+    rendered.rerender(view(LEGS, false, 'light'))
+    emit('style.load')
+    emit('error')
+
+    expect(screen.queryByText(FAILED)).toBeNull()
+  })
+
+  it('leaves nothing behind when unmounted while the base map changes', () => {
+    const rendered = render(view(LEGS))
+    emit('style.load')
+    rendered.rerender(view(LEGS, false, 'light'))
+    rendered.unmount()
+    emit('style.load')
+
+    expect(runtime.remove).toHaveBeenCalledTimes(1)
+    expect(runtime.addSource).toHaveBeenCalledTimes(1)
   })
 
   it('uses zoom 15 when every located stop shares one position', () => {

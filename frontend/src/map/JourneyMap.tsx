@@ -4,13 +4,21 @@ import maplibregl, { type GeoJSONSource } from 'maplibre-gl'
 import { useI18n } from '../i18n'
 import { buildRouteGeoJson, routeBounds, type MapLeg } from '../planner/routeGeoJson'
 import { useInitialMapActivation } from '../ui/usePageVisibility'
-import { BERLIN_CENTER, DARK_CARTO_STYLE_URL } from './mapStyle'
+import { BERLIN_CENTER, DARK_CARTO_STYLE_URL, LIGHT_CARTO_STYLE_URL } from './mapStyle'
 
 const SOURCE = 'journey-route'
 const CAMERA_PADDING = { top: 48, right: 32, bottom: 48, left: 32 }
 /** Zoom for a route whose located stops all share one position (bounds of zero size). */
 const SINGLE_POINT_ZOOM = 15
 const CAMERA_CHANGE_MS = 600
+
+type Scheme = 'light' | 'dark'
+
+/** The base map of a scheme, its ground colour and the colour of the marks that show on it. */
+const SCHEMES: Record<Scheme, { style: string; ground: string; mark: string }> = {
+  light: { style: LIGHT_CARTO_STYLE_URL, ground: '#ffffff', mark: '#17181c' },
+  dark: { style: DARK_CARTO_STYLE_URL, ground: '#0E0E0E', mark: '#ffffff' },
+}
 
 function frame(map: maplibregl.Map, legs: MapLeg[], duration: number) {
   const bounds = routeBounds(legs)
@@ -21,16 +29,20 @@ function frame(map: maplibregl.Map, legs: MapLeg[], duration: number) {
 }
 
 /** Same layers as the app's RouteMap: straight segments between scheduled stops, dots where one walks, no user location. */
-function drawRoute(map: maplibregl.Map, legs: MapLeg[]) {
+function drawRoute(map: maplibregl.Map, legs: MapLeg[], scheme: Scheme) {
+  const { ground, mark } = SCHEMES[scheme]
   map.addSource(SOURCE, { type: 'geojson', data: buildRouteGeoJson(legs) })
-  map.addLayer({
-    id: 'journey-route-lines',
-    type: 'line',
-    source: SOURCE,
-    filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!=', ['get', 'role'], 'walk']],
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': ['get', 'color'], 'line-width': 5 },
-  })
+  // The outline first, wider, so that it shows as a casing on both sides of the line.
+  for (const [id, property, width] of [['journey-route-outline', 'outline', 9], ['journey-route-lines', 'color', 5]] as const) {
+    map.addLayer({
+      id,
+      type: 'line',
+      source: SOURCE,
+      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!=', ['get', 'role'], 'walk']],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': ['get', property], 'line-width': width },
+    })
+  }
   map.addLayer({
     id: 'journey-route-walk',
     type: 'line',
@@ -38,7 +50,7 @@ function drawRoute(map: maplibregl.Map, legs: MapLeg[]) {
     filter: ['==', ['get', 'role'], 'walk'],
     layout: { 'line-cap': 'round' },
     // Round caps on dashes without a length: a row of dots.
-    paint: { 'line-color': '#FFFFFF', 'line-width': 4, 'line-dasharray': [0, 1.75] },
+    paint: { 'line-color': mark, 'line-width': 4, 'line-dasharray': [0, 1.75] },
   })
   map.addLayer({
     id: 'journey-route-stops',
@@ -47,25 +59,39 @@ function drawRoute(map: maplibregl.Map, legs: MapLeg[]) {
     filter: ['==', ['geometry-type'], 'Point'],
     paint: {
       'circle-radius': ['match', ['get', 'role'], ['origin', 'destination'], 7, 'transfer', 6, 3.5],
-      'circle-color': ['match', ['get', 'role'], 'stop', '#0E0E0E', '#FFFFFF'],
-      'circle-stroke-color': '#FFFFFF',
+      // Stops on the way are filled like the ground; the others are white.
+      'circle-color': ['match', ['get', 'role'], 'stop', ground, '#ffffff'],
+      'circle-stroke-color': mark,
       'circle-stroke-width': ['match', ['get', 'role'], 'stop', 1.5, 2],
     },
   })
-  frame(map, legs, 0)
 }
 
-export function JourneyMap({ legs, reducedMotion }: { legs: MapLeg[]; reducedMotion: boolean }) {
+type Live = {
+  map: maplibregl.Map
+  /** The scheme of the base map that is shown or loading. */
+  scheme: Scheme
+  /** The route is on the current base map. */
+  drawn: boolean
+  /** The route has been framed once; from then on only other legs move the camera. */
+  framed: boolean
+  fail: () => void
+}
+
+export function JourneyMap({ legs, reducedMotion, scheme }: {
+  legs: MapLeg[]
+  reducedMotion: boolean
+  scheme: Scheme
+}) {
   const { t } = useI18n()
   const activated = useInitialMapActivation()
   // A failure belongs to the legs shown when it happened, so other legs get a new try.
   const [failedLegs, setFailedLegs] = useState<MapLeg[] | null>(null)
   const failed = failedLegs === legs
   const container = useRef<HTMLDivElement | null>(null)
-  /** The map once the route is on it. */
-  const drawn = useRef<maplibregl.Map | null>(null)
-  const latest = useRef({ legs, reducedMotion })
-  latest.current = { legs, reducedMotion }
+  const live = useRef<Live | null>(null)
+  const latest = useRef({ legs, reducedMotion, scheme })
+  latest.current = { legs, reducedMotion, scheme }
 
   useEffect(() => {
     if (!container.current || failed || !activated) return
@@ -74,7 +100,7 @@ export function JourneyMap({ legs, reducedMotion }: { legs: MapLeg[]; reducedMot
     const dispose = () => {
       if (disposed) return
       disposed = true
-      drawn.current = null
+      live.current = null
       created?.remove()
     }
     const fail = () => {
@@ -83,24 +109,30 @@ export function JourneyMap({ legs, reducedMotion }: { legs: MapLeg[]; reducedMot
       setFailedLegs(latest.current.legs)
     }
     try {
+      const { scheme } = latest.current
       const map = new maplibregl.Map({
-        container: container.current, style: DARK_CARTO_STYLE_URL, center: BERLIN_CENTER, zoom: 10,
+        container: container.current, style: SCHEMES[scheme].style, center: BERLIN_CENTER, zoom: 10,
         pitch: 0, maxPitch: 0, touchPitch: false, dragRotate: false, pixelRatio: 1,
         attributionControl: { compact: false },
       })
       created = map
+      const state: Live = { map, scheme, drawn: false, framed: false, fail }
+      live.current = state
       map.touchZoomRotate?.disableRotation()
       map.keyboard?.disableRotation()
       map.on('webglcontextlost', fail)
       // Before the style there is nothing to draw on; later errors are basemap tiles and the like.
-      map.on('error', () => { if (!drawn.current) fail() })
-      // Not 'load': the route does not have to wait for the basemap tiles.
+      map.on('error', () => { if (!state.drawn) fail() })
+      // Not 'load': the route does not have to wait for the basemap tiles. Fires for the first
+      // base map and again for each later one, which comes without our source and layers.
       map.on('style.load', () => {
-        if (disposed || drawn.current) return
+        if (disposed || state.drawn) return
         try {
-          drawRoute(map, latest.current.legs)
-          // drawRoute can report an 'error' synchronously, which already removed the map.
-          if (!disposed) drawn.current = map
+          drawRoute(map, latest.current.legs, state.scheme)
+          if (!state.framed) frame(map, latest.current.legs, 0)
+          state.framed = true
+          // Drawing can report an 'error' synchronously, which already removed the map.
+          state.drawn = true
         } catch {
           fail()
         }
@@ -112,10 +144,24 @@ export function JourneyMap({ legs, reducedMotion }: { legs: MapLeg[]; reducedMot
   }, [activated, failed])
 
   useEffect(() => {
-    const map = drawn.current
-    if (!map) return
-    map.getSource<GeoJSONSource>(SOURCE)?.setData(buildRouteGeoJson(legs))
-    frame(map, legs, latest.current.reducedMotion ? 0 : CAMERA_CHANGE_MS)
+    const state = live.current
+    if (!state || state.scheme === scheme) return
+    state.scheme = scheme
+    state.drawn = false
+    try {
+      // Without a diff the new base map always drops our layers and fires 'style.load'.
+      state.map.setStyle(SCHEMES[scheme].style, { diff: false })
+    } catch {
+      state.fail()
+    }
+  }, [scheme])
+
+  useEffect(() => {
+    const state = live.current
+    if (!state?.framed) return
+    // No source while another base map loads: 'style.load' then draws the newest legs.
+    state.map.getSource<GeoJSONSource>(SOURCE)?.setData(buildRouteGeoJson(legs))
+    frame(state.map, legs, latest.current.reducedMotion ? 0 : CAMERA_CHANGE_MS)
   }, [legs])
 
   if (failed) return <p className="planner-message" role="status">{t('mapFailed')}</p>

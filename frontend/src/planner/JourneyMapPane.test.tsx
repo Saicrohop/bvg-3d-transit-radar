@@ -7,7 +7,7 @@ const runtime = vi.hoisted(() => ({
 }))
 vi.mock('maplibre-gl', () => ({ default: {
   Map: class {
-    constructor() { runtime.construct() }
+    constructor(options: unknown) { runtime.construct(options) }
     on(event: string, callback: () => void) { runtime.listeners.set(event, callback); return this }
     getSource() { return { setData: runtime.setData } }
     addSource() {}
@@ -29,6 +29,7 @@ vi.mock('../map/JourneyMap', async (importOriginal) => {
 })
 
 import { I18nProvider } from '../i18n'
+import { DARK_CARTO_STYLE_URL, LIGHT_CARTO_STYLE_URL } from '../map/mapStyle'
 import type { JourneyItem } from './journeyFormat'
 import { JourneyMapPane } from './JourneyMapPane'
 import { locatedJourneyFixture } from './testFixtures'
@@ -58,7 +59,7 @@ beforeEach(() => {
   runtime.chunkFails = false
   runtime.listeners.clear()
 })
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('JourneyMapPane', () => {
   it.each([
@@ -82,6 +83,19 @@ describe('JourneyMapPane', () => {
     expect(map()).toBeTruthy()
     expect(runtime.construct).toHaveBeenCalledOnce()
   })
+
+  it.each([[false, LIGHT_CARTO_STYLE_URL], [true, DARK_CARTO_STYLE_URL]])(
+    'starts the map in the scheme of the system (dark %s)',
+    async (dark, url) => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: dark && query === '(prefers-color-scheme: dark)', addEventListener() {}, removeEventListener() {},
+      }))
+      render(view(first))
+      await settle()
+
+      expect(runtime.construct).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ style: url }))
+    },
+  )
 
   it('gives another journey to the same map', async () => {
     const rendered = render(view(first))

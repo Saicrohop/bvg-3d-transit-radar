@@ -1,6 +1,5 @@
 import type { LineString, Point } from 'geojson'
 import { describe, expect, it } from 'vitest'
-import { MODE_COLORS } from './modes'
 import { buildRouteGeoJson, journeyItemToMapLegs, routeBounds, type MapLeg } from './routeGeoJson'
 import { directItem, transferItem } from './testFixtures'
 
@@ -71,10 +70,13 @@ describe('buildRouteGeoJson', () => {
     expect(roles.filter((role) => role === 'transfer')).toHaveLength(1)
   })
 
-  it('falls back to the mode colour when the route colour is too dark for the basemap', () => {
+  it.each([
+    ['u_bahn', 'U4', '#f0d722', '#17181c'],
+    ['s_bahn', 'S25', '#007734', '#ffffff'],
+  ] as const)('gives the %s line %s its official colour and an outline that shows it', (mode, shortName, color, outline) => {
     const [leg] = journeyItemToMapLegs(directItem)
-    const [line] = buildRouteGeoJson([{ ...leg, shortName: 'U8' }]).features
-    expect(line.properties?.color).toBe(MODE_COLORS.u_bahn)
+    const [line] = buildRouteGeoJson([{ ...leg, mode, shortName }]).features
+    expect(line.properties).toEqual({ color, outline })
   })
 
   it('omits a leg with fewer than two located stops', () => {

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 
 import { useI18n } from '../i18n'
 import { MapErrorBoundary } from '../ui/LazyRadarMap'
+import { useColorScheme } from '../ui/useColorScheme'
 import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import type { JourneyItem } from './journeyFormat'
 import './planner.css'
@@ -24,6 +25,7 @@ function MapLoadFailed({ onShown }: { onShown: () => void }) {
 export function JourneyMapPane({ item, active }: { item: JourneyItem | null; active: boolean }) {
   const { t } = useI18n()
   const reducedMotion = usePrefersReducedMotion()
+  const scheme = useColorScheme()
   const [mapHidden, setMapHidden] = useState(false)
   const [attempt, setAttempt] = useState(() => ({
     id: 0, JourneyMap: loadJourneyMap(), failedFor: null as JourneyItem | null,
@@ -57,7 +59,7 @@ export function JourneyMapPane({ item, active }: { item: JourneyItem | null; act
           ))} />}
         >
           <Suspense fallback={<div className="planner-map" />}>
-            <JourneyMap legs={legs} reducedMotion={reducedMotion} />
+            <JourneyMap legs={legs} reducedMotion={reducedMotion} scheme={scheme} />
           </Suspense>
         </MapErrorBoundary>
       )}

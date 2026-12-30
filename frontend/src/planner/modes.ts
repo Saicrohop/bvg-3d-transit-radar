@@ -1,9 +1,6 @@
 import { BERLIN_TRANSIT_LINE_COLORS } from '../ui/berlinTransitColors'
 import type { TransitMode } from './types'
 
-/** Page background of the website (see index.css). */
-export const APP_BACKGROUND = '#070510'
-
 export const MODE_ORDER: TransitMode[] = [
   'u_bahn',
   's_bahn',
@@ -14,7 +11,7 @@ export const MODE_ORDER: TransitMode[] = [
   'other',
 ]
 
-// Own palette; every entry has at least 4.5:1 contrast on APP_BACKGROUND.
+// Own palette, for lines that come without a colour.
 export const MODE_COLORS: Record<TransitMode, string> = {
   u_bahn: '#6CB4FF',
   s_bahn: '#5FD08A',
@@ -52,18 +49,6 @@ function relativeLuminance(hex: string): number {
 export function contrastRatio(a: string, b: string): number {
   const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x)
   return (hi + 0.05) / (lo + 0.05)
-}
-
-/** Approximate background of the Carto dark-matter basemap. */
-export const MAP_BACKGROUND = '#0E0E0E'
-
-/** Minimum contrast (WCAG non-text) for a route line on the basemap. */
-const MAP_LINE_MIN_CONTRAST = 3
-
-/** Route line colour on the map: lineColor, or the mode colour if that is too dark for the basemap. */
-export function mapLineColor(mode: TransitMode, shortName: string | null, routeColor: string | null): string {
-  const color = lineColor(mode, shortName, routeColor)
-  return contrastRatio(color, MAP_BACKGROUND) >= MAP_LINE_MIN_CONTRAST ? color : MODE_COLORS[mode]
 }
 
 const DARK_TEXT = '#071316'

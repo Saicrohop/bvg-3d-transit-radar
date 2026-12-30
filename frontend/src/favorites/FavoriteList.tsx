@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { useI18n } from '../i18n'
 import { lineLabel } from '../planner/journeyText'
 import { LineChip } from '../planner/LineChip'
 import '../planner/planner.css'
 import { findStation } from '../planner/searchStations'
+import { shortStationNames, shortStopName } from '../planner/stopName'
 import type { Station } from '../planner/types'
 import type { FavoriteJourney } from './favorites'
 import { JourneyForm } from './JourneyForm'
@@ -13,9 +14,10 @@ import { weekdayName } from './weekdays'
 
 type Mode = 'view' | 'edit' | 'confirm'
 
-function FavoriteCard({ journey, stations, mode, failures, onOpen, onMode, onReplace, onRemove }: {
+function FavoriteCard({ journey, stations, shortNames, mode, failures, onOpen, onMode, onReplace, onRemove }: {
   journey: FavoriteJourney
   stations: Station[] | null
+  shortNames: Map<string, string>
   mode: Mode
   failures: number
   onOpen(origin: Station, destination: Station): void
@@ -44,6 +46,8 @@ function FavoriteCard({ journey, stations, mode, failures, onOpen, onMode, onRep
   const origin = findStation(stations, journey.origin.stationId)
   const destination = findStation(stations, journey.destination.stationId)
   const gone = stations !== null && (!origin || !destination)
+  const shown = (station: Station | undefined, saved: string) =>
+    (station && shortNames.get(station.station_id)) ?? shortStopName(saved)
   const days = (width: 'short' | 'long') => journey.days.map((day) => weekdayName(day, width, locale)).join(', ')
 
   return (
@@ -64,7 +68,7 @@ function FavoriteCard({ journey, stations, mode, failures, onOpen, onMode, onRep
         />
       ) : (
         <>
-          <p>{`${journey.origin.name} → ${journey.destination.name}`}</p>
+          <p>{`${shown(origin, journey.origin.name)} → ${shown(destination, journey.destination.name)}`}</p>
           <ul className="planner-chips">
             {journey.lines.map((line, index) => (
               <li key={index}>
@@ -152,6 +156,8 @@ export function FavoriteList({ journeys, stations, onOpen, onReplace, onRemove }
     titleRef.current?.focus()
   }, [journeys])
 
+  const shortNames = useMemo(() => shortStationNames(stations ?? []), [stations])
+
   if (journeys.length === 0) return null
 
   const failed = () => setActive((current) => current && { ...current, failures: current.failures + 1 })
@@ -165,6 +171,7 @@ export function FavoriteList({ journeys, stations, onOpen, onReplace, onRemove }
             <FavoriteCard
               journey={journey}
               stations={stations}
+              shortNames={shortNames}
               mode={active?.id === journey.id ? active.mode : 'view'}
               failures={active?.id === journey.id ? active.failures : 0}
               onOpen={onOpen}

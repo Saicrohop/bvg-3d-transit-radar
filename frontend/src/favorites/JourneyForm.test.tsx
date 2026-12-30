@@ -42,7 +42,7 @@ describe('JourneyForm', () => {
   it('starts with the draft, showing the route and its lines', () => {
     setup()
 
-    expect(screen.getByText('U Nollendorfplatz (Berlin) → S+U Alexanderplatz Bhf (Berlin)')).toBeTruthy()
+    expect(screen.getByText('Nollendorfplatz → Alexanderplatz')).toBeTruthy()
     expect(screen.getAllByRole('listitem').map((line) => line.textContent)).toEqual(['U2 → Pankow', 'Bus'])
     expect(nameField().value).toBe(DRAFT.name)
     expect(nameField().maxLength).toBe(60)

@@ -206,7 +206,7 @@ describe.each(LOCALES)('the whole site in %s', locale => {
       expect(document.querySelector('.planner-timeline')).not.toBeNull()
       expectPlainLanguage(locale)
     }
-    const transfer = { en: 'Transfer at S+U Potsdamer Platz', de: 'Umstieg in S+U Potsdamer Platz', pt: 'Baldeação em S+U Potsdamer Platz' }
+    const transfer = { en: 'Transfer at Potsdamer Platz', de: 'Umstieg in Potsdamer Platz', pt: 'Troca em Potsdamer Platz' }
     expect(screen.getByText(transfer[locale])).toBeTruthy()
     const scheduled = { en: 'Scheduled times', de: 'Fahrplanzeiten', pt: 'Horários programados' }
     expect(screen.getByText(scheduled[locale])).toBeTruthy()

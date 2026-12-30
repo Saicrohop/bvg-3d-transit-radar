@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest'
+
+import { ribbonOf } from './ribbon'
+import { directJourneyFixture, u2S25Item } from './testFixtures'
+
+const u2 = { kind: 'ride', seconds: 390, mode: 'u_bahn', shortName: 'U2', color: null }
+const s25 = { kind: 'ride', seconds: 96, mode: 's_bahn', shortName: 'S25', color: null }
+
+describe('ribbonOf', () => {
+  it('splits a transfer into the walk of the timetable and the wait after it', () => {
+    expect(ribbonOf(u2S25Item())).toEqual([u2, { kind: 'walk', seconds: 236 }, { kind: 'wait', seconds: 112 }, s25])
+  })
+
+  it('takes the whole gap as the walk without a known walking time', () => {
+    expect(ribbonOf(u2S25Item({ pathway_traversal_seconds: null }))).toEqual([u2, { kind: 'walk', seconds: 348 }, s25])
+  })
+
+  it('cuts a walk that is longer than the gap, and then nothing waits', () => {
+    expect(ribbonOf(u2S25Item({ pathway_traversal_seconds: 500 }))).toEqual([u2, { kind: 'walk', seconds: 348 }, s25])
+  })
+
+  it('shows a direct journey as one ride', () => {
+    expect(ribbonOf({ kind: 'direct', journey: directJourneyFixture.direct_journeys[0] }))
+      .toEqual([{ kind: 'ride', seconds: 990, mode: 'u_bahn', shortName: 'U2', color: '#9C2D91' }])
+  })
+
+  it.each([
+    ['no gap', '20:03:30'],
+    ['a departure before the arrival', '20:03:00'],
+  ])('has neither walk nor wait with %s', (_, departure) => {
+    const item = u2S25Item({}, { departure_time: departure })
+    expect(ribbonOf(item).map((part) => part.kind)).toEqual(['ride', 'ride'])
+  })
+
+  it('counts the gap across midnight', () => {
+    const item = u2S25Item(
+      { pathway_traversal_seconds: null },
+      { departure_time: '24:02:00', arrival_time: '24:04:00' },
+      { departure_time: '23:50:00', arrival_time: '23:59:00' },
+    )
+    expect(ribbonOf(item)[1]).toEqual({ kind: 'walk', seconds: 180 })
+  })
+})

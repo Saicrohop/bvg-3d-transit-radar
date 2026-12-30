@@ -1,6 +1,6 @@
 // Test data shared by the planner tests (copied from the mobile app fixtures).
 import type { JourneyItem } from './journeyFormat'
-import type { JourneySearchResponse, PathStop, TransferSuggestion } from './types'
+import type { JourneySearchResponse, PathStop, ScheduledLeg, ScheduledTransfer, TransferSuggestion } from './types'
 
 export const directJourneyFixture: JourneySearchResponse = {
   snapshot: {
@@ -199,4 +199,31 @@ export const directItem: JourneyItem = {
       stop('de:b', 'S+U Alexanderplatz Bhf (Berlin)', 52.5219, 13.4115, '08:18:30'),
     ],
   },
+}
+
+/** U2 19:57:00 to 20:03:30, a walk of 236 s, then the S25 from 20:09:18 to 20:10:54. */
+export function u2S25Item(
+  transfer: Partial<ScheduledTransfer> = {}, second: Partial<ScheduledLeg> = {}, first: Partial<ScheduledLeg> = {},
+): JourneyItem & { kind: 'transfer' } {
+  const [u2, other] = twoLegSuggestionFixture.legs
+  const legs = [
+    { ...u2, from_platform_code: '2', departure_time: '19:57:00', arrival_time: '20:03:30', route_color: null, ...first },
+    {
+      ...other, route_short_name: 'S25', route_mode: 's_bahn' as const, route_color: null,
+      departure_time: '20:09:18', arrival_time: '20:10:54', ...second,
+    },
+  ]
+  return {
+    kind: 'transfer',
+    searchedServiceDate: '2026-12-11',
+    suggestion: {
+      ...twoLegSuggestionFixture,
+      service_date: '2026-12-11',
+      departure_time: legs[0].departure_time,
+      arrival_time: legs[1].arrival_time,
+      duration_seconds: 834,
+      legs,
+      transfers: [{ ...twoLegSuggestionFixture.transfers[0], pathway_traversal_seconds: 236, ...transfer }],
+    },
+  }
 }

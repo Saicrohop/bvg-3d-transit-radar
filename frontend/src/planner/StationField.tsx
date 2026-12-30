@@ -13,6 +13,7 @@ import { Icon } from '../ui/Icon'
 import { LineChip } from './LineChip'
 import { MODE_ORDER } from './modes'
 import { normalizeStationName, searchStations } from './searchStations'
+import { shortStationNames, shortStopName } from './stopName'
 import type { Station, StationLine } from './types'
 import './planner.css'
 
@@ -23,8 +24,8 @@ function orderedLines(lines: StationLine[]): StationLine[] {
   return [...lines].sort((a, b) => MODE_ORDER.indexOf(a.mode) - MODE_ORDER.indexOf(b.mode))
 }
 
-function optionName(station: Station): string {
-  return [station.name, ...orderedLines(station.lines).map((line) => line.short_name)].join(', ')
+function optionName(name: string, lines: StationLine[]): string {
+  return [name, ...orderedLines(lines).map((line) => line.short_name)].join(', ')
 }
 
 function LineChips({ lines }: { lines: StationLine[] }) {
@@ -65,6 +66,10 @@ export function StationField({ label, stations, failed = false, selected, onSele
   /** Typed text; null while the field shows the chosen station. */
   const [query, setQuery] = useState<string | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
+
+  const shortNames = useMemo(() => shortStationNames(stations ?? []), [stations])
+  // A chosen station may be gone from a newer list.
+  const shown = (station: Station) => shortNames.get(station.station_id) ?? shortStopName(station.name)
 
   const results = useMemo(
     () => (open && stations !== null ? searchStations(stations, query ?? '', undefined, starred) : []),
@@ -155,7 +160,7 @@ export function StationField({ label, stations, failed = false, selected, onSele
           autoCapitalize="none"
           spellCheck={false}
           placeholder={t('searchStation')}
-          value={query ?? selected?.name ?? ''}
+          value={query ?? (selected ? shown(selected) : '')}
           onChange={(event) => onType(event.target.value)}
           onFocus={(event) => event.target.select()}
           onClick={(event) => {
@@ -176,14 +181,16 @@ export function StationField({ label, stations, failed = false, selected, onSele
                 className="planner-option"
                 role="option"
                 aria-label={
-                  starred.has(station.station_id) ? `${optionName(station)}, ${t('savedStation')}` : optionName(station)
+                  starred.has(station.station_id)
+                    ? `${optionName(shown(station), station.lines)}, ${t('savedStation')}`
+                    : optionName(shown(station), station.lines)
                 }
                 aria-selected={index === activeIndex}
                 onClick={() => choose(station)}
               >
                 <span className="planner-option-name">
                   {starred.has(station.station_id) && <Icon name="star-filled" />}
-                  {station.name}
+                  {shown(station)}
                 </span>
                 <LineChips lines={station.lines} />
               </li>
@@ -202,7 +209,7 @@ export function StationField({ label, stations, failed = false, selected, onSele
             <button
               type="button"
               className="planner-choice planner-star"
-              aria-label={t('starStation', { station: selected.name })}
+              aria-label={t('starStation', { station: shown(selected) })}
               aria-pressed={starred.has(selected.station_id)}
               onClick={() => onToggleStar(selected.station_id)}
             >

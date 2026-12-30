@@ -58,8 +58,9 @@ export const en = {
 
   // Journey list
   scheduledTimes: 'Scheduled times',
-  inMinutes: 'in {minutes} min',
-  departingNow: 'now',
+  leavesInOne: 'Leaves in {count} min',
+  leavesInMany: 'Leaves in {count} min',
+  leavesNow: 'Leaves now',
   departed: 'departed (scheduled)',
   departsInA11yOne: 'departs in {count} minute, scheduled time',
   departsInA11yMany: 'departs in {count} minutes, scheduled time',
@@ -85,6 +86,12 @@ export const en = {
     'If you miss it: {lines} at {departure}, arrives {arrival} ({minutes} min later)',
   scheduledGap: 'scheduled gap {minutes} min',
   durationMinutes: '{minutes} min',
+  direct: 'direct',
+  changesOne: '{count} change',
+  changesMany: '{count} changes',
+  walkMinutes: 'about {minutes} min walk',
+  stopsOnTheWayOne: '{count} stop on the way',
+  stopsOnTheWayMany: '{count} stops on the way',
 
   // Transport modes
   mode_u_bahn: 'U-Bahn',

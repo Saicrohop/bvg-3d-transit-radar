@@ -2,6 +2,7 @@
 import { countText, type Locale, type MessageKey, type Translator } from '../i18n'
 import { gtfsTimeToEpochMs, type Countdown } from './berlinTime'
 import { displayedMinutes, formatGtfsTime, timesOf, timelineOf, type JourneyItem } from './journeyFormat'
+import { shortStopName } from './stopName'
 import type { AfterMissedConnection, ScheduledTransfer, TransitMode } from './types'
 
 const MODE_LABEL_KEYS: Record<TransitMode, MessageKey> = {
@@ -27,12 +28,12 @@ export function platformLabel(platform: string | null | undefined, mode: Transit
   return t(RAIL_MODES.includes(mode) ? 'platform' : 'platformStop', { platform })
 }
 
-export function countdownText(countdown: Countdown, t: Translator): string | null {
+export function countdownText(countdown: Countdown, t: Translator, locale: Locale): string | null {
   switch (countdown.kind) {
     case 'minutes':
-      return t('inMinutes', { minutes: countdown.minutes })
+      return countText(t, locale, 'leavesIn', countdown.minutes)
     case 'now':
-      return t('departingNow')
+      return t('leavesNow')
     case 'departed':
       return t('departed')
     default:
@@ -44,7 +45,28 @@ export function countdownText(countdown: Countdown, t: Translator): string | nul
 export function countdownLabel(countdown: Countdown, t: Translator, locale: Locale): string | null {
   if (countdown.kind === 'minutes') return countText(t, locale, 'departsInA11y', countdown.minutes)
   if (countdown.kind === 'now') return t('departsNowA11y')
-  return countdownText(countdown, t)
+  return countdownText(countdown, t, locale)
+}
+
+/** Minutes on foot as they are told: rounded up, at least one. */
+function walkMinutes(seconds: number): number {
+  return Math.max(1, Math.ceil(seconds / 60))
+}
+
+/** "13 min, 1 change, about 4 min walk, Platform 2"; the walk only when the timetable has one. */
+export function journeyFacts(item: JourneyItem, t: Translator, locale: Locale): string {
+  const { departure_time, arrival_time } = timesOf(item)
+  const { duration_seconds } = item.kind === 'direct' ? item.journey : item.suggestion
+  const { legs, transfers } = timelineOf(item)
+  const walks = transfers.flatMap((transfer) => (
+    transfer.pathway_traversal_seconds === null ? [] : [walkMinutes(transfer.pathway_traversal_seconds)]
+  ))
+  return [
+    t('durationMinutes', { minutes: displayedMinutes(departure_time, arrival_time, Math.round(duration_seconds / 60)) }),
+    legs.length === 1 ? t('direct') : countText(t, locale, 'changes', legs.length - 1),
+    walks.length > 0 ? t('walkMinutes', { minutes: walks.reduce((sum, minutes) => sum + minutes) }) : null,
+    platformLabel(legs[0].stops[0].platform, legs[0].mode, t),
+  ].filter(Boolean).join(', ')
 }
 
 /** "If you miss it: U2 + S2 at 20:02, arrives 20:15 (5 min later)", in scheduled times. */
@@ -83,11 +105,11 @@ export function missedConnectionText(
 export function transferLines(transfer: ScheduledTransfer, arrival: string, departure: string, t: Translator): string[] {
   const gap = displayedMinutes(arrival, departure, Math.floor(transfer.scheduled_gap_seconds / 60))
   const lines = [
-    t('transferAt', { station: transfer.from_stop_name }),
+    t('transferAt', { station: shortStopName(transfer.from_stop_name) }),
     t('scheduledGap', { minutes: gap }),
   ]
   if (transfer.pathway_traversal_seconds !== null) {
-    lines.push(t('pathwayWalk', { minutes: Math.max(1, Math.ceil(transfer.pathway_traversal_seconds / 60)) }))
+    lines.push(t('pathwayWalk', { minutes: walkMinutes(transfer.pathway_traversal_seconds) }))
   }
   return lines
 }

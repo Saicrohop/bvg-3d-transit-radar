@@ -147,7 +147,7 @@ function renderRadar() {
 }
 
 describe('Site areas', () => {
-  const journeyCard = () => screen.findByRole('button', { name: /^U2, S\+U Alexanderplatz/ })
+  const journeyCard = () => screen.findByRole('button', { name: /^U2, \d/ })
   const navigation = () => screen.getByRole('navigation', { name: 'Site areas' })
   const settle = () => act(async () => { await vi.dynamicImportSettled() })
 

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 
 import { useI18n } from '../i18n'
 import { lineLabel } from '../planner/journeyText'
+import { shortStopName } from '../planner/stopName'
 import { TimeSelect } from '../planner/TimeSelect'
 import '../planner/planner.css'
 import { NAME_LIMIT, type JourneyDraft } from './favorites'
@@ -42,7 +43,9 @@ export function JourneyForm({ label, draft, allowReturn, onSave, onCancel }: {
 
   return (
     <form className="planner-save" aria-label={label} onSubmit={onSubmit}>
-      <p className="planner-save-route">{`${draft.origin.name} → ${draft.destination.name}`}</p>
+      <p className="planner-save-route">
+        {`${shortStopName(draft.origin.name)} → ${shortStopName(draft.destination.name)}`}
+      </p>
       <ul className="planner-save-lines">
         {draft.lines.map((line, index) => {
           const lineName = lineLabel(line.shortName, line.mode, t)

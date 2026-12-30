@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider, type Locale } from '../i18n'
 import type { JourneyItem } from './journeyFormat'
 import { JourneyList } from './JourneyList'
+import { u2S25Item } from './testFixtures'
 import type { JourneySearchResponse, ScheduledJourney, Station, TransferSuggestion } from './types'
 
 // 2026-12-11 21:45 Berlin (UTC+1)
@@ -112,26 +113,87 @@ describe('JourneyList', () => {
       },
     }), { origin })
     expect(screen.getAllByText(/from U Alexanderplatz \[Tram\]/)).toHaveLength(2)
-    expect(screen.getByText('21:48 → 22:04 · 16 min · from U Alexanderplatz [Tram] · Platform 2')).toBeTruthy()
+    expect(cards()[0].textContent).toContain('16 min, direct, Platform 2from U Alexanderplatz [Tram]')
     expect(screen.getAllByRole('button', { name: /from U Alexanderplatz \[Tram\], / })).toHaveLength(2)
-    expect(screen.getByText('21:49 → 22:04 · 15 min · Platform 2')).toBeTruthy()
+    expect(cards()[1].textContent).toContain('21:49 – 22:04')
+    expect(cards()[1].textContent).not.toContain('from ')
   })
 
-  it('shows the line, destination, countdown, times, duration and platform', () => {
-    renderList(response())
+  it('shows the countdown first, then the times, the ribbon and the facts', () => {
+    const item = u2S25Item()
+    // 19:51 Berlin
+    renderList(response({ direct_journeys: [], transfer_suggestion: item.suggestion }), {
+      now: new Date('2026-12-11T18:51:00Z'),
+    })
 
-    expect(cards()[0].textContent).toBe('U2→ Pankowin 3 min21:48 → 22:04 · 16 min · Platform 2')
-    expect(labels()).toEqual(['U2, Pankow, 21:48 → 22:04, 16 min, Platform 2, departs in 3 minutes, scheduled time'])
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Direct journeys')
+    expect(cards()[0].querySelector('.planner-card-headline')?.textContent).toBe('Leaves in 6 min')
+    expect(cards()[0].querySelector('.planner-card-times')?.textContent).toBe('19:57 – 20:10')
+    expect(cards()[0].querySelector('.planner-card-facts')?.textContent)
+      .toBe('13 min, 1 change, about 4 min walk, Platform 2')
+    expect(cards()[0].querySelector('.planner-ribbon')?.getAttribute('aria-hidden')).toBe('true')
+    expect(labels()).toEqual([
+      'U2, S25, 19:57 – 20:10, 13 min, 1 change, about 4 min walk, Platform 2, departs in 6 minutes, scheduled time',
+    ])
+  })
+
+  it('gives each part of the ribbon its share of the time', () => {
+    renderList(response({ direct_journeys: [], transfer_suggestion: u2S25Item().suggestion }))
+
+    const parts = [...cards()[0].querySelector('.planner-ribbon')!.children] as HTMLElement[]
+    expect(parts.map((part) => [part.className, part.style.flex, part.textContent])).toEqual([
+      ['planner-ribbon-ride', '390 1 0px', 'U2'],
+      ['planner-ribbon-walk', '236 1 0px', ''],
+      ['planner-ribbon-wait', '112 1 0px', ''],
+      ['planner-ribbon-ride', '96 1 0px', 'S25'],
+    ])
+    expect(parts.map((part) => part.dataset.shape)).toEqual(['square', undefined, undefined, 'round'])
+  })
+
+  it('keeps every line of a long journey in the ribbon', () => {
+    renderList(response({ direct_journeys: [], transfer_suggestion: suggestion(['U1', 'U2', 'U3', 'U5', 'M10']) }))
+
+    const ribbon = cards()[0].querySelector<HTMLElement>('.planner-ribbon')!
+    expect([...ribbon.querySelectorAll('.planner-ribbon-ride')].map((ride) => ride.textContent))
+      .toEqual(['U1', 'U2', 'U3', 'U5', 'M10'])
+    expect(ribbon.dataset.crowded).toBeDefined()
+    expect(labels()[0]).toContain('U1, U2, U3, U5, M10, ')
+  })
+
+  it('has the times as the headline when the departure is over an hour away', () => {
+    renderList(response({ direct_journeys: [journey({ departure_time: '23:00:00', arrival_time: '23:10:00' })] }))
+
+    expect(cards()[0].querySelector('.planner-card-headline')?.textContent).toBe('23:00 – 23:10')
+    expect(cards()[0].querySelector('.planner-card-times')).toBeNull()
+    expect(cards()[0].textContent).not.toContain('Leaves')
+  })
+
+  it.each([
+    ['en', '2 changes, about 3 min walk'],
+    ['de', '2 Umstiege, ca. 3 min Fußweg'],
+    ['pt', '2 trocas, cerca de 3 min a pé'],
+  ] as const)('sums the known walks of all transfers, each rounded up (%s)', (locale, text) => {
+    const { transfers } = u2S25Item().suggestion
+    renderList(response({
+      direct_journeys: [],
+      transfer_suggestion: {
+        ...suggestion(['U2', 'U6', 'M10']),
+        transfers: [
+          { ...transfers[0], pathway_traversal_seconds: 61 },
+          { ...transfers[0], pathway_traversal_seconds: 0 },
+        ],
+      },
+    }), { locale })
+
+    expect(cards()[0].querySelector('.planner-card-facts')?.textContent).toContain(text)
   })
 
   // The feed has seconds that are not shown: the duration has to match the times beside it.
   it.each([
-    ['hidden seconds', '2026-12-11', '08:04:00', '08:20:30', 990, '08:04 → 08:20', 16],
-    ['midnight', '2026-12-11', '23:50:40', '24:10:00', 1160, '23:50 → 00:10 +1', 20],
-    ['a night trip of the previous service day', '2026-12-10', '24:40:00', '25:00:40', 1240, '00:40 → 01:00', 20],
-    ['a night trip that starts on the previous day', '2026-12-10', '23:58:50', '24:05:10', 380, '23:58 -1 → 00:05', 7],
-    ['an arrival written without its day', '2026-12-11', '23:50:00', '00:10:00', 1200, '23:50 → 00:10', 20],
+    ['hidden seconds', '2026-12-11', '08:04:00', '08:20:30', 990, '08:04 – 08:20', 16],
+    ['midnight', '2026-12-11', '23:50:40', '24:10:00', 1160, '23:50 – 00:10 +1', 20],
+    ['a night trip of the previous service day', '2026-12-10', '24:40:00', '25:00:40', 1240, '00:40 – 01:00', 20],
+    ['a night trip that starts on the previous day', '2026-12-10', '23:58:50', '24:05:10', 380, '23:58 -1 – 00:05', 7],
+    ['an arrival written without its day', '2026-12-11', '23:50:00', '00:10:00', 1200, '23:50 – 00:10', 20],
   ])('shows and says the duration between the displayed times: %s', (_, service_date, departure_time, arrival_time, duration_seconds, times, minutes) => {
     renderList(response({
       direct_journeys: [journey({ service_date, departure_time, arrival_time, duration_seconds })],
@@ -140,7 +202,8 @@ describe('JourneyList', () => {
 
     expect(cards()).toHaveLength(2)
     for (const card of cards()) {
-      expect(card.textContent).toContain(`${times} · ${minutes} min`)
+      expect(card.textContent).toContain(times)
+      expect(card.querySelector('.planner-card-facts')?.textContent?.startsWith(`${minutes} min, `)).toBe(true)
       expect(card.getAttribute('aria-label')?.split(', ')).toEqual(expect.arrayContaining([times, `${minutes} min`]))
     }
   })
@@ -161,7 +224,7 @@ describe('JourneyList', () => {
   it('says out loud that a departure happening now is a scheduled one', () => {
     renderList(response({ direct_journeys: [journey({ departure_time: '21:45:00' })] }))
 
-    expect(screen.getByText('now')).toBeTruthy()
+    expect(screen.getByText('Leaves now')).toBeTruthy()
     expect(labels()[0]).toContain('departs now, scheduled time')
   })
 
@@ -183,8 +246,8 @@ describe('JourneyList', () => {
   it('shows no countdown for another day and marks it +1', () => {
     renderList(response({ direct_journeys: [journey({ service_date: '2026-12-12' })] }))
 
-    expect(cards()[0].textContent).toContain('21:48 +1 → 22:04 +1')
-    expect(cards()[0].textContent).not.toMatch(/in \d+ min|departed/)
+    expect(cards()[0].textContent).toContain('21:48 +1 – 22:04 +1')
+    expect(cards()[0].textContent).not.toMatch(/Leaves|departed/)
   })
 
   it.each([
@@ -238,7 +301,7 @@ describe('JourneyList', () => {
     )
 
     expect(cards().map((card) => card.getAttribute('aria-pressed'))).toEqual(['true', 'false'])
-    expect(cards()[1].textContent).toContain('21:58 → 22:14')
+    expect(cards()[1].textContent).toContain('21:58 – 22:14')
     fireEvent.click(cards()[1])
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(
       { kind: 'transfer', suggestion: second, searchedServiceDate: '2026-12-11' },
@@ -255,7 +318,7 @@ describe('JourneyList', () => {
 
     expect(screen.getAllByRole('heading').at(-1)!.textContent).toBe('Other ways, by other lines')
     expect(cards()).toHaveLength(2)
-    expect(cards()[1].textContent).toContain('21:50 → 22:47')
+    expect(cards()[1].textContent).toContain('21:50 – 22:47')
     fireEvent.click(cards()[1])
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(
       { kind: 'transfer', suggestion: way, searchedServiceDate: '2026-12-11' },
@@ -282,9 +345,9 @@ describe('JourneyList', () => {
     renderList(
       response({
         direct_journeys: [
-          journey({ trip_id: 'early', trip_headsign: 'Early', departure_time: '05:10:00', arrival_time: '05:30:00' }),
+          journey({ trip_id: 'early', departure_time: '05:10:00', arrival_time: '05:30:00' }),
           journey({
-            trip_id: 'night', trip_headsign: 'Night', service_date: '2026-12-10',
+            trip_id: 'night', service_date: '2026-12-10',
             departure_time: '24:40:00', arrival_time: '25:00:00',
           }),
         ],
@@ -292,15 +355,16 @@ describe('JourneyList', () => {
       { now: new Date('2026-12-10T23:30:00Z'), departureAfter: '00:30:00' },
     )
 
-    expect(labels()[0]).toContain('Night, 00:40 → 01:00,')
+    expect(labels()[0]).toContain('U2, 00:40 – 01:00,')
     expect(labels()[0]).toContain('departs in 10 minutes')
-    expect(labels()[1]).toContain('Early')
+    expect(labels()[1]).toContain('05:10 – 05:30')
   })
 
   it('names the mode when a line has no short name', () => {
     renderList(response({ direct_journeys: [journey({ route_short_name: null, route_mode: 'tram' })] }), { locale: 'de' })
 
-    expect(cards()[0].querySelector('.planner-chip')?.textContent).toBe('Tram')
+    expect(cards()[0].querySelector('.planner-ribbon-ride')?.textContent).toBe('Tram')
+    expect(labels()[0]?.startsWith('Tram, ')).toBe(true)
   })
 
   it.each([
@@ -316,6 +380,6 @@ describe('JourneyList', () => {
   ] as const)('uses the %s platform word for %s', (locale, mode, word) => {
     renderList(response({ direct_journeys: [journey({ route_mode: mode })] }), { locale })
 
-    expect(cards()[0].textContent?.endsWith(`· ${word}`)).toBe(true)
+    expect(cards()[0].textContent?.endsWith(`, ${word}`)).toBe(true)
   })
 })

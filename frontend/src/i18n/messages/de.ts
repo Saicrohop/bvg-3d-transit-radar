@@ -59,8 +59,9 @@ export const de: Record<MessageKey, string> = {
 
   // Journey list
   scheduledTimes: 'Fahrplanzeiten',
-  inMinutes: 'in {minutes} Min.',
-  departingNow: 'jetzt',
+  leavesInOne: 'Abfahrt in {count} min',
+  leavesInMany: 'Abfahrt in {count} min',
+  leavesNow: 'Abfahrt jetzt',
   departed: 'abgefahren (laut Fahrplan)',
   departsInA11yOne: 'Abfahrt in {count} Minute, laut Fahrplan',
   departsInA11yMany: 'Abfahrt in {count} Minuten, laut Fahrplan',
@@ -86,6 +87,12 @@ export const de: Record<MessageKey, string> = {
     'Falls du diese Verbindung verpasst: {lines} um {departure}, Ankunft {arrival} ({minutes} Min. später)',
   scheduledGap: 'geplante Wartezeit {minutes} Min.',
   durationMinutes: '{minutes} Min.',
+  direct: 'direkt',
+  changesOne: '{count} Umstieg',
+  changesMany: '{count} Umstiege',
+  walkMinutes: 'ca. {minutes} min Fußweg',
+  stopsOnTheWayOne: '{count} Halt unterwegs',
+  stopsOnTheWayMany: '{count} Halte unterwegs',
 
   // Transport modes
   mode_u_bahn: 'U-Bahn',

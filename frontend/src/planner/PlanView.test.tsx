@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { I18nProvider, type Locale } from '../i18n'
 import { PlannerApiError, type PlannerClient } from './plannerClient'
 import { PlanView } from './PlanView'
+import { shortStopName } from './stopName'
 import { directJourneyFixture, locatedJourneyFixture, twoLegSuggestionFixture } from './testFixtures'
 import type { JourneySearchResponse, Station, StationListResponse } from './types'
 import type { useStations } from './useStations'
@@ -68,8 +69,8 @@ function setup({ stations = {} as Partial<Stations>, locale = 'en' as Locale } =
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 const find = () => button('Find journeys')
 const click = (name: string | RegExp) => fireEvent.click(button(name))
-const card = () => button(/^U2, S\+U Alexanderplatz/)
-const cardOrNull = () => screen.queryByRole('button', { name: /^U2, S\+U Alexanderplatz/ })
+const card = () => button(/^U2, \d/)
+const cardOrNull = () => screen.queryByRole('button', { name: /^U2, \d/ })
 
 function pick(field: 'From' | 'To', chosen: Station) {
   const input = screen.getByRole('combobox', { name: field })
@@ -204,7 +205,7 @@ describe('PlanView', () => {
 
     click(/^U2, S1/)
 
-    expect(screen.getByText('Transfer at S+U Potsdamer Platz')).toBeTruthy()
+    expect(screen.getByText('Transfer at Potsdamer Platz')).toBeTruthy()
   })
 
   it('opens the first journey found, with its stops and the button to save it', async () => {
@@ -217,7 +218,7 @@ describe('PlanView', () => {
     expect(screen.queryByText(hint)).toBeNull()
     expect(card().getAttribute('aria-pressed')).toBe('true')
     const detail = screen.getByRole('region', { name: 'Journey details' })
-    expect(within(detail).getByText('U Nollendorfplatz (Berlin)', { selector: '.planner-stop-name' })).toBeTruthy()
+    expect(within(detail).getByText('Nollendorfplatz', { selector: '.planner-stop-name' })).toBeTruthy()
 
     expect(button('Save journey')).toBeTruthy()
   })
@@ -229,7 +230,7 @@ describe('PlanView', () => {
     })
     chooseRoute()
     await search()
-    expect(screen.getByText('Transfer at S+U Potsdamer Platz')).toBeTruthy()
+    expect(screen.getByText('Transfer at Potsdamer Platz')).toBeTruthy()
 
     client.planStationJourneys.mockResolvedValueOnce({ ...directJourneyFixture, direct_journeys: [] })
     await search()
@@ -357,7 +358,7 @@ describe('PlanView', () => {
     await search()
     expect(screen.getByText('If you miss it: U2 + S1 at 08:07, arrives 08:25 (5 min later)')).toBeTruthy()
 
-    click(/08:07 → 08:25/)
+    click(/08:07 – 08:25/)
 
     expect(screen.queryByText(/If you miss it/)).toBeNull()
   })
@@ -546,7 +547,7 @@ describe('PlanView', () => {
     expect(find().disabled).toBe(false)
   })
 
-  const star = (chosen: Station) => button(`Show ${chosen.name} first in the list`)
+  const star = (chosen: Station) => button(`Show ${shortStopName(chosen.name)} first in the list`)
   const listed = (field: 'From' | 'To') => {
     fireEvent.click(screen.getByRole('combobox', { name: field }))
     return within(screen.getByRole('listbox', { name: field }))
@@ -568,13 +569,13 @@ describe('PlanView', () => {
     expect(star(ALEX).getAttribute('aria-pressed')).toBe('false')
     expect(card().getAttribute('aria-pressed')).toBe('true')
     for (const field of ['From', 'To'] as const) {
-      expect(listed(field)[0]).toBe(`${ZOO.name}, U2, saved station`)
+      expect(listed(field)[0]).toBe('Zoologischer Garten, U2, saved station')
       fireEvent.keyDown(screen.getByRole('combobox', { name: field }), { key: 'Escape' })
     }
 
     fireEvent.click(star(ZOO))
     expect(stored()).toEqual([])
-    expect(listed('From')[0]).toBe(`${ALEX.name}, U2`)
+    expect(listed('From')[0]).toBe('Alexanderplatz, U2')
     expect(client.planStationJourneys).toHaveBeenCalledOnce()
   })
 
@@ -660,7 +661,7 @@ describe('PlanView: saving a journey', () => {
       { ...journey, trip_id: 'later', departure_time: '08:12:00', arrival_time: '08:28:00' },
     ],
   }
-  const cards = () => screen.getAllByRole('button', { name: /^U2, S\+U Alexanderplatz/ })
+  const cards = () => screen.getAllByRole('button', { name: /^U2, \d/ })
   const choose = (index = 0) => fireEvent.click(cards()[index])
   const nameField = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' })
   const form = () => screen.queryByRole('textbox', { name: 'Name' })
@@ -806,7 +807,7 @@ describe('PlanView: saving a journey', () => {
       departure_after: '17:00:00',
       direct_limit: 5,
     })
-    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'From' }).value).toBe(ALEX.name)
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'From' }).value).toBe('Alexanderplatz')
     expect(button('Other time').getAttribute('aria-pressed')).toBe('true')
     expect(statuses()).toContain(HINT)
     expect(screen.queryByText(SAVED)).toBeNull()
@@ -955,8 +956,8 @@ describe('PlanView: saved journeys', () => {
     click('Find journeys for Work')
     await settle()
 
-    expect(field('From').value).toBe(NOLLENDORF.name)
-    expect(field('To').value).toBe(ALEX.name)
+    expect(field('From').value).toBe('Nollendorfplatz')
+    expect(field('To').value).toBe('Alexanderplatz')
     expect(button('Now').getAttribute('aria-pressed')).toBe('true')
     expect(client.planStationJourneys).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -978,7 +979,7 @@ describe('PlanView: saved journeys', () => {
     click('Find journeys for Work')
     await settle()
 
-    expect(field('To').value).toBe(ALEX.name)
+    expect(field('To').value).toBe('Alexanderplatz')
     expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ destination_station_id: ALEX.station_id })
   })
 
@@ -1034,8 +1035,8 @@ describe('PlanView: saved journeys', () => {
     click('Find journeys for Work')
     await settle()
 
-    expect(field('From').value).toBe(NOLLENDORF.name)
-    expect(field('To').value).toBe(ALEX.name)
+    expect(field('From').value).toBe('Nollendorfplatz')
+    expect(field('To').value).toBe('Alexanderplatz')
     expect(client.planStationJourneys).not.toHaveBeenCalled()
     expect(screen.getByRole('alert').textContent).toContain('outside the available schedule')
   })
@@ -1109,7 +1110,7 @@ describe('PlanView: saved journeys', () => {
   it('announces a star that could not be saved every time', () => {
     setup()
     chooseRoute()
-    const star = () => click(`Show ${ALEX.name} first in the list`)
+    const star = () => click('Show Alexanderplatz first in the list')
     setItem.mockImplementationOnce(blocked).mockImplementationOnce(blocked)
 
     star()

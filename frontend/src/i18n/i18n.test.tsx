@@ -102,8 +102,8 @@ describe('messages', () => {
   })
 
   it('interpolates parameters and keeps unknown placeholders', () => {
-    expect(createTranslator('en')('inMinutes', { minutes: 5 })).toBe('in 5 min')
-    expect(createTranslator('en')('inMinutes', {})).toBe('in {minutes} min')
+    expect(createTranslator('en')('durationMinutes', { minutes: 5 })).toBe('5 min')
+    expect(createTranslator('en')('durationMinutes', {})).toBe('{minutes} min')
   })
 
   it('falls back to English when a key is missing at run time', () => {

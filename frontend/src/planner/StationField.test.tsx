@@ -52,6 +52,20 @@ const activeOption = () => {
 afterEach(cleanup)
 
 describe('StationField', () => {
+  it.each(['S+U Alex', 'Alex'])('finds a station by its full or short name: %s', (text) => {
+    render(<Harness />)
+    type(text)
+
+    expect(names()).toEqual(['Alexanderplatz, U2, S5'])
+  })
+
+  it('keeps the full name of two stations that would look the same', () => {
+    render(<Harness stations={[station('a', 'S Buch (Berlin)'), station('b', 'Buch')]} />)
+    fireEvent.click(input())
+
+    expect(names()).toEqual(['S Buch (Berlin)', 'Buch'])
+  })
+
   it('shows the stations on the first click, before anything is typed', () => {
     render(<Harness />)
     expect(input().getAttribute('aria-expanded')).toBe('false')
@@ -62,9 +76,9 @@ describe('StationField', () => {
     expect(input().getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByRole('listbox').id).toBe(input().getAttribute('aria-controls'))
     expect(names()).toEqual([
-      'S+U Alexanderplatz Bhf (Berlin), U2, S5',
-      'U Nollendorfplatz (Berlin), U1',
-      'S+U Zoologischer Garten Bhf (Berlin)',
+      'Alexanderplatz, U2, S5',
+      'Nollendorfplatz, U1',
+      'Zoologischer Garten',
     ])
   })
 
@@ -73,7 +87,7 @@ describe('StationField', () => {
     fireEvent.click(input())
     type('alexander')
 
-    expect(names()).toEqual(['S+U Alexanderplatz Bhf (Berlin), U2, S5'])
+    expect(names()).toEqual(['Alexanderplatz, U2, S5'])
   })
 
   it('collapses after a choice and shows the station with its lines', () => {
@@ -85,7 +99,7 @@ describe('StationField', () => {
 
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(ALEX)
     expect(screen.queryByRole('listbox')).toBeNull()
-    expect(input().value).toBe(ALEX.name)
+    expect(input().value).toBe('Alexanderplatz')
     const lines = document.getElementById(input().getAttribute('aria-describedby') ?? '')
     expect(lines?.textContent).toBe('U2, S5')
   })
@@ -148,12 +162,12 @@ describe('StationField', () => {
     key('Escape')
 
     expect(screen.queryByRole('listbox')).toBeNull()
-    expect(input().value).toBe(NOLLENDORF.name)
+    expect(input().value).toBe('Nollendorfplatz')
     expect(onSelect).not.toHaveBeenCalled()
   })
 
   it.each([
-    ['the chosen station', NOLLENDORF, NOLLENDORF.name],
+    ['the chosen station', NOLLENDORF, 'Nollendorfplatz'],
     ['an empty field', undefined, ''],
   ])('restores %s when abandoned text loses the focus', (_, initial, expected) => {
     const onSelect = vi.fn()
@@ -175,7 +189,7 @@ describe('StationField', () => {
     input().focus()
     fireEvent.click(input())
 
-    expect([input().selectionStart, input().selectionEnd]).toEqual([0, ALEX.name.length])
+    expect([input().selectionStart, input().selectionEnd]).toEqual([0, 'Alexanderplatz'.length])
     expect(options()).toHaveLength(3)
   })
 
@@ -228,7 +242,7 @@ describe('StationField', () => {
     const { rerender } = render(<StationField {...NO_STARS} label="From" stations={STATIONS} selected={ALEX} onSelect={() => {}} />)
     rerender(<StationField {...NO_STARS} label="From" stations={[ZOO]} selected={ALEX} onSelect={() => {}} />)
 
-    expect(input().value).toBe(ALEX.name)
+    expect(input().value).toBe('Alexanderplatz')
   })
 
   it('lists saved stations first and names them as saved, also for the keyboard', () => {
@@ -236,9 +250,9 @@ describe('StationField', () => {
     key('ArrowDown')
 
     expect(names()).toEqual([
-      'S+U Zoologischer Garten Bhf (Berlin), saved station',
-      'S+U Alexanderplatz Bhf (Berlin), U2, S5',
-      'U Nollendorfplatz (Berlin), U1',
+      'Zoologischer Garten, saved station',
+      'Alexanderplatz, U2, S5',
+      'Nollendorfplatz, U1',
     ])
     expect(activeOption()).toContain('Zoologischer')
     const star = '[data-icon="star-filled"]'
@@ -252,7 +266,7 @@ describe('StationField', () => {
   ])('offers a star button outside the list for %s', (_, starred, pressed) => {
     const onToggleStar = vi.fn()
     render(<Harness initial={ALEX} starred={starred} onToggleStar={onToggleStar} />)
-    const star = screen.getByRole('button', { name: `Show ${ALEX.name} first in the list` })
+    const star = screen.getByRole('button', { name: 'Show Alexanderplatz first in the list' })
 
     expect(star.getAttribute('aria-pressed')).toBe(pressed)
     expect(star.getAttribute('type')).toBe('button')

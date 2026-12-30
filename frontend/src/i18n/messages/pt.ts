@@ -59,17 +59,18 @@ export const pt: Record<MessageKey, string> = {
 
   // Journey list
   scheduledTimes: 'Horários programados',
-  inMinutes: 'em {minutes} min',
-  departingNow: 'agora',
+  leavesInOne: 'Sai em {count} min',
+  leavesInMany: 'Sai em {count} min',
+  leavesNow: 'Sai agora',
   departed: 'partiu (programado)',
   departsInA11yOne: 'parte em {count} minuto, horário programado',
   departsInA11yMany: 'parte em {count} minutos, horário programado',
   departsNowA11y: 'parte agora, horário programado',
   directJourneys: 'Viagens diretas',
-  transferSuggestion: 'Uma sugestão com baldeação, não uma lista completa',
-  noDirectButTransfer: 'Sem viagem direta. Com baldeação (não é uma lista completa):',
+  transferSuggestion: 'Uma sugestão com troca, não uma lista completa',
+  noDirectButTransfer: 'Sem viagem direta. Com troca (não é uma lista completa):',
   noJourneys:
-    'Nenhuma viagem direta após {time} e nenhuma sugestão com baldeação que chegue em até 4 horas. Isso não significa que não exista rota nem que haja cancelamento.',
+    'Nenhuma viagem direta após {time} e nenhuma sugestão com troca que chegue em até 4 horas. Isso não significa que não exista rota nem que haja cancelamento.',
 
   // Journey detail
   chooseJourney: 'Escolha uma viagem para ver as paradas e o mapa.',
@@ -77,7 +78,7 @@ export const pt: Record<MessageKey, string> = {
   platformStop: 'Plataforma {platform}',
   leavesFrom: 'saída de {stop}',
   pathwayWalk: 'caminhada de cerca de {minutes} min (segundo a tabela de horários)',
-  transferAt: 'Baldeação em {station}',
+  transferAt: 'Troca em {station}',
   ifMissed: 'Se você perder esta viagem: {lines}, saída {departure}, chegada {arrival}',
   ifMissedConnection: 'Se você perder {line}: {lines}, saída {departure}, chegada {arrival}',
   ifMissedNothing: 'Se você perder {line}: nenhuma boa conexão encontrada depois',
@@ -86,6 +87,12 @@ export const pt: Record<MessageKey, string> = {
     'Se você perder esta viagem: {lines}, saída {departure}, chegada {arrival} ({minutes} min depois)',
   scheduledGap: 'espera programada de {minutes} min',
   durationMinutes: '{minutes} min',
+  direct: 'direto',
+  changesOne: '{count} troca',
+  changesMany: '{count} trocas',
+  walkMinutes: 'cerca de {minutes} min a pé',
+  stopsOnTheWayOne: '{count} parada no caminho',
+  stopsOnTheWayMany: '{count} paradas no caminho',
 
   // Transport modes
   mode_u_bahn: 'U-Bahn',

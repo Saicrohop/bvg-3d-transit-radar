@@ -91,7 +91,7 @@ describe('FavoriteList', () => {
     expect(title()).toBeTruthy()
     expect(titles()).toEqual(['Home', 'Work'])
     const card = screen.getByRole('article', { name: 'Work' })
-    expect(within(card).getByText(`${NOLLENDORF.name} → ${ALEX.name}`)).toBeTruthy()
+    expect(within(card).getByText('Nollendorfplatz → Alexanderplatz')).toBeTruthy()
     expect(within(card).getAllByRole('listitem').map((line) => line.textContent)).toEqual(['U2', 'Bus'])
     expect(within(card).getByText('I leave at 08:02')).toBeTruthy()
     expect(within(card).getByText('Mon, Tue, Sat').getAttribute('aria-hidden')).toBe('true')

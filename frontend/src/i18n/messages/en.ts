@@ -71,6 +71,8 @@ export const en = {
   directJourneys: 'Direct journeys',
   transferSuggestion: 'One suggestion with a transfer, not a complete list',
   noDirectButTransfer: 'No direct journey. With a transfer (not a complete list):',
+  later: 'Later',
+  noLater: 'No later journeys found.',
   noJourneys:
     'No direct journey after {time}, and no transfer suggestion arriving within 4 hours. This does not mean there is no route or that a service is cancelled.',
 

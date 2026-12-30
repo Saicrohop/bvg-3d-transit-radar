@@ -72,6 +72,8 @@ export const de: Record<MessageKey, string> = {
   directJourneys: 'Direkte Verbindungen',
   transferSuggestion: 'Ein Vorschlag mit Umstieg, keine vollständige Liste',
   noDirectButTransfer: 'Keine direkte Verbindung. Mit Umstieg (keine vollständige Liste):',
+  later: 'Später',
+  noLater: 'Keine späteren Fahrten gefunden.',
   noJourneys:
     'Keine direkte Verbindung nach {time} und kein Vorschlag mit Umstieg, der innerhalb von 4 Stunden ankommt. Das bedeutet weder, dass es keine Verbindung gibt, noch, dass eine Fahrt ausfällt.',
 

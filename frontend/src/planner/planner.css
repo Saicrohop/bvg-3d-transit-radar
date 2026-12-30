@@ -217,6 +217,10 @@
 
 .planner-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .planner-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
+/* Positioned, so the message that is only announced stays within it. */
+.planner-later { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.planner-later > .planner-choice { min-height: 48px; }
+.planner-later > .planner-choice[aria-disabled] { cursor: default; }
 
 /* ---- Journey ---- */
 /* No border: the lift sets a journey apart, and the outline marks the open one. */
@@ -375,7 +379,7 @@
 .planner-favorite-confirm { display: grid; gap: 8px; }
 
 /* ---- Focus ---- */
-.planner :is(button, input, select, summary, h2, .planner-outcome, .planner-return-hint):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.planner :is(button, input, select, summary, h2, .planner-outcome, .planner-return-hint, .planner-later > .planner-message):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 /* Inside a box of its own, so the ring stays within it. */
 .planner-route .planner-input:focus-visible { outline-offset: -2px; }
 /* The open card already has an outline, so its focus adds a second ring inside. */

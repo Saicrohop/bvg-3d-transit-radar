@@ -1,5 +1,5 @@
 // Pure rules for journey cards and the stop timeline (no React, no translated text).
-import { departureCountdown, gtfsTimeToEpochMs } from './berlinTime'
+import { berlinNow, departureCountdown, gtfsTimeToEpochMs } from './berlinTime'
 import type { JourneySearchResponse, ScheduledJourney, ScheduledTransfer, TransferSuggestion, TransitMode } from './types'
 
 export type JourneyItem = (
@@ -68,21 +68,36 @@ export function otherWays(alternatives: JourneySearchResponse | null): TransferS
   return (alternatives?.other_ways ?? []).filter((way) => way.legs.length > 1)
 }
 
+/** Service date, trips and departures: what makes two found journeys the same one. */
+export function journeyKey(item: JourneyItem): string {
+  const rides = item.kind === 'direct' ? [item.journey] : item.suggestion.legs
+  return [timesOf(item).service_date, ...rides.map((ride) => `${ride.trip_id}-${ride.departure_time}`)].join()
+}
+
+export function sameJourney(a: JourneyItem, b: JourneyItem): boolean {
+  return journeyKey(a) === journeyKey(b)
+}
+
 /** The same journey with what to take after each missed connection, once that is known. */
-export function withMissedConnections(item: JourneyItem, alternatives: JourneySearchResponse | null): JourneyItem {
-  if (item.kind === 'direct' || !alternatives) return item
-  const rides = ({ service_date, legs }: TransferSuggestion) =>
-    [service_date, ...legs.map((leg) => `${leg.trip_id}-${leg.departure_time}`)].join()
-  const suggestion = transferSuggestions(alternatives).find((one) => rides(one) === rides(item.suggestion))
+export function withMissedConnections(item: JourneyItem, alternatives: JourneySearchResponse[]): JourneyItem {
+  if (item.kind === 'direct') return item
+  const suggestion = alternatives
+    .flatMap(transferSuggestions)
+    .find((one) => sameJourney({ kind: 'transfer', suggestion: one }, item))
   return suggestion ? { ...item, suggestion } : item
+}
+
+/** The main group of the results: the direct journeys, or without any, those with a transfer. */
+export function mainJourneys(response: JourneySearchResponse, searchedServiceDate: string): JourneyItem[] {
+  if (response.direct_journeys.length > 0) {
+    return sortDirect(response.direct_journeys).map((journey) => ({ kind: 'direct', journey, searchedServiceDate }))
+  }
+  return transferSuggestions(response).map((suggestion) => ({ kind: 'transfer', suggestion, searchedServiceDate }))
 }
 
 /** The first card of the results; null without a journey. */
 export function firstJourney(response: JourneySearchResponse, searchedServiceDate: string): JourneyItem | null {
-  const [journey] = sortDirect(response.direct_journeys)
-  if (journey) return { kind: 'direct', journey, searchedServiceDate }
-  const [suggestion] = transferSuggestions(response)
-  return suggestion ? { kind: 'transfer', suggestion, searchedServiceDate } : null
+  return mainJourneys(response, searchedServiceDate)[0] ?? null
 }
 
 type JourneyTimes = { service_date: string; departure_time: string; arrival_time: string }
@@ -92,17 +107,29 @@ export function timesOf(item: JourneyItem): JourneyTimes {
   return item.kind === 'direct' ? item.journey : item.suggestion
 }
 
+/** What to ask for to find journeys after these: the minute after the latest departure. */
+export function departureAfterLast(items: JourneyItem[]): { serviceDate: string; departureAfter: string } {
+  const last = Math.max(...items.map((item) => (
+    gtfsTimeToEpochMs(timesOf(item).service_date, timesOf(item).departure_time)
+  )))
+  const { serviceDate, time } = berlinNow(new Date(last + 60_000))
+  return { serviceDate, departureAfter: `${time}:00` }
+}
+
 /**
- * What to take if `item` is missed: of the journeys found that leave after it and have not
- * departed by `now`, the one that arrives first. Null when the search found none.
+ * What to take if `item` is missed: of the journeys found, `more` of them added later, that
+ * leave after it and have not departed by `now`, the one that arrives first. Null without one.
  */
-export function nextJourney(response: JourneySearchResponse, item: JourneyItem, now: Date): JourneyItem | null {
+export function nextJourney(
+  response: JourneySearchResponse, item: JourneyItem, now: Date, more: JourneyItem[] = [],
+): JourneyItem | null {
   const { searchedServiceDate } = item
   const found: JourneyItem[] = [
     ...response.direct_journeys.map((journey) => ({ kind: 'direct' as const, journey, searchedServiceDate })),
     ...[...transferSuggestions(response), ...otherWays(response)].map((suggestion) => (
       { kind: 'transfer' as const, suggestion, searchedServiceDate }
     )),
+    ...more,
   ]
   const departure = (one: JourneyItem) => gtfsTimeToEpochMs(timesOf(one).service_date, timesOf(one).departure_time)
   const arrival = (one: JourneyItem) => gtfsTimeToEpochMs(timesOf(one).service_date, timesOf(one).arrival_time)

@@ -856,6 +856,274 @@ describe('PlanView: home and results', () => {
   })
 })
 
+describe('PlanView: later journeys', () => {
+  const NO_LATER = 'No later journeys found.'
+  const [journey] = directJourneyFixture.direct_journeys
+  const ride = (departure_time: string, arrival_time: string, service_date = journey.service_date) =>
+    ({ ...journey, trip_id: `${service_date} ${departure_time}`, service_date, departure_time, arrival_time })
+  const answer = (...direct_journeys: typeof journey[]): JourneySearchResponse =>
+    ({ ...directJourneyFixture, direct_journeys })
+  const FIRST = answer(ride('08:02:00', '08:18:00'), ride('08:12:00', '08:28:00'))
+  const NEXT = answer(ride('08:12:00', '08:28:00'), ride('08:22:00', '08:38:00'))
+  const noDirect = (suggestion: JourneySearchResponse['transfer_suggestion']): JourneySearchResponse =>
+    ({ ...directJourneyFixture, direct_journeys: [], transfer_suggestion: suggestion })
+  /** The journey with a transfer of the fixtures, ten minutes later. */
+  const laterChange = {
+    ...twoLegSuggestionFixture,
+    departure_time: '08:12:00',
+    arrival_time: '08:30:00',
+    legs: twoLegSuggestionFixture.legs.map((leg) => ({ ...leg, trip_id: `${leg.trip_id}-b` })),
+  }
+
+  const cards = () => screen.getAllByRole('button', { name: /^U2/ })
+  const departures = () => cards().map((one) => one.getAttribute('aria-label')!.match(/\d\d:\d\d/)![0])
+  const later = () => button('Later')
+  const laterOrNull = () => screen.queryByRole('button', { name: 'Later' })
+  const status = (text: string) => screen.getAllByRole('status').find((one) => one.textContent === text)
+  async function pressLater() {
+    later().focus()
+    fireEvent.click(later())
+    await settle()
+  }
+
+  async function searched(first: JourneySearchResponse = FIRST) {
+    const rendered = setup()
+    rendered.client.planStationJourneys.mockResolvedValueOnce(first)
+    rendered.client.planAlternatives.mockResolvedValueOnce(first)
+    chooseRoute()
+    await search()
+    return rendered
+  }
+
+  it('adds what leaves after the last one to the main group and keeps what was there', async () => {
+    const first = { ...FIRST, transfer_suggestion: twoLegSuggestionFixture }
+    const otherWay = { ...laterChange, departure_time: '08:05:00' }
+    const rendered = setup()
+    rendered.client.planStationJourneys.mockResolvedValueOnce(first)
+    rendered.client.planAlternatives.mockResolvedValueOnce({ ...first, other_ways: [otherWay] })
+    chooseRoute()
+    await search()
+    const { client } = rendered
+    client.planStationJourneys.mockResolvedValueOnce(NEXT)
+    fireEvent.click(cards()[1])
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+
+    await pressLater()
+
+    expect(client.planStationJourneys.mock.calls[1][0]).toEqual({
+      origin_station_id: NOLLENDORF.station_id,
+      destination_station_id: ALEX.station_id,
+      service_date: '2026-11-03',
+      departure_after: '08:13:00',
+      direct_limit: 5,
+    })
+    // Two direct ones, the new one, then the suggestion and the other way of the first search.
+    expect(departures()).toEqual(['08:02', '08:12', '08:22', '08:02', '08:05'])
+    expect(cards().map((one) => one.getAttribute('aria-expanded')))
+      .toEqual(['false', 'true', 'false', 'false', 'false'])
+    expect(document.activeElement).toBe(later())
+    expect(status('1 trip found')).toBeTruthy()
+    expect(scroll).not.toHaveBeenCalled()
+    delete (Element.prototype as Partial<Element>).scrollIntoView
+  })
+
+  it('leaves out journeys shown as a suggestion or as another way', async () => {
+    const first = { ...FIRST, transfer_suggestion: twoLegSuggestionFixture }
+    const rendered = setup()
+    rendered.client.planStationJourneys.mockResolvedValueOnce(first)
+    rendered.client.planAlternatives.mockResolvedValueOnce({ ...first, other_ways: [laterChange] })
+    chooseRoute()
+    await search()
+    rendered.client.planStationJourneys.mockResolvedValueOnce({
+      ...noDirect(twoLegSuggestionFixture), later_transfer_suggestions: [laterChange],
+    })
+
+    await pressLater()
+
+    expect(cards()).toHaveLength(4)
+    expect(screen.getByText(NO_LATER)).toBeTruthy()
+  })
+
+  it('does not repeat as another way a journey that was added before the alternatives came', async () => {
+    const { client } = setup()
+    const slow = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockResolvedValueOnce(FIRST).mockResolvedValueOnce(noDirect(laterChange))
+    client.planAlternatives.mockReturnValueOnce(slow.promise)
+    chooseRoute()
+    await search()
+    await pressLater()
+
+    await act(async () => slow.resolve({ ...FIRST, other_ways: [laterChange] }))
+
+    expect(departures()).toEqual(['08:02', '08:12', '08:12'])
+    expect(screen.queryByText('Other ways, by other lines')).toBeNull()
+  })
+
+  it('keeps day markers and says what to take if an added journey or connection is missed', async () => {
+    const { client } = await searched(noDirect({
+      ...twoLegSuggestionFixture, departure_time: '23:55:00', arrival_time: '24:15:00',
+    }))
+    const night = (departure_time: string, arrival_time: string, trip: string) => ({
+      ...laterChange,
+      service_date: '2026-11-04',
+      departure_time,
+      arrival_time,
+      legs: laterChange.legs.map((leg) => ({ ...leg, trip_id: `${leg.trip_id}-${trip}` })),
+    })
+    const added = night('00:05:00', '00:25:00', 'c')
+    const page = { ...noDirect(added), later_transfer_suggestions: [night('00:15:00', '00:35:00', 'd')] }
+    const [transfer] = added.transfers
+    client.planStationJourneys.mockResolvedValueOnce(page)
+    client.planAlternatives.mockClear()
+    client.planAlternatives.mockResolvedValueOnce({
+      ...page, transfer_suggestion: { ...added, transfers: [{ ...transfer, if_missed: null }] },
+    })
+
+    await pressLater()
+    fireEvent.click(cards()[1])
+
+    expect(client.planStationJourneys.mock.calls[1][0])
+      .toMatchObject({ service_date: '2026-11-03', departure_after: '23:56:00' })
+    expect(client.planAlternatives).toHaveBeenCalledExactlyOnceWith(...client.planStationJourneys.mock.calls[1])
+    expect(cards()[1].getAttribute('aria-label')).toContain('00:05 +1 – 00:25 +1')
+    expect(screen.getByText('If you miss it: U2 + S1 at 00:15 +1, arrives 00:35 +1 (10 min later)')).toBeTruthy()
+    expect(screen.getByText(/^If you miss the .*no good connection found after it$/)).toBeTruthy()
+  })
+
+  it('looks for what comes after a missed journey among the added ones', async () => {
+    const { client } = await searched()
+    client.planStationJourneys.mockResolvedValueOnce(NEXT)
+    fireEvent.click(cards()[1])
+    expect(screen.queryByText(/^If you miss it/)).toBeNull()
+
+    await pressLater()
+
+    expect(screen.getByText('If you miss it: U2 at 08:22, arrives 08:38 (10 min later)')).toBeTruthy()
+  })
+
+  it('says nothing when the alternatives of the added journeys cannot be found', async () => {
+    const { client } = await searched()
+    client.planStationJourneys.mockResolvedValueOnce(NEXT)
+    client.planAlternatives.mockRejectedValueOnce(new PlannerApiError('internal_error', 'no', 500))
+
+    await pressLater()
+
+    expect(cards()).toHaveLength(3)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each([
+    ['brings nothing new', () => Promise.resolve(FIRST)],
+    ['is past the schedule', () => Promise.reject(new PlannerApiError('service_date_out_of_coverage', 'no', 422))],
+  ])('says that there is nothing later when the page %s', async (_, page) => {
+    const { client } = await searched()
+    client.planStationJourneys.mockImplementationOnce(page)
+    client.planAlternatives.mockClear()
+
+    await pressLater()
+
+    expect(laterOrNull()).toBeNull()
+    expect(document.activeElement).toBe(status(NO_LATER))
+    expect(cards()).toHaveLength(2)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(client.planAlternatives).not.toHaveBeenCalled()
+  })
+
+  it('does not take the focus from elsewhere when there is nothing later', async () => {
+    const { client } = await searched()
+    client.planStationJourneys.mockResolvedValueOnce(FIRST)
+    fireEvent.click(later())
+    cards()[0].focus()
+
+    await settle()
+
+    expect(status(NO_LATER)).toBeTruthy()
+    expect(document.activeElement).toBe(cards()[0])
+  })
+
+  it('says that the search failed and lets the person try again', async () => {
+    const { client } = await searched()
+    client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError('network_unavailable', 'no', 0))
+
+    await pressLater()
+
+    expect(screen.getByRole('alert').textContent).toBe(FAILED)
+    expect(document.activeElement).toBe(later())
+    expect(cards()).toHaveLength(2)
+
+    client.planStationJourneys.mockResolvedValueOnce(NEXT)
+    await pressLater()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(cards()).toHaveLength(3)
+  })
+
+  it('stays in place while it loads and sends nothing on a second press', async () => {
+    const { client } = await searched()
+    client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
+
+    await pressLater()
+    fireEvent.click(later())
+
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
+    expect(later().disabled).toBe(false)
+    expect(later().getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(later())
+    expect(status('Searching…')).toBeTruthy()
+  })
+
+  it('reloads the station list when the page comes from another schedule', async () => {
+    const { client, reload } = await searched()
+    client.planStationJourneys.mockResolvedValueOnce({
+      ...NEXT, snapshot: { ...NEXT.snapshot, schedule_hash: 'newer' },
+    })
+
+    await pressLater()
+
+    expect(reload).toHaveBeenCalledOnce()
+    expect(cards()).toHaveLength(3)
+  })
+
+  it('has no button without a journey', async () => {
+    await searched(noDirect(null))
+
+    expect(laterOrNull()).toBeNull()
+  })
+
+  it.each([
+    ['a field changes', () => pick('To', ZOO)],
+    ['a new search starts', () => fireEvent.submit(find().closest('form')!)],
+    ['the person goes home', () => click('Home')],
+  ])('aborts it and ignores its late answer when %s', async (_, leave) => {
+    const { client } = await searched()
+    const pending = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(pending.promise)
+    await pressLater()
+    const [, signal] = client.planStationJourneys.mock.calls[1]
+    client.planStationJourneys.mockResolvedValue(FIRST)
+    client.planAlternatives.mockClear()
+
+    leave()
+    await settle()
+    const requested = client.planAlternatives.mock.calls.length
+    await act(async () => pending.resolve(NEXT))
+
+    expect(signal?.aborted).toBe(true)
+    expect(screen.queryByRole('button', { name: /08:22/ })).toBeNull()
+    expect(client.planAlternatives).toHaveBeenCalledTimes(requested)
+  })
+
+  it('aborts it when the planner is unmounted', async () => {
+    const { client, unmount } = await searched()
+    client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
+    await pressLater()
+
+    unmount()
+
+    expect(client.planStationJourneys.mock.calls[1][1]?.aborted).toBe(true)
+  })
+})
+
 describe('PlanView: saving a journey', () => {
   const HINT = 'Now choose the return journey. You can change the time.'
   const SAVED = 'Journey saved on this device.'

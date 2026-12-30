@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { formatGtfsTime, nextJourney, sortDirect, timelineOf, type JourneyItem } from './journeyFormat'
+import {
+  departureAfterLast,
+  formatGtfsTime,
+  mainJourneys,
+  nextJourney,
+  sameJourney,
+  sortDirect,
+  timelineOf,
+  withMissedConnections,
+  type JourneyItem,
+} from './journeyFormat'
 import { directItem, directJourneyFixture, transferItem, twoLegSuggestionFixture } from './testFixtures'
 import type { JourneySearchResponse, ScheduledJourney, TransferSuggestion } from './types'
 
@@ -80,12 +90,99 @@ describe('nextJourney', () => {
     expect(nextJourney(answer([], a, b, c), changeOf(a), eightTen)).toEqual(changeOf(c))
   })
 
+  it('also looks among the journeys that were added later', () => {
+    const [chosen, added] = [change('08:02:00', '08:15:00'), change('08:30:00', '08:45:00')]
+
+    expect(nextJourney(answer([], chosen), changeOf(chosen), EIGHT, [changeOf(added)])).toEqual(changeOf(added))
+  })
+
   it('orders a night journey of the previous service date by its real time', () => {
     const night = direct('24:40:00', '25:00:00', '2026-11-02')
     const morning = direct('01:10:00', '01:30:00')
 
     expect(nextJourney(answer([morning, night]), directOf(night), new Date('2026-11-02T23:30:00Z')))
       .toEqual(directOf(morning))
+  })
+})
+
+const rides = (departure_time: string): TransferSuggestion => ({
+  ...twoLegSuggestionFixture,
+  departure_time,
+  legs: twoLegSuggestionFixture.legs.map((leg) => ({ ...leg, departure_time })),
+})
+
+describe('mainJourneys', () => {
+  const [journey] = directJourneyFixture.direct_journeys
+  const early = { ...journey, trip_id: 'early', departure_time: '07:00:00' }
+
+  it('gives the direct journeys in order, else those with a transfer', () => {
+    const both = {
+      ...directJourneyFixture, direct_journeys: [journey, early], transfer_suggestion: twoLegSuggestionFixture,
+    }
+
+    expect(mainJourneys(both, '2026-11-02')).toEqual([
+      { kind: 'direct', journey: early, searchedServiceDate: '2026-11-02' },
+      { kind: 'direct', journey, searchedServiceDate: '2026-11-02' },
+    ])
+    expect(mainJourneys({ ...both, direct_journeys: [] }, '2026-11-02')).toEqual([
+      { kind: 'transfer', suggestion: twoLegSuggestionFixture, searchedServiceDate: '2026-11-02' },
+    ])
+  })
+})
+
+describe('sameJourney', () => {
+  const [journey] = directJourneyFixture.direct_journeys
+  const direct = (change: Partial<ScheduledJourney> = {}): JourneyItem =>
+    ({ kind: 'direct', journey: { ...journey, ...change } })
+  const transfer = (suggestion: TransferSuggestion): JourneyItem => ({ kind: 'transfer', suggestion })
+
+  it('compares service date, trips and departures', () => {
+    expect(sameJourney(direct(), direct({ arrival_time: '09:00:00' }))).toBe(true)
+    expect(sameJourney(direct(), direct({ service_date: '2026-11-04' }))).toBe(false)
+    expect(sameJourney(direct(), direct({ trip_id: 'other' }))).toBe(false)
+    expect(sameJourney(direct(), direct({ departure_time: '08:12:00' }))).toBe(false)
+    expect(sameJourney(transfer(rides('08:02:00')), transfer(rides('08:02:00')))).toBe(true)
+    expect(sameJourney(transfer(rides('08:02:00')), transfer(rides('08:12:00')))).toBe(false)
+  })
+})
+
+describe('withMissedConnections', () => {
+  it('finds the journey in any of the answers with alternatives', () => {
+    const answer = (suggestion: TransferSuggestion) => ({
+      ...directJourneyFixture, direct_journeys: [], transfer_suggestion: suggestion,
+    })
+    const [transfer] = twoLegSuggestionFixture.transfers
+    const known = { ...rides('08:12:00'), transfers: [{ ...transfer, if_missed: null }] }
+    const item: JourneyItem = { kind: 'transfer', suggestion: rides('08:12:00') }
+
+    expect(withMissedConnections(item, [answer(rides('08:02:00')), answer(known)]))
+      .toEqual({ kind: 'transfer', suggestion: known })
+    expect(withMissedConnections(item, [])).toBe(item)
+  })
+})
+
+describe('departureAfterLast', () => {
+  const leaving = (service_date: string, departure_time: string): JourneyItem =>
+    ({ kind: 'direct', journey: { ...directJourneyFixture.direct_journeys[0], service_date, departure_time } })
+
+  it.each([
+    ['2026-11-03', '20:12:00', '2026-11-03', '20:13:00'],
+    ['2026-12-29', '24:10:00', '2026-12-30', '00:11:00'],
+    ['2026-11-03', '23:59:30', '2026-11-04', '00:00:00'],
+    // The night the clock goes back: the Berlin clock is an hour ahead of GTFS time before 03:00.
+    ['2026-10-25', '01:30:00', '2026-10-25', '02:31:00'],
+    ['2026-10-24', '26:30:00', '2026-10-25', '02:31:00'],
+    // The night the clock goes forward: it is an hour behind there.
+    ['2027-03-28', '01:00:00', '2027-03-28', '00:01:00'],
+    ['2027-03-27', '26:30:00', '2027-03-28', '03:31:00'],
+  ])('is the minute after %s %s, on the Berlin clock', (date, time, serviceDate, departure) => {
+    expect(departureAfterLast([leaving(date, time)])).toEqual({ serviceDate, departureAfter: departure })
+  })
+
+  it('counts from the latest departure, not from the last one listed', () => {
+    const items = [leaving('2026-11-03', '08:30:00'), leaving('2026-11-03', '08:10:00')]
+
+    expect(departureAfterLast(items).departureAfter).toBe('08:31:00')
   })
 })
 

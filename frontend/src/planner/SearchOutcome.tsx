@@ -21,7 +21,7 @@ export function SearchOutcome({ ref, returning, journeys, coverageEnd, now, onCa
   children: ReactNode
 }) {
   const { t } = useI18n()
-  const { slow, error, result, alternatives, selected, select } = journeys
+  const { slow, error, result, alternatives, later, laterState, loadLater, selected, select } = journeys
 
   return (
     <div ref={ref} className="planner-outcome" role="group" aria-label={t('findJourneys')} tabIndex={-1}>
@@ -45,6 +45,7 @@ export function SearchOutcome({ ref, returning, journeys, coverageEnd, now, onCa
         <JourneyList
           response={result.response}
           alternatives={alternatives}
+          later={{ items: later, state: laterState, load: loadLater }}
           origin={result.origin}
           now={now}
           searchedServiceDate={result.serviceDate}

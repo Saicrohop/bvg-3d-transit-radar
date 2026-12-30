@@ -1,16 +1,81 @@
-import type { ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
-import { useI18n } from '../i18n'
+import { countText, useI18n } from '../i18n'
 import { JourneyCard } from './JourneyCard'
-import { otherWays, sortDirect, transferSuggestions, type JourneyItem } from './journeyFormat'
+import {
+  journeyKey,
+  mainJourneys,
+  otherWays,
+  sameJourney,
+  transferSuggestions,
+  type JourneyItem,
+} from './journeyFormat'
 import './planner.css'
 import { otherStopName } from './searchStations'
 import type { JourneySearchResponse, Station, TransferSuggestion } from './types'
+import type { LaterState } from './useJourneySearch'
 
-export function JourneyList({ response, alternatives = null, origin, now, searchedServiceDate, searchedDepartureAfter, selected, onSelect, children }: {
+/** The button for later journeys, and what it led to. */
+function LaterJourneys({ count, state, onLoad }: { count: number; state: LaterState; onLoad(): void }) {
+  const { t, locale } = useI18n()
+  /** How many there were when the button was last pressed. */
+  const [before, setBefore] = useState<number | null>(null)
+  const messageRef = useRef<HTMLParagraphElement>(null)
+  const hadFocus = useRef(false)
+  // Runs before the button is taken away, while it can still have the focus.
+  const buttonRef = useCallback((node: HTMLButtonElement) => () => {
+    hadFocus.current = document.activeElement === node
+  }, [])
+
+  useLayoutEffect(() => {
+    if (state === 'none' && hadFocus.current) messageRef.current?.focus({ preventScroll: true })
+  }, [state])
+
+  const added = before === null ? 0 : count - before
+  const message = state === 'loading' ? t('searching')
+    : state === 'none' ? t('noLater')
+      : added > 0 ? countText(t, locale, 'tripsFound', added) : ''
+
+  return (
+    <div className="planner-later">
+      {state !== 'none' && (
+        <button
+          ref={buttonRef}
+          type="button"
+          className="planner-choice"
+          // Not `disabled`, which would take the focus away.
+          aria-disabled={state === 'loading' || undefined}
+          aria-busy={state === 'loading' || undefined}
+          onClick={() => {
+            setBefore(count)
+            onLoad()
+          }}
+        >
+          {t('later')}
+        </button>
+      )}
+      {state === 'failed' && (
+        <div className="planner-problem"><p role="alert">{t('searchFailed')}</p></div>
+      )}
+      {/* Always rendered, to be announced; only the end of the journeys is also to be seen. */}
+      <p
+        ref={messageRef}
+        className={state === 'none' ? 'planner-message' : 'planner-sr-only'}
+        role="status"
+        tabIndex={-1}
+      >
+        {message}
+      </p>
+    </div>
+  )
+}
+
+export function JourneyList({ response, alternatives = null, later, origin, now, searchedServiceDate, searchedDepartureAfter, selected, onSelect, children }: {
   response: JourneySearchResponse
   /** The same search with its other ways, which come later. */
   alternatives?: JourneySearchResponse | null
+  /** What the button for later journeys added, and how to ask for more; without it there is none. */
+  later?: { items: JourneyItem[]; state: LaterState; load(): void }
   /** The station that was searched from. */
   origin: Station
   now: Date
@@ -24,57 +89,47 @@ export function JourneyList({ response, alternatives = null, origin, now, search
   children?: ReactNode
 }) {
   const { t } = useI18n()
-  const direct = sortDirect(response.direct_journeys)
-  const suggestions = transferSuggestions(response)
+  const hasDirect = response.direct_journeys.length > 0
+  const added = later?.items ?? []
+  const main = [...mainJourneys(response, searchedServiceDate), ...added]
+  // Without direct journeys the suggestions are the main group itself.
+  const suggestions = hasDirect ? transferSuggestions(response) : []
 
-  const suggestionCard = (suggestion: TransferSuggestion) => {
-    const item: JourneyItem = { kind: 'transfer', suggestion, searchedServiceDate }
+  const journeyCard = (item: JourneyItem) => {
+    const first = item.kind === 'direct' ? item.journey : item.suggestion.legs[0]
+    const stop = 'from_stop_id' in first
+      ? otherStopName(origin, first.from_stop_id, first.from_stop_name)
+      : otherStopName(origin, first.origin_stop_id, first.origin_stop_name)
+    const open = item.kind === 'direct'
+      ? selected?.kind === 'direct' && selected.journey === item.journey
+      : selected?.kind === 'transfer' && selected.suggestion === item.suggestion
     return (
-      <JourneyCard
-        item={item}
-        stop={otherStopName(origin, suggestion.legs[0].from_stop_id, suggestion.legs[0].from_stop_name)}
-        now={now}
-        open={selected?.kind === 'transfer' && selected.suggestion === suggestion}
-        onClick={() => onSelect(item)}
-      >
+      <JourneyCard item={item} stop={stop} now={now} open={open} onClick={() => onSelect(item)}>
         {children}
       </JourneyCard>
     )
   }
 
-  const suggestionCards = (listed: TransferSuggestion[]) => (
+  const cards = (items: JourneyItem[]) => (
     <ul className="planner-cards">
-      {listed.map((suggestion) => (
-        <li key={suggestion.legs.map((leg) => `${leg.trip_id}-${leg.departure_time}`).join()}>
-          {suggestionCard(suggestion)}
-        </li>
-      ))}
+      {items.map((item) => <li key={journeyKey(item)}>{journeyCard(item)}</li>)}
     </ul>
   )
 
-  const ways = otherWays(alternatives)
-  const waysSection = ways.length > 0 && (
-    <>
-      <h2 className="planner-heading">{t('otherWays')}</h2>
-      {suggestionCards(ways)}
-    </>
-  )
+  const suggested = (suggestion: TransferSuggestion): JourneyItem =>
+    ({ kind: 'transfer', suggestion, searchedServiceDate })
 
-  if (direct.length === 0) {
+  // One that was added before the alternatives came is not shown twice.
+  const ways = otherWays(alternatives)
+    .map(suggested)
+    .filter((way) => !added.some((item) => sameJourney(item, way)))
+
+  if (main.length === 0) {
     return (
       <div className="planner-results">
-        {suggestions.length > 0 ? (
-          <>
-            <p className="planner-message">{t('scheduledTimes')}</p>
-            <h2 className="planner-heading">{t('noDirectButTransfer')}</h2>
-            {suggestionCards(suggestions)}
-            {waysSection}
-          </>
-        ) : (
-          <p className="planner-message" role="status">
-            {t('noJourneys', { time: searchedDepartureAfter.slice(0, 5) })}
-          </p>
-        )}
+        <p className="planner-message" role="status">
+          {t('noJourneys', { time: searchedDepartureAfter.slice(0, 5) })}
+        </p>
       </div>
     )
   }
@@ -82,30 +137,22 @@ export function JourneyList({ response, alternatives = null, origin, now, search
   return (
     <div className="planner-results">
       <p className="planner-message">{t('scheduledTimes')}</p>
-      <h2 className="planner-heading">{t('directJourneys')}</h2>
-      <ul className="planner-cards">
-        {direct.map((journey) => (
-          <li key={`${journey.trip_id}-${journey.service_date}-${journey.departure_time}`}>
-            <JourneyCard
-              item={{ kind: 'direct', journey, searchedServiceDate }}
-              stop={otherStopName(origin, journey.origin_stop_id, journey.origin_stop_name)}
-              now={now}
-              open={selected?.kind === 'direct' && selected.journey === journey}
-              onClick={() => onSelect({ kind: 'direct', journey, searchedServiceDate })}
-            >
-              {children}
-            </JourneyCard>
-          </li>
-        ))}
-      </ul>
+      <h2 className="planner-heading">{t(hasDirect ? 'directJourneys' : 'noDirectButTransfer')}</h2>
+      {cards(main)}
+      {later && <LaterJourneys count={added.length} state={later.state} onLoad={later.load} />}
       {/* Without a multi-leg suggestion nothing is said: a null suggestion only covers 4 hours. */}
       {suggestions.length > 0 && (
         <>
           <h2 className="planner-heading">{t('transferSuggestion')}</h2>
-          {suggestionCard(suggestions[0])}
+          {journeyCard(suggested(suggestions[0]))}
         </>
       )}
-      {waysSection}
+      {ways.length > 0 && (
+        <>
+          <h2 className="planner-heading">{t('otherWays')}</h2>
+          {cards(ways)}
+        </>
+      )}
     </div>
   )
 }

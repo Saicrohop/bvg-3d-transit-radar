@@ -73,6 +73,7 @@ export function PlanView({ client, stations, active, ref }: {
 
   const journeys = useJourneySearch(client, stations, now)
   const { coverage, todayOutOfCoverage, searchable, searching, result, alternatives, settled, selected } = journeys
+  const { later, laterAlternatives } = journeys
   const { outcomeRef, reveal, forget } = useReveal({ active, searching, settled })
 
   // A search that is stopped or replaced leaves nothing to bring into view.
@@ -288,8 +289,8 @@ export function PlanView({ client, stations, active, ref }: {
                 {selected && result && (
                   <JourneyDetail
                     item={selected}
-                    next={nextJourney(alternatives ?? result.response, selected, now)}
-                    alternatives={alternatives}
+                    next={nextJourney(alternatives ?? result.response, selected, now, later)}
+                    alternatives={alternatives ? [alternatives, ...laterAlternatives] : laterAlternatives}
                     actions={draft && (
                       <SaveJourney
                         draft={draft}

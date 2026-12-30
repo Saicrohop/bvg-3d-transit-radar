@@ -3,7 +3,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MessageKey } from '../i18n'
 import { berlinNow } from './berlinTime'
 import type { DepartureChoice } from './DepartureChooser'
-import { firstJourney, type JourneyItem } from './journeyFormat'
+import {
+  departureAfterLast,
+  firstJourney,
+  mainJourneys,
+  otherWays,
+  sameJourney,
+  transferSuggestions,
+  type JourneyItem,
+} from './journeyFormat'
 import { PlannerApiError, type PlannerClient } from './plannerClient'
 import type { JourneySearchResponse, Station, StationJourneySearchRequest } from './types'
 import type { useStations } from './useStations'
@@ -17,6 +25,8 @@ export type SearchResult = {
   departureAfter: string
 }
 export type SearchError = { key: MessageKey; withCoverageDate: boolean; retryable: boolean }
+/** The search for later journeys; `none` once there are no more to find. */
+export type LaterState = 'idle' | 'loading' | 'none' | 'failed'
 export type PlanClient = Pick<PlannerClient, 'planStationJourneys' | 'planAlternatives'>
 
 const DIRECT_LIMIT = 5
@@ -63,6 +73,11 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
   slow: boolean
   result: SearchResult | null
   alternatives: JourneySearchResponse | null
+  /** Journeys added after the main group, and the answers with their alternatives. */
+  later: JourneyItem[]
+  laterAlternatives: JourneySearchResponse[]
+  laterState: LaterState
+  loadLater(): void
   error: SearchError | null
   /** Grows by one each time a search ends with a result or an error. */
   settled: number
@@ -75,6 +90,9 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
   const [result, setResult] = useState<SearchResult | null>(null)
   /** The result again with its alternatives, which take longer to find. */
   const [alternatives, setAlternatives] = useState<JourneySearchResponse | null>(null)
+  const [later, setLater] = useState<JourneyItem[]>([])
+  const [laterAlternatives, setLaterAlternatives] = useState<JourneySearchResponse[]>([])
+  const [laterState, setLaterState] = useState<LaterState>('idle')
   const [error, setError] = useState<SearchError | null>(null)
   const [settled, setSettled] = useState(0)
   const [selected, setSelected] = useState<JourneyItem | null>(null)
@@ -101,6 +119,9 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
     cancel()
     setResult(null)
     setAlternatives(null)
+    setLater([])
+    setLaterAlternatives([])
+    setLaterState('idle')
     setError(null)
     setSelected(null)
   }, [cancel])
@@ -125,13 +146,59 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
     && query.origin.station_id !== query.destination.station_id
     && !(query.departure.kind === 'now' && todayOutOfCoverage)
 
+  /** A journey from another schedule than the station list means the list is to be refreshed. */
+  const reloadIfOtherSchedule = (response: JourneySearchResponse) => {
+    if (response.snapshot.schedule_hash !== list?.snapshot.schedule_hash) reload()
+  }
+
   /** Without them the journeys found are still good, so a failure is not shown. */
-  const loadAlternatives = async (body: StationJourneySearchRequest, signal: AbortSignal, sequence: number) => {
+  const loadAlternatives = async (
+    body: StationJourneySearchRequest, signal: AbortSignal, sequence: number,
+    keep: (response: JourneySearchResponse) => void,
+  ) => {
     try {
       const response = await client.planAlternatives(body, signal)
-      if (requestSeq.current === sequence) setAlternatives(response)
+      if (requestSeq.current === sequence) keep(response)
     } catch {
       // The list and the detail just stay without them.
+    }
+  }
+
+  /** A page of the same search from after the last departure; it only adds to the main group. */
+  const loadLater = async () => {
+    if (!result || !request.current || laterState === 'loading' || laterState === 'none') return
+    const { response: found, origin, destination } = result
+    // The search's own signal: whatever ends the search ends its pages too.
+    const { signal } = request.current
+    const sequence = requestSeq.current
+    const main = [...mainJourneys(found, result.serviceDate), ...later]
+    const next = departureAfterLast(main)
+    const body: StationJourneySearchRequest = {
+      origin_station_id: origin.station_id,
+      destination_station_id: destination.station_id,
+      service_date: next.serviceDate,
+      departure_after: next.departureAfter,
+      direct_limit: DIRECT_LIMIT,
+    }
+    setLaterState('loading')
+    try {
+      const response = await client.planStationJourneys(body, signal)
+      if (requestSeq.current !== sequence) return
+      const suggested = [...transferSuggestions(found).slice(0, 1), ...otherWays(alternatives)]
+      const shown = [...main, ...suggested.map((suggestion) => ({ kind: 'transfer' as const, suggestion }))]
+      const added = mainJourneys(response, result.serviceDate)
+        .filter((item) => !shown.some((one) => sameJourney(one, item)))
+      setLater([...later, ...added])
+      setLaterState(added.length > 0 ? 'idle' : 'none')
+      if (added.length > 0) {
+        void loadAlternatives(body, signal, sequence, (answer) => setLaterAlternatives((all) => [...all, answer]))
+      }
+      reloadIfOtherSchedule(response)
+    } catch (caught) {
+      if (requestSeq.current !== sequence) return
+      // Past the last day of the schedule there is nothing later.
+      setLaterState(errorCode(caught) === 'service_date_out_of_coverage' ? 'none' : 'failed')
+      if (errorCode(caught) === 'stop_not_found') reload()
     }
   }
 
@@ -159,9 +226,8 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
       // Its stops, its map and the way to save it are then in sight without another click.
       const first = firstJourney(response, serviceDate)
       setSelected(first)
-      if (first) void loadAlternatives(body, controller.signal, sequence)
-      // The journey came from another schedule than the station list: refresh the list.
-      if (response.snapshot.schedule_hash !== list?.snapshot.schedule_hash) reload()
+      if (first) void loadAlternatives(body, controller.signal, sequence, setAlternatives)
+      reloadIfOtherSchedule(response)
     } catch (caught) {
       // A cancelled or superseded search also rejects; it is not an error.
       if (requestSeq.current !== sequence) return
@@ -185,6 +251,10 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
     slow,
     result,
     alternatives,
+    later,
+    laterAlternatives,
+    laterState,
+    loadLater: () => void loadLater(),
     error,
     settled,
     selected,

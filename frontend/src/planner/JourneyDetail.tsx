@@ -8,12 +8,12 @@ import { StopTimeline } from './StopTimeline'
 import type { JourneySearchResponse } from './types'
 
 /** What an open card shows: the stops, what to take if the journey is missed, and the actions. */
-export function JourneyDetail({ item, next = null, alternatives = null, actions }: {
+export function JourneyDetail({ item, next = null, alternatives = [], actions }: {
   item: JourneyItem
   /** What to take if `item` is missed, when the search found something. */
   next?: JourneyItem | null
-  /** The search with what to take after a missed connection, which comes later. */
-  alternatives?: JourneySearchResponse | null
+  /** The searches with what to take after a missed connection, which come later. */
+  alternatives?: JourneySearchResponse[]
   actions?: ReactNode
 }) {
   const { t } = useI18n()

@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type Ref,
+} from 'react'
 import { flushSync } from 'react-dom'
 
 import {
@@ -26,6 +37,7 @@ import { boardingStopName, nextJourney, withMissedConnections, type JourneyItem 
 import { JourneyMapPane } from './JourneyMapPane'
 import './planner.css'
 import { SearchForm } from './SearchForm'
+import { SearchLine } from './SearchLine'
 import { SearchOutcome } from './SearchOutcome'
 import { currentStationIds } from './searchStations'
 import { tripStep } from './tripStep'
@@ -86,12 +98,17 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
   const [starFailures, setStarFailures] = useState(0)
   const [screen, setScreen] = useState<'home' | 'results'>('home')
   const [query, setQuery] = useState<SearchQuery>({ departure: { kind: 'now' } })
+  /** On the results the form is one line until the person opens it. */
+  const [editing, setEditing] = useState(false)
   const [returning, setReturning] = useState<ReturnTrip | null>(null)
   /** The journey that is followed, as it was when it started; the results stay behind it. */
   const [trip, setTrip] = useState<JourneyItem | null>(null)
   const oneColumn = useSyncExternalStore(subscribeToWidth, isOneColumn)
   const titleRef = useRef<HTMLHeadingElement>(null)
+  const formId = useId()
   const formRef = useRef<HTMLFormElement>(null)
+  const lineRef = useRef<HTMLButtonElement>(null)
+  const doneRef = useRef<HTMLButtonElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const startRef = useRef<HTMLButtonElement>(null)
@@ -100,7 +117,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
   const { coverage, todayOutOfCoverage, searchable, searching, result, alternatives, settled, selected } = journeys
   const { later, laterAlternatives } = journeys
   const { outcomeRef, reveal, forget } = useReveal({ active, searching, settled })
-  const { soon: searchSoon, drop: dropSearch } = useSoon(journeys.search, TIME_CHANGE_MS)
+  const { soon: searchSoon, drop: dropSearch, waiting } = useSoon(journeys.search, TIME_CHANGE_MS)
   const upcoming = useNextDepartures({
     client,
     journeys: favorites.journeys,
@@ -170,7 +187,10 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     dropSearch()
     forget()
     // The screen first: leaving home stops an automatic request before this one is sent.
-    flushSync(() => setScreen('results'))
+    flushSync(() => {
+      setScreen('results')
+      setEditing(false)
+    })
     journeys.search(way)
   }
 
@@ -181,10 +201,38 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     if (searchable(way)) reveal(focusFrom, scroll)
   }
 
+  const editSearch = () => {
+    flushSync(() => setEditing(true))
+    // Not a field, where a phone would open its keyboard.
+    doneRef.current?.focus({ preventScroll: true })
+  }
+
+  const closeForm = () => {
+    // What is wrong with the search is said in the form, so it stays until that is put right.
+    if (!searchable(query)) return
+    flushSync(() => setEditing(false))
+    lineRef.current?.focus({ preventScroll: true })
+  }
+
   const onSubmit = () => {
-    // In one column the map and the form push the outcome out of sight.
-    if (isOneColumn()) searchAndReveal(query, document.activeElement, true)
-    else search(query)
+    // On the results every change was already searched for.
+    if (screen === 'results') {
+      closeForm()
+      return
+    }
+    if (!searchable(query)) return
+    search(query)
+    // The form that had the focus is now the line.
+    const line = lineRef.current
+    line?.focus({ preventScroll: true })
+    // In one column the map pushes the outcome out of sight.
+    if (isOneColumn()) reveal(line, true)
+  }
+
+  const onFormKey = (event: KeyboardEvent) => {
+    // An open list or choice takes the first Escape.
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+    if (screen === 'results') closeForm()
   }
 
   const retry = () => {
@@ -201,6 +249,8 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     setQuery(next)
     // On the results the form is always answered. The view and the focus stay with the form.
     if (screen !== 'results') return
+    // Also a form that opened by itself, to say what is wrong, stays while it is used.
+    setEditing(true)
     if (change.departure) searchSoon(next)
     else journeys.search(next)
   }
@@ -211,6 +261,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
       invalidate()
       setReturning(null)
       setScreen('home')
+      setEditing(false)
     })
     titleRef.current?.focus()
   }
@@ -314,6 +365,13 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
       : snapshot?.downloaded_at.slice(0, 10)
   const coverageEnd = coverage ? formatDay(new Date(`${coverage.max}T12:00:00Z`), locale, 'UTC') : ''
 
+  const { origin, destination } = query
+  const line = screen === 'results' && !editing && searchable(query) && origin && destination
+    ? { ...query, origin, destination } : null
+  const busy = searching || waiting
+  // An error that offers no other try leaves the search to this button too.
+  const idle = !busy && !result && !journeys.error?.retryable && searchable(query)
+
   return (
     <section
       ref={ref}
@@ -329,11 +387,18 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
           <div className="planner-column">
             {screen === 'home' ? (
               <h2 ref={titleRef} className="planner-title" tabIndex={-1}>{t('whereTo')}</h2>
+            ) : line ? (
+              <SearchLine ref={lineRef} query={line} stations={listed} now={now} onHome={goHome} onEdit={editSearch} />
             ) : (
-              <button type="button" className="planner-home" onClick={goHome}>
-                <Icon name="back" />
-                {t('home')}
-              </button>
+              <div className="planner-bar" onKeyDown={onFormKey}>
+                <button type="button" className="planner-home" onClick={goHome}>
+                  <Icon name="back" />
+                  {t('home')}
+                </button>
+                <button ref={doneRef} type="submit" form={formId} className="planner-done" disabled={!searchable(query)}>
+                  {t('done')}
+                </button>
+              </div>
             )}
 
             {list === null && stations.error && (
@@ -345,6 +410,9 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
 
             <SearchForm
               ref={formRef}
+              id={formId}
+              hidden={line !== null}
+              submitButton={screen === 'home'}
               stations={stations}
               starred={starred}
               starFailures={starFailures}
@@ -352,11 +420,11 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
               query={query}
               onChange={onChange}
               onSubmit={onSubmit}
+              onKeyDown={onFormKey}
               coverage={coverage}
               coverageEnd={coverageEnd}
               todayOutOfCoverage={todayOutOfCoverage}
               now={now}
-              searching={searching}
               canSearch={searchable(query)}
             />
 
@@ -375,8 +443,14 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
                 ref={outcomeRef}
                 returning={returning}
                 journeys={journeys}
+                busy={busy}
+                idle={idle}
                 coverageEnd={coverageEnd}
                 now={now}
+                onSelect={(item) => {
+                  setEditing(false)
+                  journeys.select(item)
+                }}
                 onCancel={cancelSearch}
                 onRetry={retry}
               >

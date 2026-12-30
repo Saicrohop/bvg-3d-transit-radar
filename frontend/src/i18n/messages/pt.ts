@@ -23,6 +23,8 @@ export const pt: Record<MessageKey, string> = {
   hour: 'Hora',
   minute: 'Minuto',
   findJourneys: 'Buscar viagens',
+  done: 'Pronto',
+  changeSearch: 'Mudar a busca: de {from} para {to}, {time}',
   sameStation: 'Escolha duas estações diferentes.',
 
   // Station picker

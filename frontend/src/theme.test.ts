@@ -67,7 +67,8 @@ describe('theme colours', () => {
   const PAIRS = [
     ...['--ink', '--soft'].flatMap(text => ['--ground', '--panel', '--inset'].map(fill => [text, fill])),
     ['--action', '--panel'],
-    // "Find journeys" beside the results, and the swap button.
+    ['--action', '--ground'],
+    // The swap button, and what is pressed.
     ['--action', '--inset'],
     ['--ink', '--thumb'],
     ['--action-ink', '--action'],

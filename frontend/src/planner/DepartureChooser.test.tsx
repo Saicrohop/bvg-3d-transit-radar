@@ -4,7 +4,8 @@ import { useState, type ReactElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '../i18n'
-import { DepartureChooser, type DepartureChoice } from './DepartureChooser'
+import { DepartureChooser } from './DepartureChooser'
+import type { DepartureChoice } from './departureText'
 
 const COVERAGE = { min: '2026-12-01', max: '2027-01-03' }
 // 2026-12-28 21:42 in Berlin (winter time, UTC+1).

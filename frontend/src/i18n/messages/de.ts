@@ -24,6 +24,8 @@ export const de: Record<MessageKey, string> = {
   hour: 'Stunde',
   minute: 'Minute',
   findJourneys: 'Verbindungen suchen',
+  done: 'Fertig',
+  changeSearch: 'Suche ändern: {from} nach {to}, {time}',
   sameStation: 'Wähle zwei verschiedene Haltestellen.',
 
   // Station picker

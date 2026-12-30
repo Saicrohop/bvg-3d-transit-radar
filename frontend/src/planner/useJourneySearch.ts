@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { MessageKey } from '../i18n'
 import { berlinNow } from './berlinTime'
-import type { DepartureChoice } from './DepartureChooser'
+import type { DepartureChoice } from './departureText'
 import {
   departureAfterLast,
   firstJourney,

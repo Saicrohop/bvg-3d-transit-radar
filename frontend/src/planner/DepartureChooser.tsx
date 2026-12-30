@@ -1,13 +1,12 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
-import { dateLocale, useI18n } from '../i18n'
+import { useI18n } from '../i18n'
 import { Icon } from '../ui/Icon'
 import { addDays, berlinNow } from './berlinTime'
+import { dayNamer, departureText, type DepartureChoice } from './departureText'
 import './planner.css'
 import { TimeSelect } from './TimeSelect'
 import { useDismiss } from './useDismiss'
-
-export type DepartureChoice = { kind: 'now' } | { kind: 'at'; serviceDate: string; time: string }
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -72,16 +71,8 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
   )
   // A year of days is formatted once, not on every clock tick.
   const labels = useMemo(() => {
-    const format = new Intl.DateTimeFormat(dateLocale(locale), {
-      // A written month: "1/2" and "1.2." depend on the reader's country.
-      timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short',
-    })
-    const tomorrow = addDays(today, 1)
-    return new Map(shownDays.map((date) => {
-      if (date === today) return [date, t('today')]
-      if (date === tomorrow) return [date, t('tomorrow')]
-      return [date, format.format(new Date(`${date}T12:00:00Z`))]
-    }))
+    const nameOf = dayNamer(today, locale, t)
+    return new Map(shownDays.map((date) => [date, nameOf(date)]))
   }, [shownDays, today, locale, t])
 
   const selectOtherTime = () => {
@@ -143,9 +134,7 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
         onClick={() => setOpen(!open)}
       >
         <Icon name="clock" />
-        <span>
-          {value.kind === 'now' ? t('leaveNow') : `${labels.get(value.serviceDate) ?? value.serviceDate}, ${value.time}`}
-        </span>
+        <span>{departureText(value, now, locale, t)}</span>
         <Icon name="down" />
       </button>
       {open && (

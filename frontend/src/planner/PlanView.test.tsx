@@ -94,7 +94,15 @@ const click = (name: string | RegExp) => fireEvent.click(button(name))
 const card = () => button(/^U2, \d/)
 const cardOrNull = () => screen.queryByRole('button', { name: /^U2, \d/ })
 
+/** What was searched for, in place of the form; null while the form is shown. */
+const line = () => screen.queryByRole('button', { name: /^Change search: / })
+function openForm() {
+  const pressed = line()
+  if (pressed) fireEvent.click(pressed)
+}
+
 function pick(field: 'From' | 'To', chosen: Station) {
+  openForm()
   const input = screen.getByRole('combobox', { name: field })
   fireEvent.click(input)
   fireEvent.change(input, { target: { value: chosen.name } })
@@ -109,6 +117,7 @@ function chooseRoute(origin = NOLLENDORF, destination = ALEX) {
 /** The button that says when to leave, and opens the choice. */
 const when = () => document.querySelector<HTMLButtonElement>('.planner-when')!
 function openWhen() {
+  openForm()
   if (when().getAttribute('aria-expanded') === 'false') fireEvent.click(when())
 }
 function chooseOtherTime() {
@@ -122,7 +131,14 @@ const outcome = () => document.querySelector<HTMLElement>('.planner-outcome')
 const settle = () => act(async () => {})
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
 
+function swap() {
+  openForm()
+  click('Swap origin and destination')
+}
+
+/** With the button of the first screen, also from the results. */
 async function search() {
+  if (!screen.queryByRole('button', { name: 'Find journeys' })) click('Home')
   fireEvent.click(find())
   await settle()
 }
@@ -408,7 +424,7 @@ describe('PlanView', () => {
     client.planStationJourneys.mockReturnValueOnce(pending.promise)
     chooseRoute()
     await search()
-    expect(button('Searching…').getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByText('Searching…')).toBeTruthy()
     await wait(4_999)
     expect(screen.queryByText(SLOW)).toBeNull()
     await wait(1)
@@ -427,7 +443,7 @@ describe('PlanView', () => {
     ['origin', () => pick('From', ZOO)],
     ['destination', () => pick('To', ZOO)],
     ['departure', chooseOtherTime],
-    ['order', () => click('Swap origin and destination')],
+    ['order', swap],
   ])('aborts a running search without an error when the %s changes', async (_, change) => {
     const { client } = setup()
     const pending = deferred<JourneySearchResponse>()
@@ -440,17 +456,18 @@ describe('PlanView', () => {
     await act(async () => pending.reject(new PlannerApiError('network_unavailable', 'aborted', 0)))
 
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(find().disabled).toBe(false)
+    expect(button('Done').disabled).toBe(false)
   })
 
   it('clears the results when the stations are swapped, and searches the other way at once', async () => {
     const { client } = setup()
     chooseRoute()
     await search()
-    const swap = button('Swap origin and destination')
-    swap.focus()
+    openForm()
+    const pressed = button('Swap origin and destination')
+    pressed.focus()
 
-    fireEvent.click(swap)
+    fireEvent.click(pressed)
 
     expect(cardOrNull()).toBeNull()
     expect(detail()).toBeNull()
@@ -462,7 +479,7 @@ describe('PlanView', () => {
     })
     await settle()
     expect(card()).toBeTruthy()
-    expect(document.activeElement).toBe(swap)
+    expect(document.activeElement).toBe(pressed)
   })
 
   it('aborts a running search when it is unmounted', async () => {
@@ -605,6 +622,7 @@ describe('PlanView', () => {
     chooseRoute(ZOO, ALEX)
     await search()
     fireEvent.click(card())
+    openForm()
 
     fireEvent.click(star(ZOO))
 
@@ -643,11 +661,12 @@ describe('PlanView', () => {
     client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
     chooseRoute()
     await search()
+    openForm()
 
     fireEvent.click(star(ALEX))
 
     expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(false)
-    expect(button('Searching…').getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByText('Searching…')).toBeTruthy()
   })
 
   it('says when a star could not be saved, until a later change is saved', () => {
@@ -762,9 +781,10 @@ describe('PlanView: home and results', () => {
     expect(favorites()).toBeNull()
     expect(pane()).toBeNull()
     expectNotice()
-    // The same form, so nothing typed and no focus gets lost.
+    expect(document.activeElement).toBe(line())
+    // The same form, so nothing in it gets lost.
+    openForm()
     expect(screen.getByRole('combobox', { name: 'From' })).toBe(field)
-    expect(document.activeElement).toBe(button('Searching…'))
 
     await act(async () => answer.resolve(locatedJourneyFixture))
     expect(pane()).toBeTruthy()
@@ -829,7 +849,8 @@ describe('PlanView: home and results', () => {
     await loadMap()
     client.planStationJourneys.mockImplementationOnce(answer)
 
-    await search()
+    pick('To', ZOO)
+    await settle()
 
     expect(pane()).toBeTruthy()
     expect(journeyMap.legs).toHaveBeenLastCalledWith([])
@@ -861,7 +882,7 @@ describe('PlanView: home and results', () => {
   })
 
   it.each([
-    ['the button is pressed', () => fireEvent.click(find()), 2],
+    ['the form is closed', () => click('Done'), 2],
     ['another station is chosen', () => pick('To', ZOO), 2],
     ['the person goes home', () => click('Home'), 1],
   ])('does not search a second time after a change of the time when %s', async (_, act_, times) => {
@@ -970,6 +991,193 @@ describe('PlanView: home and results', () => {
   })
 })
 
+describe('PlanView: the form in one line', () => {
+  const form = () => document.querySelector<HTMLFormElement>('.planner-form')!
+  const escape = (target: Element) => fireEvent.keyDown(target, { key: 'Escape' })
+
+  it('takes the place of the form once a search starts, with the focus on it', async () => {
+    setup()
+    expect(line()).toBeNull()
+    chooseRoute()
+    find().focus()
+    fireEvent.click(find())
+
+    expect(line()!.textContent).toBe('Nollendorfplatz → AlexanderplatzLeave now')
+    expect(line()!.getAttribute('aria-label')).toBe('Change search: Nollendorfplatz to Alexanderplatz, Leave now')
+    expect(document.activeElement).toBe(line())
+    expect(form().hidden).toBe(true)
+    expect(screen.queryByRole('combobox', { name: 'From' })).toBeNull()
+    await settle()
+    expect(document.activeElement).toBe(line())
+    expect(screen.queryByRole('button', { name: 'Find journeys' })).toBeNull()
+  })
+
+  it('opens the form with the focus on "Done", which closes it and searches nothing', async () => {
+    const { client } = setup()
+    chooseRoute()
+    await search()
+    openForm()
+
+    expect(line()).toBeNull()
+    expect(form().hidden).toBe(false)
+    expect(document.activeElement).toBe(button('Done'))
+    expect(card()).toBeTruthy()
+
+    click('Done')
+    expect(document.activeElement).toBe(line())
+    expect(form().hidden).toBe(true)
+    expect(card()).toBeTruthy()
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+  })
+
+  it('stays open while stations and the time are changed, and then says the new ones', async () => {
+    const { client } = setup()
+    chooseRoute()
+    await search()
+    pick('To', ZOO)
+    await settle()
+    expect(line()).toBeNull()
+    chooseOtherTime()
+    fireEvent.click(screen.getByRole('radio', { name: 'Tomorrow' }))
+    await wait(500)
+    expect(line()).toBeNull()
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(3)
+
+    click('Done')
+    expect(line()!.textContent).toBe('Nollendorfplatz → Zoologischer GartenTomorrow, 08:00')
+    // The same words as on the button of the form.
+    openForm()
+    expect(when().textContent).toBe('Tomorrow, 08:00')
+  })
+
+  it('closes with Escape, after a list or a choice that is open', async () => {
+    setup()
+    chooseRoute()
+    await search()
+    openForm()
+    const from = screen.getByRole('combobox', { name: 'From' })
+    from.focus()
+    fireEvent.click(from)
+    escape(from)
+    expect(from.getAttribute('aria-expanded')).toBe('false')
+    expect(line()).toBeNull()
+    openWhen()
+    escape(when())
+    expect(when().getAttribute('aria-expanded')).toBe('false')
+    expect(line()).toBeNull()
+
+    escape(when())
+    expect(document.activeElement).toBe(line())
+    openForm()
+    escape(button('Done'))
+    expect(line()).toBeTruthy()
+  })
+
+  it('closes when another journey is opened, which keeps the focus', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockResolvedValueOnce({
+      ...directJourneyFixture, transfer_suggestion: twoLegSuggestionFixture,
+    })
+    chooseRoute()
+    await search()
+    openForm()
+    const other = button(/^U2, S1/)
+    other.focus()
+    fireEvent.click(other)
+
+    expect(line()).toBeTruthy()
+    expect(document.activeElement).toBe(button(/^U2, S1/))
+  })
+
+  it('stays open while something is wrong with the search, and while that is put right', async () => {
+    setup()
+    chooseRoute()
+    await search()
+    pick('To', NOLLENDORF)
+    expect(screen.getByText('Choose two different stations.')).toBeTruthy()
+    expect(button('Done').disabled).toBe(true)
+    escape(screen.getByRole('combobox', { name: 'To' }))
+    expect(line()).toBeNull()
+
+    pick('To', ZOO)
+    await settle()
+    expect(line()).toBeNull()
+    expect(button('Done').disabled).toBe(false)
+  })
+
+  it('opens by itself when "Now" leaves the schedule, to say so', async () => {
+    const { update } = setup()
+    chooseRoute()
+    await search()
+    update({ list: stationList({ calendar_max_date: '2026-11-02' }) })
+
+    expect(line()).toBeNull()
+    expect(form().hidden).toBe(false)
+    expect(form().querySelector('[role="alert"]')).toBeTruthy()
+  })
+
+  it('says that it searches, at once and while it waits for the next change of the time', async () => {
+    const { client } = setup()
+    const answer = deferred<JourneySearchResponse>()
+    client.planStationJourneys.mockReturnValueOnce(answer.promise)
+    chooseRoute()
+    fireEvent.click(find())
+    expect(within(outcome()!).getByText('Searching…')).toBeTruthy()
+    await act(async () => answer.resolve(directJourneyFixture))
+    expect(within(outcome()!).queryByText('Searching…')).toBeNull()
+
+    chooseOtherTime()
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+    expect(within(outcome()!).getByText('Searching…')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Find journeys' })).toBeNull()
+  })
+
+  it('offers the search again where the journeys would be once it was cancelled', async () => {
+    const { client } = setup()
+    client.planStationJourneys.mockReturnValueOnce(new Promise(() => {}))
+    chooseRoute()
+    fireEvent.click(find())
+    await wait(5_000)
+    click('Cancel')
+
+    expect(outcome()!.contains(find())).toBe(true)
+    await search()
+    expect(card()).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Find journeys' })).toBeNull()
+  })
+
+  it('leaves the results with the arrow, for the whole form at home', async () => {
+    setup()
+    chooseRoute()
+    await search()
+    click('Home')
+
+    expect(screenName()).toBe('home')
+    expect(line()).toBeNull()
+    expect(form().hidden).toBe(false)
+    expect(find().disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+  })
+
+  it.each([
+    ['de', 'Suche ändern: Nollendorfplatz nach Alexanderplatz, Jetzt losfahren', 'Verbindungen suchen', 'Fertig'],
+    ['pt', 'Mudar a busca: de Nollendorfplatz para Alexanderplatz, Sair agora', 'Buscar viagens', 'Pronto'],
+  ] as const)('speaks %s', async (locale, label, find, done) => {
+    items.set('berlin-pulse-favorites', JSON.stringify({ version: 1, nextId: 2, stations: [], journeys: [] }))
+    setup({ locale })
+    for (const [index, chosen] of [NOLLENDORF, ALEX].entries()) {
+      const input = screen.getAllByRole('combobox')[index]
+      fireEvent.click(input)
+      fireEvent.change(input, { target: { value: chosen.name } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+    }
+    click(find)
+    await settle()
+    click(label)
+    expect(button(done)).toBeTruthy()
+  })
+})
+
 describe('PlanView: the end of a search', () => {
   const [journey] = directJourneyFixture.direct_journeys
   const answer = (...departures: string[]): JourneySearchResponse => ({
@@ -1050,7 +1258,8 @@ describe('PlanView: the end of a search', () => {
     await search()
     const said = listen()
 
-    await search()
+    swap()
+    await settle()
 
     expect(said.at(-1)).toBe('1 trip found')
     expect(said).toContain('')
@@ -1081,26 +1290,24 @@ describe('PlanView: the end of a search', () => {
     expect(outcome()!.hasAttribute('aria-describedby')).toBe(false)
   })
 
-  it('keeps the focus on the button that searches, which sends nothing more until the end', async () => {
+  it('has the focus on the line until the end, and sends nothing more when the form is opened and closed', async () => {
     const { client } = setup()
     const pending = deferred<JourneySearchResponse>()
     client.planStationJourneys.mockReturnValueOnce(pending.promise)
     chooseRoute()
-    const submit = find()
-    submit.focus()
+    find().focus()
     await search()
 
-    // `disabled` would take the focus away in a browser.
-    expect(submit.disabled).toBe(false)
-    expect(submit.getAttribute('aria-disabled')).toBe('true')
-    fireEvent.click(submit)
-    fireEvent.submit(submit.form!)
+    openForm()
+    click('Done')
+    openForm()
+    // Enter in a field.
+    fireEvent.submit(document.querySelector('.planner-form')!)
     expect(client.planStationJourneys).toHaveBeenCalledOnce()
     expect(client.planStationJourneys.mock.calls[0][1]?.aborted).toBe(false)
 
     await act(async () => pending.resolve(directJourneyFixture))
-    expect(submit.hasAttribute('aria-disabled')).toBe(false)
-    expect(document.activeElement).toBe(submit)
+    expect(document.activeElement).toBe(line())
     expect(scrolled).toEqual([])
   })
 
@@ -1133,6 +1340,7 @@ describe('PlanView: the end of a search', () => {
     chooseRoute()
     await search()
     scrolled.length = 0
+    openForm()
     const field = screen.getByRole('combobox', { name: 'To' })
     field.focus()
     const said = listen()
@@ -1153,6 +1361,7 @@ describe('PlanView: the end of a search', () => {
     const pending = deferred<JourneySearchResponse>()
     client.planStationJourneys.mockReturnValueOnce(pending.promise)
     click('Try again')
+    openForm()
     const field = screen.getByRole('combobox', { name: 'From' })
     field.focus()
 
@@ -1469,7 +1678,7 @@ describe('PlanView: later journeys', () => {
   })
 
   it.each([
-    ['a new search starts', () => fireEvent.submit(find().closest('form')!)],
+    ['the direction changes', swap],
     ['a field changes, which searches again', () => pick('To', ZOO)],
   ])('drops the alternatives of a page that are still running when %s', async (_, leave) => {
     const { client } = await searched()
@@ -1540,7 +1749,7 @@ describe('PlanView: later journeys', () => {
 
   it.each([
     ['a field changes', () => pick('To', ZOO)],
-    ['a new search starts', () => fireEvent.submit(find().closest('form')!)],
+    ['the direction changes', swap],
     ['the person goes home', () => click('Home')],
   ])('aborts it and ignores its late answer when %s', async (_, leave) => {
     const { client } = await searched()
@@ -1976,7 +2185,7 @@ describe('PlanView: saving a journey', () => {
   it.each([
     ['form', chooseOtherTime],
     ['selection', () => choose(1)],
-    ['search', () => fireEvent.click(find())],
+    ['direction', swap],
   ])('removes the saved message at the next change of %s', async (_, change) => {
     await chosen()
     click('Save journey')
@@ -2000,7 +2209,7 @@ describe('PlanView: saving a journey', () => {
 
   it.each([
     ['another journey is chosen', () => choose(1)],
-    ['the choice is cleared', () => click('Swap origin and destination')],
+    ['the choice is cleared', swap],
   ])('closes the form without saving when %s', async (_, change) => {
     await chosen()
     click('Save journey')
@@ -2055,8 +2264,7 @@ describe('PlanView: saving a journey', () => {
       departure_after: '17:00:00',
       direct_limit: 5,
     })
-    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'From' }).value).toBe('Alexanderplatz')
-    expect(when().textContent).toBe('Today, 17:00')
+    expect(line()!.textContent).toBe('Alexanderplatz → NollendorfplatzToday, 17:00')
     expect(screenName()).toBe('results')
     expect(statuses()).toContain(HINT)
     expect(screen.queryByText(SAVED)).toBeNull()
@@ -2110,7 +2318,7 @@ describe('PlanView: saving a journey', () => {
     openWhen()
     fireEvent.change(screen.getByRole('combobox', { name: 'Hour' }), { target: { value: '18' } })
     expect(statuses()).toContain(HINT)
-    await search()
+    await wait(500)
     choose()
     click('Save journey')
     click('Cancel')
@@ -2123,7 +2331,7 @@ describe('PlanView: saving a journey', () => {
   it.each([
     ['the origin', () => pick('From', ZOO)],
     ['the destination', () => pick('To', ZOO)],
-    ['the direction', () => click('Swap origin and destination')],
+    ['the direction', swap],
   ])('leaves the return when %s changes', async (_, change) => {
     await chosen()
     await saveWithReturn('Casa → Trabalho')
@@ -2206,6 +2414,8 @@ describe('PlanView: saved journeys', () => {
     click('Find journeys for Work')
     await settle()
 
+    expect(line()!.textContent).toBe('Nollendorfplatz → AlexanderplatzLeave now')
+    openForm()
     expect(field('From').value).toBe('Nollendorfplatz')
     expect(field('To').value).toBe('Alexanderplatz')
     expect(when().textContent).toBe('Leave now')
@@ -2229,6 +2439,7 @@ describe('PlanView: saved journeys', () => {
     click('Find journeys for Work')
     await settle()
 
+    openForm()
     expect(field('To').value).toBe('Alexanderplatz')
     expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ destination_station_id: ALEX.station_id })
   })
@@ -2252,7 +2463,7 @@ describe('PlanView: saved journeys', () => {
     expect(screen.queryByText(SLOW)).toBeNull()
     await act(async () => old.resolve(directJourneyFixture))
     expect(cardOrNull()).toBeNull()
-    expect(button('Searching…').getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByText('Searching…')).toBeTruthy()
     await wait(5_000)
     expect(screen.getByText(SLOW)).toBeTruthy()
 
@@ -2401,7 +2612,8 @@ describe('PlanView: saved journeys', () => {
     await search()
     click('Save journey')
 
-    expect(screen.getByText('S Buch (Berlin) → Buch')).toBeTruthy()
+    // In the line and in the form that saves.
+    expect(screen.getAllByText('S Buch (Berlin) → Buch')).toHaveLength(2)
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('S Buch (Berlin) → Buch')
   })
 
@@ -2654,7 +2866,7 @@ describe('PlanView: bringing results into view', () => {
     ['by a change, one that replaced an opening', async (client: ReturnType<typeof setup>['client']) => {
       client.planStationJourneys.mockReturnValueOnce(deferred<JourneySearchResponse>().promise)
       click(OPEN)
-      click('Swap origin and destination')
+      swap()
       await settle()
     }],
   ])('does not scroll for a search started %s', async (_, start) => {
@@ -2682,14 +2894,14 @@ describe('PlanView: bringing results into view', () => {
     expect(document.activeElement).toBe(block(container))
   })
 
-  it('leaves the focus on the button of a search with the map beside the journeys', async () => {
+  it('has the focus on the line of a search with the map beside the journeys', async () => {
     setup()
     chooseRoute()
     find().focus()
 
     await search()
 
-    expect(document.activeElement).toBe(find())
+    expect(document.activeElement).toBe(line())
   })
 
   it('does not scroll after the search was cancelled and repeated', async () => {
@@ -2720,7 +2932,7 @@ describe('PlanView: bringing results into view', () => {
     expect(document.activeElement).toBe(outcome())
   })
 
-  it('leaves the focus on the field a search started from when the person goes on there', async () => {
+  it('leaves the focus on the line of a search when the person goes on from there', async () => {
     oneColumn()
     const { client } = setup()
     const response = deferred<JourneySearchResponse>()
@@ -2730,18 +2942,19 @@ describe('PlanView: bringing results into view', () => {
     field.focus()
     fireEvent.submit(field.closest('form')!)
 
-    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    fireEvent.keyDown(line()!, { key: 'ArrowDown' })
     await act(async () => response.resolve(directJourneyFixture))
 
     expect(card()).toBeTruthy()
     expect(scrolled.filter((call) => call.element.matches('.planner-outcome'))).toEqual([])
-    expect(document.activeElement).toBe(field)
+    expect(document.activeElement).toBe(line())
   })
 
   it('does not take the focus from where a person who scrolled moved it', async () => {
     oneColumn()
     const { open, answer } = pending()
     open()
+    openForm()
     const elsewhere = screen.getByRole('combobox', { name: 'From' })
     elsewhere.focus()
 
@@ -2777,6 +2990,7 @@ describe('PlanView: bringing results into view', () => {
     oneColumn()
     const { open, answer } = pending()
     open()
+    openForm()
     const elsewhere = screen.getByRole('combobox', { name: 'From' })
     elsewhere.focus()
 

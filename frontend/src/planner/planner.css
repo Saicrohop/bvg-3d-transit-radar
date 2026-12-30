@@ -53,23 +53,25 @@
 
 /* Instead of the site's half-transparent style, which would take the text below 4.5:1. */
 .planner button:disabled { border: 1px dashed var(--soft); background: var(--inset); color: var(--soft); opacity: 1; }
-.planner-submit[aria-disabled] { border: 1px dashed var(--soft); background: var(--inset); color: var(--soft); cursor: default; }
 
 /* ---- Press and hover ---- */
 .planner :is(button, .planner-option) { -webkit-tap-highlight-color: transparent; }
-:is(.planner-choice, .planner-submit, .planner-home, .planner-swap, .planner-icon-button) { transition: transform 160ms var(--ease-out); }
-:is(.planner-choice, .planner-submit, .planner-home, .planner-swap, .planner-icon-button):active:not(:disabled, [aria-disabled]) { transform: scale(.97); }
+:is(.planner-choice, .planner-submit, .planner-home, .planner-done, .planner-swap, .planner-icon-button) { transition: transform 160ms var(--ease-out); }
+:is(.planner-choice, .planner-submit, .planner-home, .planner-done, .planner-swap, .planner-icon-button):active:not(:disabled, [aria-disabled]) { transform: scale(.97); }
 /* Large surfaces and rows of a list change their ground instead. */
 .planner-option:active,
+.planner-line button:active,
 .planner-card:active:not([aria-disabled]),
 .planner-favorite:has(> .planner-favorite-open:enabled:active) { background: var(--inset); }
 /* App.css stops the transitions; the press is then answered without movement. */
 @media (prefers-reduced-motion: reduce) {
-  :is(.planner-choice, .planner-submit, .planner-home, .planner-swap, .planner-icon-button):active:not(:disabled, [aria-disabled]) { transform: none; opacity: .75; }
+  :is(.planner-choice, .planner-submit, .planner-home, .planner-done, .planner-swap, .planner-icon-button):active:not(:disabled, [aria-disabled]) { transform: none; opacity: .75; }
 }
 /* On a touch screen the hover of the last tap would stay. Before the rules for what is chosen, which win. */
 @media (hover: hover) and (pointer: fine) {
   .planner-home:hover,
+  .planner-done:hover:enabled,
+  .planner-line button:hover,
   .planner-option:hover { background: var(--inset); }
   .planner-icon-button:hover { background: var(--inset); color: var(--ink); }
   .planner-journey:has(> .planner-card:hover:not([aria-disabled])),
@@ -119,6 +121,20 @@
   font-size: .9375rem;
   font-weight: 600;
 }
+
+.planner-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.planner-done { min-height: 44px; margin-right: -8px; padding: 0 14px; border: 0; border-radius: 13px; background: transparent; color: var(--action); font-weight: 600; }
+
+/* What was searched for, instead of the form: the room is for the journeys. */
+.planner-line { display: grid; grid-template-columns: 44px minmax(0, 1fr); border-radius: 16px; background: var(--panel); box-shadow: var(--lift); }
+.planner-line button { min-height: 56px; border: 0; background: transparent; }
+.planner-line-home { display: grid; place-items: center; padding: 0; border-radius: 16px 0 0 16px; }
+.planner-line .planner-line-edit { display: flex; align-items: center; gap: 10px; padding: 7px 14px 7px 4px; border-radius: 0 16px 16px 0; text-align: left; }
+.planner-line-edit .icon { color: var(--action); }
+.planner-line-text { display: grid; flex: 1; min-width: 0; line-height: 1.3; }
+/* A long name takes another line, it is never cut. */
+.planner-line-way { overflow-wrap: anywhere; text-wrap: pretty; font-size: 1rem; font-weight: 600; }
+.planner-line-time { font-size: .875rem; color: var(--soft); }
 
 /* ---- Form ---- */
 .planner-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
@@ -228,11 +244,9 @@
 .planner-days .planner-choice { flex: none; min-height: 52px; padding: 0 14px; border-radius: 11px; font-size: .875rem; white-space: nowrap; }
 .planner-when-choice .planner-label { flex: 1; }
 
-/* On the results and on a phone the two buttons fill the row, in one line or two. */
-.planner-view[data-screen='results'] :is(.planner-departure, .planner-when, .planner-submit) { flex: 1 1 auto; }
+/* On the results the time fills its row, as the two buttons do on a phone, in one line or two. */
+.planner-view[data-screen='results'] :is(.planner-departure, .planner-when) { flex: 1 1 auto; }
 .planner-view[data-screen='results'] .planner-departure { display: flex; }
-/* Here a change of the form searches by itself, and the one filled action is the start of a journey. */
-.planner-view[data-screen='results'] .planner-form .planner-submit:not(:disabled, [aria-disabled]) { background: var(--inset); color: var(--action); }
 
 /* ---- Outcome ---- */
 /* Flex, not grid: a negative margin takes back the gap only here. Positioned, so the count that is
@@ -473,9 +487,8 @@
 
 /* Forced colours drop backgrounds and shadows: what is drawn with them is drawn again. */
 @media (forced-colors: active) {
-  .planner-choice, .planner-submit, .planner-swap, .planner-icon-button { border: 1px solid ButtonText; }
-  .planner-route, .planner-journey, .planner-favorite, .planner-popup[data-open], .planner-when-choice { border: 1px solid CanvasText; }
-  .planner-submit[aria-disabled] { border-color: GrayText; color: GrayText; }
+  .planner-choice, .planner-submit, .planner-done, .planner-swap, .planner-icon-button { border: 1px solid ButtonText; }
+  .planner-route, .planner-line, .planner-journey, .planner-favorite, .planner-popup[data-open], .planner-when-choice { border: 1px solid CanvasText; }
   .planner-journey[data-open] { outline-color: Highlight; }
   .planner .planner-choice[aria-pressed='true'],
   .planner .planner-choice[aria-checked='true'],

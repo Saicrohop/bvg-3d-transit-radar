@@ -22,6 +22,8 @@ export const en = {
   hour: 'Hour',
   minute: 'Minute',
   findJourneys: 'Find journeys',
+  done: 'Done',
+  changeSearch: 'Change search: {from} to {to}, {time}',
   sameStation: 'Choose two different stations.',
 
   // Station picker

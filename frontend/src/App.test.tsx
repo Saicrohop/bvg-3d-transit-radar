@@ -238,7 +238,7 @@ describe('Site areas', () => {
 
     openArea('Live radar')
     openArea('Plan a journey')
-    expect(screen.getByRole('button', { name: 'Searching…' })).toBeTruthy()
+    expect(screen.getByText('Searching…')).toBeTruthy()
     openArea('Live radar')
     await act(async () => answer(locatedJourneyFixture))
     openArea('Plan a journey')
@@ -421,7 +421,7 @@ describe('Site areas', () => {
     expect(vi.mocked(fetch).mock.calls).toHaveLength(before)
     expect(requests('/api/planner/stations')).toHaveLength(1)
     expect(requests('/api/planner/journeys')[0][1]?.signal?.aborted).toBe(false)
-    expect(screen.getByRole('button', { name: 'Searching…' })).toBeTruthy()
+    expect(screen.getByText('Searching…')).toBeTruthy()
   })
 
   it('hides the header during a trip, keeps one h1 and the language, and has the header back after it', async () => {

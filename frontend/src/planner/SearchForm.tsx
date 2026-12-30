@@ -1,4 +1,4 @@
-import type { FormEvent, Ref } from 'react'
+import type { FormEvent, KeyboardEvent, Ref } from 'react'
 
 import { NotSaved } from '../favorites/NotSaved'
 import { useI18n } from '../i18n'
@@ -11,10 +11,15 @@ import type { useStations } from './useStations'
 
 /** Where from, where to and when. It is the same form on every screen, so it keeps its state. */
 export function SearchForm({
-  ref, stations, starred, starFailures, onToggleStar, query, onChange, onSubmit,
-  coverage, coverageEnd, todayOutOfCoverage, now, searching, canSearch,
+  ref, id, hidden, submitButton, stations, starred, starFailures, onToggleStar, query, onChange, onSubmit, onKeyDown,
+  coverage, coverageEnd, todayOutOfCoverage, now, canSearch,
 }: {
   ref?: Ref<HTMLFormElement>
+  /** For a submit button outside of the form. */
+  id: string
+  hidden: boolean
+  /** Whether it has its own button to search. */
+  submitButton: boolean
   stations: ReturnType<typeof useStations>
   /** Ids of the saved stations. */
   starred: ReadonlySet<string>
@@ -25,12 +30,12 @@ export function SearchForm({
   /** Only what changes. */
   onChange(change: Partial<SearchQuery>): void
   onSubmit(): void
+  onKeyDown(event: KeyboardEvent): void
   coverage: { min: string; max: string } | null
   /** The last day of the schedule, as it is shown. */
   coverageEnd: string
   todayOutOfCoverage: boolean
   now: Date
-  searching: boolean
   /** Whether there is something to search for. */
   canSearch: boolean
 }) {
@@ -45,11 +50,11 @@ export function SearchForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (!searching) onSubmit()
+    onSubmit()
   }
 
   return (
-    <form ref={ref} className="planner-form" onSubmit={submit}>
+    <form ref={ref} id={id} className="planner-form" hidden={hidden} onSubmit={submit} onKeyDown={onKeyDown}>
       <div className="planner-route">
         <StationField
           {...fieldProps}
@@ -95,15 +100,9 @@ export function SearchForm({
             now={now}
           />
         )}
-        <button
-          type="submit"
-          className="planner-submit"
-          disabled={!searching && !canSearch}
-          // While it searches not `disabled`, which would take the focus away.
-          aria-disabled={searching || undefined}
-        >
-          {t(searching ? 'searching' : 'findJourneys')}
-        </button>
+        {submitButton && (
+          <button type="submit" className="planner-submit" disabled={!canSearch}>{t('findJourneys')}</button>
+        )}
       </div>
     </form>
   )

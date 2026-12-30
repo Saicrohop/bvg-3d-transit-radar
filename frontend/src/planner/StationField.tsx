@@ -13,7 +13,7 @@ import { Icon } from '../ui/Icon'
 import { LineChip } from './LineChip'
 import { MODE_ORDER } from './modes'
 import { normalizeStationName, searchStations } from './searchStations'
-import { shortStationNames, shortStopName } from './stopName'
+import { shownStationName } from './stopName'
 import type { Station, StationLine } from './types'
 import { useDismiss } from './useDismiss'
 import './planner.css'
@@ -71,9 +71,7 @@ export function StationField({ label, stations, failed = false, selected, onSele
   const [query, setQuery] = useState<string | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
 
-  const shortNames = useMemo(() => shortStationNames(stations ?? []), [stations])
-  // A chosen station may be gone from a newer list.
-  const shown = (station: Station) => shortNames.get(station.station_id) ?? shortStopName(station.name)
+  const shown = (station: Station) => shownStationName(station, stations)
 
   const results = useMemo(
     () => (open && stations !== null ? searchStations(stations, query ?? '', undefined, starred) : []),

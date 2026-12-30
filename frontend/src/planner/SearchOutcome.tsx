@@ -2,27 +2,32 @@ import type { ReactNode, Ref } from 'react'
 
 import { ReturnHint } from '../favorites/ReturnHint'
 import { countText, useI18n } from '../i18n'
-import { mainJourneys, suggestionBesideDirect } from './journeyFormat'
+import { mainJourneys, suggestionBesideDirect, type JourneyItem } from './journeyFormat'
 import { JourneyList } from './JourneyList'
 import './planner.css'
 import type { useJourneySearch } from './useJourneySearch'
 
 /** What a search leads to, from the return hint down; brought into view as one block. */
-export function SearchOutcome({ ref, returning, journeys, coverageEnd, now, onCancel, onRetry, children }: {
+export function SearchOutcome({ ref, returning, journeys, busy, idle, coverageEnd, now, onSelect, onCancel, onRetry, children }: {
   ref: Ref<HTMLDivElement>
   /** A new object each time the way back is to be chosen; null otherwise. */
   returning: object | null
   journeys: ReturnType<typeof useJourneySearch>
+  /** A search is running or about to start. */
+  busy: boolean
+  /** Nothing answers the form and nothing is going to, as after a cancelled search. */
+  idle: boolean
   /** The last day of the schedule, as it is shown. */
   coverageEnd: string
   now: Date
+  onSelect(item: JourneyItem): void
   onCancel(): void
   onRetry(): void
   /** What the open card shows. */
   children: ReactNode
 }) {
   const { t, locale } = useI18n()
-  const { slow, error, result, alternatives, later, laterState, loadLater, selected, select } = journeys
+  const { slow, error, result, alternatives, later, laterState, loadLater, selected } = journeys
 
   // Of the search alone: what comes later, or a card that opens, must not announce it again.
   const found = result && (
@@ -39,9 +44,11 @@ export function SearchOutcome({ ref, returning, journeys, coverageEnd, now, onCa
       </p>
 
       <div className="planner-progress">
-        <p className="planner-message" role="status">{slow ? t('slowSearch') : ''}</p>
+        <p className="planner-message" role="status">{slow ? t('slowSearch') : busy ? t('searching') : ''}</p>
         {slow && <button type="button" className="planner-choice" onClick={onCancel}>{t('cancel')}</button>}
       </div>
+
+      {idle && <button type="button" className="planner-submit" onClick={onRetry}>{t('findJourneys')}</button>}
 
       {error && (
         <div className="planner-problem">
@@ -62,7 +69,7 @@ export function SearchOutcome({ ref, returning, journeys, coverageEnd, now, onCa
           searchedServiceDate={result.serviceDate}
           searchedDepartureAfter={result.departureAfter}
           selected={selected}
-          onSelect={select}
+          onSelect={onSelect}
         >
           {children}
         </JourneyList>

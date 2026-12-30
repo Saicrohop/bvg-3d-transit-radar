@@ -127,11 +127,10 @@ describe('planner.css', () => {
 
   it('gives controls, cards and popups an edge with forced colours', () => {
     const [, controls] = forced.match(/([^{}]*)\{ border: 1px solid ButtonText; \}/)!
-    for (const name of ['choice', 'submit', 'swap', 'icon-button']) expect(controls).toContain(`.planner-${name}`)
+    for (const name of ['choice', 'submit', 'done', 'swap', 'icon-button']) expect(controls).toContain(`.planner-${name}`)
     const [, boxes] = forced.match(/([^{}]*)\{ border: 1px solid CanvasText; \}/)!
     // Closed, the popup of the stations is empty and must stay unseen.
-    for (const name of ['journey', 'favorite', 'popup[data-open]', 'when-choice']) expect(boxes).toContain(`.planner-${name}`)
-    expect(forced).toMatch(/\.planner-submit\[aria-disabled\] \{[^}]*GrayText/)
+    for (const name of ['line', 'journey', 'favorite', 'popup[data-open]', 'when-choice']) expect(boxes).toContain(`.planner-${name}`)
   })
 
   it('shows what is pressed, checked or selected with forced colours', () => {
@@ -212,10 +211,10 @@ describe('planner.css', () => {
 
   it('answers a press at once on everything that is pressed', () => {
     const pressed = css.match(/([^{}]*):active:not\(:disabled, \[aria-disabled\]\) \{ transform: scale\(\.97\); \}/)![1]
-    for (const name of ['choice', 'submit', 'home', 'swap', 'icon-button']) expect(pressed).toContain(`.planner-${name}`)
+    for (const name of ['choice', 'submit', 'home', 'done', 'swap', 'icon-button']) expect(pressed).toContain(`.planner-${name}`)
     expect(css).toContain('transition: transform 160ms var(--ease-out)')
     // Large surfaces and rows of a list change their ground instead.
-    for (const surface of ['.planner-option:active', '.planner-card:active:not([aria-disabled])', '.planner-favorite-open:enabled:active']) {
+    for (const surface of ['.planner-option:active', '.planner-line button:active', '.planner-card:active:not([aria-disabled])', '.planner-favorite-open:enabled:active']) {
       expect(css).toContain(surface)
     }
   })
@@ -232,9 +231,15 @@ describe('planner.css', () => {
   })
 
   it('has one filled action beside the journeys: the start', () => {
-    const quiet = css.match(/\.planner-view\[data-screen='results'\] \.planner-form \.planner-submit:not\(:disabled, \[aria-disabled\]\) \{([^}]*)\}/)![1]
-    expect(quiet).toContain('background: var(--inset)')
-    expect(quiet).toContain('color: var(--action)')
+    expect(declarations('.planner-done').getPropertyValue('background')).toBe('transparent')
+    expect(declarations('.planner-done').getPropertyValue('color')).toBe('var(--action)')
+  })
+
+  // A station must be recognised, so its name wraps instead of ending in dots.
+  it('never cuts a name in the line of the search', () => {
+    expect(declarations('.planner-line-way').getPropertyValue('overflow-wrap')).toBe('anywhere')
+    expect(css).not.toMatch(/planner-line[^{]*\{[^}]*(ellipsis|nowrap)/)
+    expect(declarations('.planner-line button').getPropertyValue('min-height')).toBe('56px')
   })
 
   it('marks "Now" and "Other time" like the areas of the site', () => {

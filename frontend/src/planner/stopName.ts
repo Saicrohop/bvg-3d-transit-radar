@@ -34,6 +34,11 @@ export function shortStationNames(stations: Station[]): Map<string, string> {
   return names
 }
 
+/** The name of one station as it is shown; it may be gone from a newer list. */
+export function shownStationName(station: Station, stations: Station[] | null): string {
+  return (stations && shortStationNames(stations).get(station.station_id)) ?? shortStopName(station.name)
+}
+
 /** The names of the two ends of a saved journey as they are shown, with or without a station list. */
 export function shownPair(origin: SavedStation, destination: SavedStation, stations: Station[] | null): [string, string] {
   const names = shortStationNames(stations ?? [])

@@ -53,8 +53,13 @@ npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
 - A primeira viagem encontrada já abre com as paradas e o mapa, que busca o
   mapa-base da Carto na internet. **Hide map** desliga o mapa até recarregar a
   página.
-- **A inspeção visual das telas está pendente**: só a busca em tela larga foi
-  vista, em 2026-12-29, antes destas mudanças.
+- **Opções da busca:** sair às, chegar até, menos trocas e sem ônibus. O início
+  mostra também as próximas partidas de uma parada, só com horários programados.
+- **Trocas só onde a tabela tem uma ligação.** Em muitas estações ela não liga o
+  trem ao ônibus e ao bonde, então uma viagem melhor pode faltar.
+- **Inspeção visual:** as telas do planejador foram vistas em prints, com a placa
+  de vídeo desligada, em 2026-12-31. O aceite do usuário, também em um celular de
+  verdade, está pendente.
 
 Detalhes em [`frontend/README.md`](frontend/README.md) e no
 [desenho do planejador no site](docs/superpowers/specs/2026-12-28-web-planner-design.md).

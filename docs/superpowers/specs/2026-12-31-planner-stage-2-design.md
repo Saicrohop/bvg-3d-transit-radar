@@ -100,7 +100,7 @@ na lista e a sugestão com menos trocas aparece ao lado. "Outros caminhos" não 
 
 **Sem ônibus.** Nenhum ônibus em toda a resposta: diretas, trocas, outros caminhos e "se perder a
 conexão". Inclui os ônibus que substituem trens em obras, porque a tabela os marca como ônibus. Bonde
-e balsa continuam. Se nada for achado: "Nenhuma viagem sem ônibus." e o botão **Permitir ônibus**, que
+e balsa continuam. Se nada for achado: "Nenhuma viagem sem ônibus encontrada." e o botão **Permitir ônibus**, que
 desliga a opção e busca de novo.
 
 ### 4.4 Fim da noite
@@ -130,7 +130,7 @@ Escolher uma parada ou atalho abre o quadro.
 - Entram as combinações com saída na próxima hora. Se não houver nenhuma, as das próximas 12 horas, com "A
   próxima partida é às 04:12."
 - Com mais de um meio de transporte, botões filtram: Todos, U-Bahn, S-Bahn, Bonde, Ônibus, Regional.
-- Mostra 12 linhas e o botão "Mostrar todas". Medido às 17:00: 57 linhas na Alexanderplatz, 63 no
+- Mostra 12 linhas e o botão "Mostrar todas". Medido às 17:00: 55 linhas na Alexanderplatz, 63 no
   Zoologischer Garten e 14 na Nollendorfplatz.
 - O horário tem "Agora" e "Outro horário", sem "Chegar até". Dia e hora diferentes aparecem com o
   dia, como nos cartões.
@@ -189,7 +189,7 @@ Tudo é acréscimo; os pedidos e campos de hoje continuam válidos, e o app do c
 | The journeys that arrive in time have already left, by the timetable. | Die Fahrten, die rechtzeitig ankommen, sind laut Fahrplan schon weg. | As viagens que chegam a tempo já partiram, pelo horário programado. |
 | Fewer changes | Weniger Umstiege | Menos trocas |
 | Without buses | Ohne Bus | Sem ônibus |
-| No journey without buses. | Keine Fahrt ohne Bus. | Nenhuma viagem sem ônibus. |
+| No journeys without buses found. | Keine Verbindung ohne Bus gefunden. | Nenhuma viagem sem ônibus encontrada. |
 | Allow buses | Bus erlauben | Permitir ônibus |
 | Departures from a stop | Abfahrten an einer Haltestelle | Partidas de uma parada |
 | Find a journey from here | Fahrt ab hier suchen | Buscar viagem daqui |
@@ -236,3 +236,57 @@ janelas da busca, desde que os resultados e tempos acima se mantenham.
 4. As partidas vêm antes de "Seus trajetos" no início.
 5. O quadro mostra a próxima hora e tocar em uma linha ainda não abre nada.
 6. O `AGENTS.md` não precisa mudar por causa desta etapa.
+
+## 11. Construção e verificação
+
+Construída em 2026-12-31 na branch `feat/planner-stage-2`, só neste computador, com uma revisão por parte.
+
+**Testes:** 1 253 do Python (29 opcionais pulados) e 1 835 do site passam, com lint, tipos e build. O build
+confirma que o planejador não carrega nada do radar 3D.
+
+**Tempo com a tabela real.** 20 trajetos em Berlim, Potsdam e no aeroporto, terça-feira 2027-01-12, uma busca por vez. Medido
+no planejador, da pergunta à resposta pronta, sem a rede e sem o desenho na tela. Em segundos:
+
+| Busca | Alvo (95%) | Lista, 95% | Lista, a mais lenta | Alternativas, 95% |
+|---|---|---|---|---|
+| Sair às 08:00 | 2 | 0,75 | 2,32 | 1,11 |
+| Menos trocas, 08:00 | 3 | 0,62 | 2,94 | 0,73 |
+| Sem ônibus, 08:00 | 3 | 0,45 | 0,55 | 0,77 |
+| Chegar até 09:00 | 3 | 0,95 | 2,90 | 1,58 |
+| Chegar até, menos trocas | 3 | 0,92 | 3,12 | 0,91 |
+| Chegar até, sem ônibus | 3 | 0,63 | 0,74 | 0,77 |
+| Sair às 23:50 | 3 | 2,55 | 2,62 | 3,17 |
+
+- O alvo vale para a lista. As alternativas ("outros caminhos" e "se perder a conexão") são um segundo
+  pedido, feito com a lista já na tela. Às 23:50 elas passam de 3 segundos, e no pior trajeto (Alt-Tegel →
+  Erkner, "Chegar até") a lista e as alternativas somam 8,9 segundos.
+- O planejador já tinha respondido a outras buscas: caminhos dentro de estações, viagens do dia e parte dos
+  traçados estavam guardados. A primeira busca depois de abrir, em um trajeto fácil, levou 0,37 s; repetida, 0,19 s.
+- Partidas da Alexanderplatz, Hauptbahnhof e Zoologischer Garten: no máximo 0,083 s (alvo 0,2 s).
+
+**Respostas com a tabela real:** depois da saída mais tardia de "Chegar até" nada mais chega a tempo; sem ônibus,
+nenhum ônibus, nem nas alternativas; menos trocas nunca custa mais de 30 minutos; todas as 950 partes de viagem têm
+traçado, a no máximo 83 metros da parada.
+
+**Todos os traçados:** de 255 718 trechos, 625 (0,24%) ficam em linha reta: 331 de trem regional, 269 de ônibus,
+15 de S-Bahn e 10 de bonde. A causa mais comum é a parada longe do traçado; nos ônibus, também a ordem que não
+fecha. O índice soma cerca de 0,9 s e 2,7 MB à abertura do planejador.
+
+**Prints** com a placa de vídeo desligada, em 320, 390, 600 e 1280 px, nos três idiomas e com o tema escuro nas
+telas principais: início, opções, "Chegar até", resultado com o mapa, nenhuma viagem sem ônibus e quadro. Nada cortado
+na largura e nenhum botão com menos de 44 px. Por causa deles mudou:
+- as opções ligadas ficaram mais discretas que **Buscar viagens**;
+- no celular, a escolha de horário abre logo abaixo do botão;
+- o botão do quadro diz "Agora", e a linha só mostra o dia quando ele não é o escolhido.
+
+**Mudou também na busca comum:** viagens que antes ficavam escondidas aparecem; saem as que perdem em tudo para
+outra; e para cada horário de chegada há uma viagem só, a de menos trocas, que às vezes sai mais cedo.
+
+**Limite encontrado, que já existia:** o planejador só troca de linha onde a tabela tem uma ligação, e em muitas
+estações ela não liga o trem ao ônibus e ao bonde. Isso vale para 188 das 259 estações com trem e outros meios em
+Berlim, como Gesundbrunnen e Rathaus Spandau. Exemplo: Alt-Kladow → Hauptbahnhof às 08:00 chega às 09:31, e com a
+troca para o trem no Zoologischer Garten chegaria às 09:09. Corrigir exige supor um tempo de caminhada, uma decisão do
+usuário. Por isso o aviso diz "Nenhuma viagem sem ônibus encontrada", e não que ela não existe.
+
+**Falta, com o usuário:** abrir de novo o planejador na porta 8012 para ele usar o código novo, olhar em um celular de
+verdade e ouvir com um leitor de tela.

@@ -1181,24 +1181,25 @@ class LocalGtfsSchedulePlanner:
         destination_stop_ids: Sequence[str],
         service_date: date,
         departure_after: str,
+        window_end: str | None = None,
         best: ScheduledJourney,
     ) -> tuple[ScheduledJourney, ...]:
         """Journeys that do a part of ``best`` differently, by arrival.
 
         For each of its two longest rides, the earliest arrival without any line
         that covers the same two stations, unless it arrives much later than ``best`` or
-        takes more than one ride more.
+        takes more than one ride more. None arrives after ``window_end``, the usual
+        window from ``departure_after`` when not given.
         """
         origins, destinations = _disjoint_stop_id_sets(origin_stop_ids, destination_stop_ids)
         departure_after_seconds = parse_gtfs_time(departure_after)
-        best_arrival_seconds = parse_gtfs_time(best.arrival_time)
-        window_end_seconds = departure_after_seconds + EARLIEST_JOURNEY_MAX_HORIZON_SECONDS
-        arrive_by_seconds = best_arrival_seconds + max(
-            _OTHER_WAY_LEAST_DELAY_SECONDS, best.duration_seconds // 2
+        arrive_by_seconds = min(
+            parse_gtfs_time(best.arrival_time)
+            + max(_OTHER_WAY_LEAST_DELAY_SECONDS, best.duration_seconds // 2),
+            parse_gtfs_time(window_end)
+            if window_end is not None
+            else departure_after_seconds + EARLIEST_JOURNEY_MAX_HORIZON_SECONDS,
         )
-        # At night ``best`` itself may arrive after the usual window.
-        if best_arrival_seconds <= window_end_seconds:
-            arrive_by_seconds = min(arrive_by_seconds, window_end_seconds)
         ways: list[ScheduledJourney] = []
         longest = sorted(best.legs, key=lambda leg: leg.duration_seconds, reverse=True)[:2]
         for leg in longest:

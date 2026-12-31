@@ -2005,7 +2005,7 @@ def test_night_merge_hides_a_single_leg_earliest_journey(tmp_path: Path) -> None
 def test_night_merge_orders_by_real_instant_across_the_autumn_clock_change() -> None:
     from datetime import date, datetime, timezone
 
-    from bvg_radar.planning.api import _absolute_time
+    from bvg_radar.planning.journey_search import _absolute_time
 
     # Service day 2026-10-25 is 25 h long: its 00:00:00 is noon minus 12 h,
     # i.e. 23:00 UTC on the 24th, one hour after the 24th's 24:00:00.

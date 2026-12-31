@@ -21,11 +21,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from bvg_radar.planning.catalog import StopCatalog
-from bvg_radar.planning.journey_search import (
-    FoundJourneys,
-    JourneySearch,
-    _absolute_time,  # noqa: F401 - its test reads it from here
-)
+from bvg_radar.planning.journey_search import FoundJourneys, JourneySearch
 from bvg_radar.planning.local_gtfs import (
     DirectScheduledJourney,
     LocalGtfsDataError,

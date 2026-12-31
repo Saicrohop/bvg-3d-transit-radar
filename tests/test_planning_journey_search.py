@@ -208,18 +208,73 @@ def test_changes_are_filled_up_to_four_each_leaving_and_arriving_later(tmp_path:
     ]
 
 
-def test_of_two_days_that_arrive_at_the_same_time_one_is_given(tmp_path: Path) -> None:
+def _change(day: str, departure: str, arrival: str) -> tuple[Trip, Trip]:
+    """A journey with one change, a few minutes after its departure."""
+    hours, minutes = map(int, departure.split(":"))
+    change, leaves = (
+        f"{total // 60:02d}:{total % 60:02d}"
+        for total in (hours * 60 + minutes + 5, hours * 60 + minutes + 10)
+    )
+    return ("N1", day, f"A {departure}, X {change}"), ("N2", day, f"X {leaves}, B {arrival}")
+
+
+def test_changes_of_tonight_come_before_those_of_the_next_day(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     planner = _planner(
         tmp_path,
-        ("N1", "monday", "A 23:55, X 24:05"),
-        ("N2", "monday", "X 24:10, B 24:40"),
-        ("N1", "tuesday", "A 00:10, X 00:20"),
-        ("N2", "tuesday", "X 00:25, B 00:40"),
+        *_change("monday", "20:10", "21:10"),
+        *_change("monday", "23:10", "24:10"),
+        *_change("monday", "24:10", "25:10"),
+        *_change("tuesday", "02:50", "03:50"),
+    )
+    asked = _count_searches(monkeypatch, planner)
+
+    found = _search(planner).departing(MONDAY, "20:00:00", direct_limit=5)
+
+    assert _times(found.changes) == [
+        (MONDAY, "20:10", "21:10"),
+        (MONDAY, "23:10", "24:10"),
+        (MONDAY, "24:10", "25:10"),
+        (TUESDAY, "02:50", "03:50"),
+    ]
+    assert asked == [("direct", MONDAY), ("next", MONDAY), ("next", TUESDAY)]
+
+
+def test_a_late_change_of_tonight_decides_the_group(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        *_change("monday", "24:10", "25:10"),
+        *_change("tuesday", "02:50", "03:50"),
+        ("D", "tuesday", "A 03:00, B 03:20"),
     )
 
-    found = _search(planner).departing(MONDAY, "23:50:00", direct_limit=5)
+    found = _search(planner).departing(MONDAY, "20:00:00", direct_limit=5)
 
-    assert _times(found.changes) == [(MONDAY, "23:55", "24:40")]
+    assert found.direct == []
+    assert _times(found.changes) == [(MONDAY, "24:10", "25:10"), (TUESDAY, "02:50", "03:50")]
+
+
+@pytest.mark.parametrize(
+    ("service_date", "departure_after", "monday", "tuesday", "expected"),
+    [
+        (MONDAY, "23:50:00", ("23:55", "24:40"), ("00:10", "00:40"), (TUESDAY, "00:10", "00:40")),
+        (TUESDAY, "00:05:00", ("24:30", "25:00"), ("00:10", "01:00"), (MONDAY, "24:30", "25:00")),
+    ],
+)
+def test_of_two_days_that_arrive_at_the_same_time_the_later_departure_is_given(
+    tmp_path: Path,
+    service_date: date,
+    departure_after: str,
+    monday: tuple[str, str],
+    tuesday: tuple[str, str],
+    expected: tuple[date, str, str],
+) -> None:
+    planner = _planner(tmp_path, *_change("monday", *monday), *_change("tuesday", *tuesday))
+
+    found = _search(planner).departing(service_date, departure_after, direct_limit=5)
+
+    assert _times(found.changes) == [expected]
 
 
 def test_with_nothing_left_at_night_the_first_journeys_of_the_next_day_are_given(
@@ -295,6 +350,14 @@ def test_the_next_day_is_searched_from_eight_in_the_evening(tmp_path: Path) -> N
     assert _search(planner).departing(MONDAY, "19:59:00", direct_limit=5).direct == []
     found = _search(planner).departing(MONDAY, "20:00:00", direct_limit=5)
     assert _times(found.direct) == [(TUESDAY, "03:00", "03:20")]
+
+
+def test_the_latest_time_that_can_be_asked_for_has_no_journey(tmp_path: Path) -> None:
+    planner = _planner(tmp_path, ("D", "tuesday", "A 03:00, B 03:20"))
+
+    found = _search(planner).departing(MONDAY, "999:59:59", direct_limit=5)
+
+    assert (found.direct, found.changes) == ([], [])
 
 
 def test_days_outside_the_timetable_are_not_searched(
@@ -402,6 +465,40 @@ def test_other_ways_of_a_journey_of_the_next_day_are_found(tmp_path: Path) -> No
     assert _times(ways) == [(TUESDAY, "04:55", "05:45")]
     # What was found answers a later search for the same stations too.
     assert _search(planner).other_ways(found) == ways
+
+
+@pytest.mark.parametrize(
+    ("departure_after", "day", "best", "other", "is_given"),
+    [
+        # By day, another way arrives at most four hours after the wanted time...
+        ("08:00:00", "monday", ("11:20", "11:50"), ("11:15", "12:00"), True),
+        ("08:00:00", "monday", ("11:20", "11:50"), ("11:15", "12:01"), False),
+        # ...and at night eight, on the next service day too.
+        ("23:50:00", "tuesday", ("03:20", "03:55"), ("03:15", "04:05"), True),
+        ("23:50:00", "tuesday", ("07:10", "07:40"), ("07:05", "07:50"), True),
+        ("23:50:00", "tuesday", ("07:10", "07:40"), ("07:05", "07:51"), False),
+    ],
+)
+def test_the_window_of_other_ways_counts_from_the_wanted_time(
+    tmp_path: Path,
+    departure_after: str,
+    day: str,
+    best: tuple[str, str],
+    other: tuple[str, str],
+    is_given: bool,
+) -> None:
+    hours, minutes = other[0].split(":")
+    planner = _planner(
+        tmp_path,
+        *_change(day, *best),
+        ("N3", day, f"A {other[0]}, Y {hours}:{int(minutes) + 5:02d}"),
+        ("N4", day, f"Y {hours}:{int(minutes) + 10:02d}, B {other[1]}"),
+    )
+    search = _search(planner)
+
+    ways = search.other_ways(search.departing(MONDAY, departure_after, direct_limit=5))
+
+    assert [way.arrival_time[:5] for way in ways] == ([other[1]] if is_given else [])
 
 
 def test_after_a_missed_connection_the_day_before_counts_from_the_same_instant(

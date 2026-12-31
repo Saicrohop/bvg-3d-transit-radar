@@ -1,5 +1,5 @@
 // Pure rules for journey cards and the stop timeline (no React, no translated text).
-import { departureCountdown, epochMsToGtfsTime, gtfsTimeToEpochMs } from './berlinTime'
+import { addDays, departureCountdown, epochMsToGtfsTime, gtfsTimeToEpochMs } from './berlinTime'
 import { otherStopName } from './searchStations'
 import type {
   JourneySearchResponse, ScheduledJourney, ScheduledTransfer, Station, TransferSuggestion, TransitMode,
@@ -9,7 +9,7 @@ export type JourneyItem = (
   | { kind: 'direct'; journey: ScheduledJourney }
   | { kind: 'transfer'; suggestion: TransferSuggestion }
 ) & {
-  /** Service date of the search; day markers ("+1") are relative to it. Defaults to the journey's own date. */
+  /** Service date of the search; day markers ("+1") are relative to it, see `countedFrom`. Defaults to the journey's own date. */
   searchedServiceDate?: string
 }
 
@@ -23,9 +23,9 @@ function daysBetween(fromDate: string, toDate: string): number {
 
 /**
  * GTFS times may pass 24:00:00; show HH:MM with a day marker ("+1") relative to
- * `referenceDate` (the searched date). A night trip of the previous service date
- * at 24:40 is 00:40 of the searched date, so it has no marker. Nor does an earlier
- * day have one: where a time may lie before the searched date, use `resultTime`.
+ * `referenceDate`. A night trip of the previous service date at 24:40 is 00:40 of
+ * the date itself, so it has no marker. An earlier day has none either, so the
+ * times of a journey are counted from `countedFrom`.
  */
 export function formatGtfsTime(time: string, serviceDate?: string, referenceDate?: string): string {
   const [h, m] = time.split(':').map(Number)
@@ -159,6 +159,17 @@ export function timesOf(item: JourneyItem): JourneyTimes {
   return item.kind === 'direct' ? item.journey : item.suggestion
 }
 
+/**
+ * The day that "+1" is counted from in the times of a journey: the one searched for, or the day it
+ * leaves when that is before.
+ */
+export function countedFrom(item: JourneyItem): string {
+  const { service_date, departure_time } = timesOf(item)
+  const leavesOn = addDays(service_date, Math.floor(Number(departure_time.split(':')[0]) / 24))
+  const searched = item.searchedServiceDate ?? service_date
+  return leavesOn < searched ? leavesOn : searched
+}
+
 /** Whether it has left by `now`, by the timetable. */
 export function hasDeparted(item: JourneyItem, now: Date): boolean {
   const { service_date, departure_time } = timesOf(item)
@@ -232,8 +243,6 @@ export function nextJourney(
 
 export type TimelineStop = { key: string; name: string; time: string; platform: string | null }
 
-export type DayContext = { serviceDate: string; searchedServiceDate: string | undefined }
-
 export type TimelineLeg = {
   key: string
   lineName: string | null
@@ -281,11 +290,6 @@ function toTimelineLeg(leg: LegSource, index: number): TimelineLeg {
     headsign: leg.trip_headsign,
     stops,
   }
-}
-
-export function dayContextOf(item: JourneyItem): DayContext {
-  const serviceDate = item.kind === 'direct' ? item.journey.service_date : item.suggestion.service_date
-  return { serviceDate, searchedServiceDate: item.searchedServiceDate }
 }
 
 export function timelineOf(item: JourneyItem): { legs: TimelineLeg[]; transfers: ScheduledTransfer[] } {

@@ -217,7 +217,7 @@ describe('JourneyList', () => {
     ['hidden seconds', '2026-12-11', '08:04:00', '08:20:30', 990, '08:04 – 08:20', 16],
     ['midnight', '2026-12-11', '23:50:40', '24:10:00', 1160, '23:50 – 00:10 +1', 20],
     ['a night trip of the previous service day', '2026-12-10', '24:40:00', '25:00:40', 1240, '00:40 – 01:00', 20],
-    ['a night trip that starts on the previous day', '2026-12-10', '23:58:50', '24:05:10', 380, '23:58 (Thu 10 Dec) – 00:05', 7],
+    ['a night trip that starts on the previous day', '2026-12-10', '23:58:50', '24:05:10', 380, '23:58 – 00:05 +1', 7],
     ['an arrival written without its day', '2026-12-11', '23:50:00', '00:10:00', 1200, '23:50 – 00:10', 20],
   ])('shows and says the duration between the displayed times: %s', (_, service_date, departure_time, arrival_time, duration_seconds, times, minutes) => {
     renderList(response({
@@ -466,16 +466,46 @@ describe('JourneyList when arriving', () => {
   })
 
   it.each([
-    ['en', '23:50 (Thu 10 Dec) – 00:06'],
-    ['de', '23:50 (Do., 10. Dez.) – 00:06'],
-    ['pt', '23:50 (qui., 10 de dez.) – 00:06'],
-  ] as const)('names the day of what leaves on the day before, to be seen and to be heard (%s)', (locale, times) => {
+    ['en', '2026-12-09', 'Tomorrow'],
+    ['en', '2026-12-10', 'Today'],
+    ['en', '2026-12-11', 'Thu 10 Dec'],
+    ['de', '2026-12-10', 'Heute'],
+    ['de', '2026-12-11', 'Do., 10. Dez.'],
+    ['pt', '2026-12-10', 'Hoje'],
+    ['pt', '2026-12-11', 'qui., 10 de dez.'],
+  ] as const)('names once the day of what leaves before the searched one, to be seen and to be heard (%s, on %s)', (locale, today, day) => {
+    const night = { service_date: '2026-12-10', departure_time: '23:50:00', arrival_time: '24:06:00' }
+    renderList(response({
+      direct_journeys: [
+        journey(night), journey({ ...night, trip_id: 'before', departure_time: '23:02:00', arrival_time: '23:46:00' }),
+      ],
+    }), { kind: 'arrive', time: '00:30', locale, now: new Date(`${today}T18:00:00Z`) })
+
+    for (const [index, times] of [`${day}, 23:50 – 00:06 +1`, `${day}, 23:02 – 23:46`].entries()) {
+      expect(cards()[index].querySelector('.planner-card-head')?.textContent?.endsWith(times)).toBe(true)
+      expect(labels()[index]).toContain(`U2, ${times}, `)
+    }
+  })
+
+  it('names the day beside the countdown too', () => {
     renderList(response({
       direct_journeys: [journey({ service_date: '2026-12-10', departure_time: '23:50:00', arrival_time: '24:06:00' })],
-    }), { kind: 'arrive', time: '00:30', locale })
+    }), { kind: 'arrive', time: '00:30', now: new Date('2026-12-10T22:20:00Z') })
 
-    expect(cards()[0].textContent).toContain(times)
-    expect(labels()[0]).toContain(`U2, ${times}, `)
+    expect(cards()[0].querySelector('.planner-card-headline')?.textContent).toBe('Leaves in 30 min')
+    expect(cards()[0].querySelector('.planner-card-times')?.textContent).toBe('Today, 23:50 – 00:06 +1')
+  })
+
+  it.each([
+    ['on the searched day', '2026-12-11', '23:50:00', '24:20:00', '23:50 – 00:20 +1'],
+    ['after midnight, in the service day before', '2026-12-10', '24:10:00', '24:26:00', '00:10 – 00:26'],
+    ['on the day after', '2026-12-11', '24:10:00', '24:26:00', '00:10 +1 – 00:26 +1'],
+  ])('names no day for what leaves %s', (_, service_date, departure_time, arrival_time, times) => {
+    renderList(response({ direct_journeys: [journey({ service_date, departure_time, arrival_time })] }), {
+      now: new Date('2026-12-10T18:00:00Z'),
+    })
+
+    expect(cards()[0].querySelector('.planner-card-head')?.textContent).toBe(times)
   })
 
   it.each([

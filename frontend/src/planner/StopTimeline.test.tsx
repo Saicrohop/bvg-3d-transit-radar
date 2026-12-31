@@ -158,7 +158,7 @@ describe('StopTimeline', () => {
     expect(stops()[0]).toContain('00:40 Nollendorfplatz')
   })
 
-  it('names the day of the times on the day before the searched one', () => {
+  it('counts all times from the day it leaves when that is before the searched one', () => {
     const [first] = transferWithPathFixture.transfers
     renderTimeline({
       ...withTransfer({
@@ -171,9 +171,9 @@ describe('StopTimeline', () => {
       searchedServiceDate: '2026-11-04',
     })
 
-    expect(stops()[0]).toContain('23:52 (Tue 3 Nov) Nollendorfplatz')
-    expect(stops()[5]).toContain('00:04 Potsdamer Platz')
-    expect(screen.getByText('If you miss the S1: S2 at 23:59 (Tue 3 Nov), arrives 00:25')).toBeTruthy()
+    expect(stops()[0]).toContain('23:52 Nollendorfplatz')
+    expect(stops()[5]).toContain('00:04 +1 Potsdamer Platz')
+    expect(screen.getByText('If you miss the S1: S2 at 23:59, arrives 00:25 +1')).toBeTruthy()
   })
 
   it('names the mode of a line without a short name, with the German platform word', () => {

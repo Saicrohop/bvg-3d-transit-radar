@@ -45,14 +45,20 @@ describe('JourneyDetail', () => {
     expect(screen.getByText(text)).toBeTruthy()
   })
 
-  it('names the day of the next one when that is before the day searched for', () => {
-    const next: JourneyItem = {
+  it.each([
+    ['the day before the searched one', '23:22:00', '23:46:00', 'U2 at 23:50, arrives 00:06 +1 (20 min later)'],
+    ['the searched day', '24:02:00', '24:05:00', 'U2 at 00:12, arrives 00:28 (23 min later)'],
+  ])('counts what comes next from the day the missed journey leaves: %s', (_, departure_time, arrival_time, text) => {
+    const night = (departure: string, arrival: string): JourneyItem => ({
       kind: 'direct', searchedServiceDate: '2026-11-04',
-      journey: { ...journey, service_date: '2026-11-03', departure_time: '23:50:00', arrival_time: '24:06:00' },
-    }
-    render(<I18nProvider locale="en"><JourneyDetail item={first} next={next} /></I18nProvider>)
+      journey: { ...journey, service_date: '2026-11-03', departure_time: departure, arrival_time: arrival },
+    })
+    const next = departure_time < '24' ? night('23:50:00', '24:06:00') : night('24:12:00', '24:28:00')
+    render(
+      <I18nProvider locale="en"><JourneyDetail item={night(departure_time, arrival_time)} next={next} /></I18nProvider>,
+    )
 
-    expect(screen.getByText(/^If you miss it: U2 at 23:50 \(Tue 3 Nov\), arrives 00:06 /)).toBeTruthy()
+    expect(screen.getByText(`If you miss it: ${text}`)).toBeTruthy()
   })
 
   it.each([

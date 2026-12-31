@@ -1,7 +1,7 @@
 // Translated wording for journey cards, the stop timeline and the departure board (no React).
 import { countText, dateLocale, type Locale, type MessageKey, type Translator } from '../i18n'
 import { addDays, berlinNow, departureCountdown, gtfsTimeToEpochMs, type Countdown } from './berlinTime'
-import { displayedMinutes, formatGtfsTime, timesOf, timelineOf, type JourneyItem } from './journeyFormat'
+import { countedFrom, displayedMinutes, formatGtfsTime, timesOf, timelineOf, type JourneyItem } from './journeyFormat'
 import { shortStopName } from './stopName'
 import type { TripStep } from './tripStep'
 import type { AfterMissedConnection, BoardRow, ScheduledTransfer, TransitMode } from './types'
@@ -75,8 +75,12 @@ function journeyFacts(item: JourneyItem, t: Translator, locale: Locale): string 
 export function cardText(item: JourneyItem, stop: string | null, now: Date, t: Translator, locale: Locale) {
   const { service_date, departure_time, arrival_time } = timesOf(item)
   const countdown = departureCountdown(now, service_date, departure_time)
-  const time = (value: string) => resultTime(value, service_date, item.searchedServiceDate, locale)
-  const times = `${time(departure_time)} – ${time(arrival_time)}`
+  const from = countedFrom(item)
+  const time = (value: string) => formatGtfsTime(value, service_date, from)
+  // A day before the searched one is named, once for both times.
+  const day = item.searchedServiceDate && from < item.searchedServiceDate
+    ? `${tripDay(departure_time, service_date, now, t, locale).day}, ` : ''
+  const times = `${day}${time(departure_time)} – ${time(arrival_time)}`
   const facts = journeyFacts(item, t, locale)
   const stopText = stop && t('leavesFrom', { stop })
   const lines = timelineOf(item).legs.map((leg) => lineLabel(leg.lineName, leg.mode, t))
@@ -92,23 +96,23 @@ export function cardText(item: JourneyItem, stop: string | null, now: Date, t: T
   }
 }
 
-/** "If you miss it: U2 + S2 at 20:02, arrives 20:15 (5 min later)", in scheduled times. */
-export function missedText(item: JourneyItem, next: JourneyItem, t: Translator, locale: Locale): string {
+/** "If you miss it: U2 + S2 at 20:02, arrives 20:15 (5 min later)", in scheduled times; days count as in those of `item`. */
+export function missedText(item: JourneyItem, next: JourneyItem, t: Translator): string {
   const { service_date, departure_time, arrival_time } = timesOf(next)
   const minuteOfArrival = (one: JourneyItem) =>
     Math.floor(gtfsTimeToEpochMs(timesOf(one).service_date, timesOf(one).arrival_time) / 60_000)
   const minutes = minuteOfArrival(next) - minuteOfArrival(item)
   return t(minutes > 0 ? 'ifMissedLater' : 'ifMissed', {
     lines: timelineOf(next).legs.map((leg) => lineLabel(leg.lineName, leg.mode, t)).join(' + '),
-    departure: resultTime(departure_time, service_date, next.searchedServiceDate, locale),
-    arrival: resultTime(arrival_time, service_date, next.searchedServiceDate, locale),
+    departure: formatGtfsTime(departure_time, service_date, countedFrom(item)),
+    arrival: formatGtfsTime(arrival_time, service_date, countedFrom(item)),
     minutes,
   })
 }
 
-/** "If you miss the S25: S2 at 20:14, arrives 20:15 · from another stop"; null while it is not known. */
+/** "If you miss the S25: S2 at 20:14, arrives 20:15 · from another stop"; null while it is not known. Days count from `day`. */
 export function missedConnectionText(
-  transfer: ScheduledTransfer, line: string, searchedServiceDate: string | undefined, t: Translator, locale: Locale,
+  transfer: ScheduledTransfer, line: string, day: string, t: Translator,
 ): string | null {
   const after: AfterMissedConnection | null | undefined = transfer.if_missed
   if (after === undefined) return null
@@ -116,8 +120,8 @@ export function missedConnectionText(
   const text = t('ifMissedConnection', {
     line,
     lines: after.lines.map((one) => lineLabel(one.route_short_name, one.route_mode, t)).join(' + '),
-    departure: resultTime(after.departure_time, after.service_date, searchedServiceDate, locale),
-    arrival: resultTime(after.arrival_time, after.service_date, searchedServiceDate, locale),
+    departure: formatGtfsTime(after.departure_time, after.service_date, day),
+    arrival: formatGtfsTime(after.arrival_time, after.service_date, day),
   })
   if (after.from_stop_id === transfer.to_stop_id) return text
   const stop = after.from_stop_name === transfer.to_stop_name ? null : t('leavesFrom', { stop: after.from_stop_name })
@@ -155,19 +159,6 @@ function shortDate(date: string, locale: Locale): string {
 export function timeBeside(knownDay: string, time: string, serviceDate: string, locale: Locale): string {
   const { date, clock } = clockOf(time, serviceDate)
   return date === knownDay ? clock : `${clock} (${shortDate(date, locale)})`
-}
-
-/**
- * A time in the answer to a search. A later day than the searched one is marked "+1"; an earlier
- * one is named, since "23:50 -1 – 00:06" is hard to read.
- */
-export function resultTime(
-  time: string, serviceDate: string, searchedServiceDate: string | undefined, locale: Locale,
-): string {
-  const searched = searchedServiceDate ?? serviceDate
-  return clockOf(time, serviceDate).date < searched
-    ? timeBeside(searched, time, serviceDate, locale)
-    : formatGtfsTime(time, serviceDate, searched)
 }
 
 /** A time of a running trip, with its date unless that is today. */

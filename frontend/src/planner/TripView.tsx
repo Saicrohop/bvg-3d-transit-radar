@@ -62,7 +62,7 @@ export function TripView({ item, stop = null, onEnd }: {
   if (entered.key !== key) setEntered({ key, at: now })
   const { title, sentence } = tripStepText(item, step, stop, entered.key === key ? entered.at : now, t, locale)
   const transfer = step.kind === 'change' ? transfers[step.leg - 1] : undefined
-  const missed = transfer && missedConnectionText(transfer, line, berlinNow(now).serviceDate, t, locale)
+  const missed = transfer && missedConnectionText(transfer, line, berlinNow(now).serviceDate, t)
 
   return (
     <div

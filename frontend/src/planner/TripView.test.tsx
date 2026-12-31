@@ -188,6 +188,17 @@ describe('TripView', () => {
     expect(missed()).toBe('If you miss the S25: S2 at 00:14 +1, arrives 00:15 +1')
   })
 
+  it('marks no day for a missed connection once today is its day, whatever day was searched for', () => {
+    const night = u2S25Item(
+      { if_missed: { ...MISSED, departure_time: '24:14:00', arrival_time: '24:15:00' } },
+      { departure_time: '24:09:00', arrival_time: '24:10:00', path_stops: [] },
+      { departure_time: '23:57:00', arrival_time: '24:03:00', path_stops: [] },
+    )
+    // 00:05 in Berlin.
+    show({ ...night, searchedServiceDate: '2026-12-12' }, '2026-12-11T23:05:00Z')
+    expect(missed()).toBe('If you miss the S25: S2 at 00:14, arrives 00:15')
+  })
+
   it('shows the day of times that are not today, on both sides of midnight', () => {
     const night = direct({ departure_time: '23:52:00', arrival_time: '24:10:00' })
     show(night, '2026-11-03T22:50:00Z')

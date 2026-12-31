@@ -1,8 +1,8 @@
 import type { CSSProperties, ReactNode } from 'react'
 
 import { countText, useI18n } from '../i18n'
-import { dayContextOf, timelineOf, type JourneyItem, type TimelineStop } from './journeyFormat'
-import { lineLabel, missedConnectionText, platformLabel, resultTime, transferLines } from './journeyText'
+import { countedFrom, formatGtfsTime, timelineOf, timesOf, type JourneyItem, type TimelineStop } from './journeyFormat'
+import { lineLabel, missedConnectionText, platformLabel, transferLines } from './journeyText'
 import { LineChip } from './LineChip'
 import { lineColor, lineOutline } from './modes'
 import './planner.css'
@@ -11,14 +11,15 @@ import { shortStopName } from './stopName'
 export function StopTimeline({ item }: { item: JourneyItem }) {
   const { t, locale } = useI18n()
   const { legs, transfers } = timelineOf(item)
-  const day = dayContextOf(item)
+  const { service_date } = timesOf(item)
+  const day = countedFrom(item)
 
   return (
     <div className="planner-timeline">
       {legs.map((leg, legIndex) => {
         const transfer = legIndex > 0 ? transfers[legIndex - 1] : undefined
         const line = lineLabel(leg.lineName, leg.mode, t)
-        const missed = transfer && missedConnectionText(transfer, line, day.searchedServiceDate ?? day.serviceDate, t, locale)
+        const missed = transfer && missedConnectionText(transfer, line, day, t)
         const arrival = legs[legIndex - 1]?.stops.at(-1)?.time ?? ''
         const rail = lineColor(leg.mode, leg.lineName, leg.color)
         const row = (stop: TimelineStop, below?: ReactNode) => {
@@ -26,7 +27,7 @@ export function StopTimeline({ item }: { item: JourneyItem }) {
           return (
             <li key={stop.key} className="planner-stop">
               <span className="planner-stop-time">
-                {resultTime(stop.time, day.serviceDate, day.searchedServiceDate, locale)}
+                {formatGtfsTime(stop.time, service_date, day)}
               </span>
               {' '}
               <span className="planner-stop-dot" aria-hidden="true" />

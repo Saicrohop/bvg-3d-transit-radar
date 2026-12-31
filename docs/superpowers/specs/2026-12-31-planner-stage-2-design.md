@@ -244,7 +244,7 @@ janelas da busca, desde que os resultados e tempos acima se mantenham.
 
 Construída em 2026-12-31 na branch `feat/planner-stage-2`, só neste computador, com uma revisão por parte.
 
-**Testes:** 1 253 do Python (29 opcionais pulados) e 1 835 do site passam, com lint, tipos e build. O build
+**Testes:** 1 258 do Python (30 opcionais pulados) e 1 865 do site passam, com lint, tipos e build. O build
 confirma que o planejador não carrega nada do radar 3D.
 
 **Tempo com a tabela real.** 20 trajetos em Berlim, Potsdam e no aeroporto, terça-feira 2027-01-12, uma busca por vez. Medido
@@ -252,23 +252,24 @@ no planejador, da pergunta à resposta pronta, sem a rede e sem o desenho na tel
 
 | Busca | Alvo (95%) | Lista, 95% | Lista, a mais lenta | Alternativas, 95% |
 |---|---|---|---|---|
-| Sair às 08:00 | 2 | 0,75 | 2,32 | 1,11 |
-| Menos trocas, 08:00 | 3 | 0,62 | 2,94 | 0,73 |
-| Sem ônibus, 08:00 | 3 | 0,45 | 0,55 | 0,77 |
-| Chegar até 09:00 | 3 | 0,95 | 2,90 | 1,58 |
-| Chegar até, menos trocas | 3 | 0,92 | 3,12 | 0,91 |
-| Chegar até, sem ônibus | 3 | 0,63 | 0,74 | 0,77 |
-| Sair às 23:50 | 3 | 2,55 | 2,62 | 3,17 |
+| Sair às 08:00 | 2 | 0,71 | 2,08 | 0,96 |
+| Menos trocas, 08:00 | 3 | 0,52 | 3,21 | 0,70 |
+| Sem ônibus, 08:00 | 3 | 0,44 | 0,79 | 0,74 |
+| Chegar até 09:00 | 3 | 0,77 | 2,55 | 1,54 |
+| Chegar até, menos trocas | 3 | 0,84 | 3,34 | 0,93 |
+| Chegar até, sem ônibus | 3 | 0,50 | 0,80 | 0,86 |
+| Sair às 23:50 | 3 | 2,57 | 2,73 | 3,03 |
 
+- "Chegar até 09:00" pede ao planejador até 09:00:59, como o site: o minuto inteiro conta.
 - O alvo vale para a lista. As alternativas ("outros caminhos" e "se perder a conexão") são um segundo
   pedido, feito com a lista já na tela. Às 23:50 elas passam de 3 segundos, e no pior trajeto (Alt-Tegel →
-  Erkner, "Chegar até") a lista e as alternativas somam 8,9 segundos.
+  Erkner, "Chegar até") a lista e as alternativas somam 8,8 segundos.
 - O planejador já tinha respondido a outras buscas: caminhos dentro de estações, viagens do dia e parte dos
-  traçados estavam guardados. A primeira busca depois de abrir, em um trajeto fácil, levou 0,37 s; repetida, 0,19 s.
-- Partidas da Alexanderplatz, Hauptbahnhof e Zoologischer Garten: no máximo 0,083 s (alvo 0,2 s).
+  traçados estavam guardados. A primeira busca depois de abrir, em um trajeto fácil, levou 0,34 s; repetida, 0,18 s.
+- Partidas da Alexanderplatz, Hauptbahnhof e Zoologischer Garten: no máximo 0,093 s (alvo 0,2 s).
 
 **Respostas com a tabela real:** depois da saída mais tardia de "Chegar até" nada mais chega a tempo; sem ônibus,
-nenhum ônibus, nem nas alternativas; menos trocas nunca custa mais de 30 minutos; todas as 950 partes de viagem têm
+nenhum ônibus, nem nas alternativas; menos trocas nunca custa mais de 30 minutos; todas as 952 partes de viagem têm
 traçado, a no máximo 83 metros da parada.
 
 **Todos os traçados:** de 255 718 trechos, 625 (0,24%) ficam em linha reta: 331 de trem regional, 269 de ônibus,
@@ -280,7 +281,8 @@ telas principais: início, opções, "Chegar até", resultado com o mapa, nenhum
 na largura e nenhum botão com menos de 44 px. Por causa deles mudou:
 - as opções ligadas ficaram mais discretas que **Buscar viagens**;
 - no celular, a escolha de horário abre logo abaixo do botão;
-- o botão do quadro diz "Agora", e a linha só mostra o dia quando ele não é o escolhido.
+- o botão do quadro diz "Agora", e a linha só mostra o dia quando ele não é o escolhido;
+- uma viagem que sai antes da meia-noite do dia buscado diz o dia uma vez só, no cartão: "Hoje, 23:22 – 00:06 +1".
 
 **Mudou também na busca comum:** viagens que antes ficavam escondidas aparecem; saem as que perdem em tudo para
 outra; e para cada horário de chegada há uma viagem só, a de menos trocas, que às vezes sai mais cedo.

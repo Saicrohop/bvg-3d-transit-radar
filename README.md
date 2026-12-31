@@ -11,6 +11,86 @@ usuário.
 > estimativa espacial e sempre inclui
 > `source=trip_update_interpolation` e `is_estimated=true`.
 
+## Site: planejar viagem e radar ao vivo
+
+O site local tem duas áreas. **Plan a journey** (a tela inicial) planeja viagens
+entre estações com horários **programados**; **Live radar** mostra as posições
+estimadas. Um horário programado não confirma que o serviço está operando, e a
+tela diz isso o tempo todo.
+
+Para planejar bastam o planejador e o site, sem banco, Docker ou tempo real. É
+preciso ter o GTFS estático instalado em `data/gtfs-static/` (pasta `GTFS/` e
+`manifest.json`; veja "Atualização do GTFS estático VBB") e as dependências
+(`uv sync --all-groups` e `npm --prefix frontend install`). Em dois terminais,
+na raiz:
+
+```bash
+npm run planner:serve
+npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+- O planejador escuta só em `127.0.0.1:8012` e leva cerca de 75 s para aceitar
+  conexões (carga do índice). Pode ser iniciado antes ou depois do site: enquanto
+  não houver lista de estações, o site tenta de novo sozinho (a cada 30 s, depois
+  das primeiras tentativas) e também assim que a aba volta a ficar visível.
+  **Try again** tenta na hora.
+- Ele aceita o navegador apenas nas portas locais 5173 e 5175. Essa lista é fixa
+  no código (`PLANNER_CORS_ORIGINS` em `src/bvg_radar/planning/api.py`), não é
+  uma variável de ambiente. Para outro endereço do planejador, sempre neste
+  computador, use `VITE_PLANNER_API_BASE_URL` no frontend; um valor inválido
+  impede o site inteiro de abrir, inclusive o radar.
+- O radar só é montado e conectado quando aberto pela primeira vez; depois a
+  conexão continua e o mapa dele fica desligado enquanto a área está oculta. Ele
+  precisa dos serviços descritos nas seções abaixo.
+- Idiomas: inglês (principal), alemão e português. O navegador guarda só o
+  idioma escolhido, na chave `berlin-pulse-locale`, e os
+  [trajetos e paradas que você salvar](#trajetos-e-paradas-salvos-site-e-app).
+  A busca que você só faz, sem salvar, não é guardada.
+- **Estações do mesmo lugar são uma só.** A tabela da VBB divide alguns lugares
+  (Alexanderplatz são sete áreas); o planejador junta as que têm o mesmo nome a
+  até 300 m e busca em todas. O cartão diz quando a viagem sai de outra parada
+  do lugar, como a do bonde.
+- A primeira viagem encontrada já abre com as paradas e o mapa, que busca o
+  mapa-base da Carto na internet. **Hide map** desliga o mapa até recarregar a
+  página.
+- **A inspeção visual das telas está pendente**: só a busca em tela larga foi
+  vista, em 2026-12-29, antes destas mudanças.
+
+Detalhes em [`frontend/README.md`](frontend/README.md) e no
+[desenho do planejador no site](docs/superpowers/specs/2026-12-28-web-planner-design.md).
+
+## Trajetos e paradas salvos (site e app)
+
+O site e o app Android guardam trajetos, como Casa → Trabalho e a volta, e
+paradas preferidas.
+
+- **Salvar um trajeto:** busque, escolha uma viagem (no site, a primeira já vem
+  aberta) e use **Save journey**. Dê
+  um nome e confira o horário em que você costuma sair e os dias.
+  **Save and create the return** também busca o caminho de volta: escolha uma
+  viagem e salve de novo.
+- **Usar:** os trajetos salvos ficam no topo do planejador. **Find journeys
+  for …** busca saindo agora; dá para editar e apagar. Se uma estação sumir de
+  uma tabela de horários nova, o cartão explica e pede para salvar de novo.
+- **Paradas:** a estrela ao lado da estação escolhida faz essa estação aparecer
+  primeiro na lista.
+- **Onde ficam:** só no aparelho, na chave `berlin-pulse-favorites` (no site, o
+  `localStorage`). Nada é enviado a um servidor além da busca de viagem.
+- **Backup do Android:** o `app.json` desliga o backup, mas isso só chega ao
+  Android pelo prebuild. Antes do próximo build, rode em `mobile/`:
+  `npx expo prebuild --platform android`. Depois,
+  `android/app/src/main/AndroidManifest.xml` precisa mostrar
+  `allowBackup="false"`. Só os APKs gerados assim deixam os favoritos fora do
+  backup.
+- **Como se perdem:** limpar os dados do navegador ou do app, ou desinstalar o
+  app, apaga os favoritos. Não há cópia.
+- **Sem sincronização:** site e app não trocam favoritos. No site, cada
+  navegador e cada endereço (`localhost` ou `127.0.0.1`, e cada porta) tem a
+  sua própria lista.
+- Ainda não há alerta de atraso. As telas ainda não foram vistas pelo usuário;
+  o que falta está no
+  [desenho dos favoritos](docs/superpowers/specs/2026-12-29-favorite-delay-alerts-design.md).
+
 ## Estado das fases
 
 - **Fase 1:** Supabase/PostGIS local e GTFS estático VBB — concluída.

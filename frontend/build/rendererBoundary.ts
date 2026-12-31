@@ -20,9 +20,12 @@ export function assertRendererIsolation(chunks: readonly ChunkModules[]) {
   const byFile = new Map(chunks.map(chunk => [chunk.fileName, chunk]))
   const lite = chunks.find(chunk => chunk.facadeModuleId?.replaceAll('\\', '/').endsWith('/src/map/MapLibreLite.tsx'))
   const deck = chunks.find(chunk => chunk.facadeModuleId?.replaceAll('\\', '/').endsWith('/src/map/RadarMap.tsx'))
+  const journey = chunks.find(chunk => chunk.facadeModuleId?.replaceAll('\\', '/').endsWith('/src/map/JourneyMap.tsx'))
   const entries = chunks.filter(chunk => chunk.isEntry)
   if (!lite || !deck || entries.length === 0) throw new Error('Missing entry or explicit Lite/3D chunk boundary')
-  for (const [name, roots] of [['Lite', [lite]], ['entry', entries]] as const) {
+  // A static import would merge it into the planner's chunk.
+  if (!journey) throw new Error('Missing journey map chunk boundary')
+  for (const [name, roots] of [['Lite', [lite]], ['entry', entries], ['JourneyMap', [journey]]] as const) {
     const visited = new Set<string>()
     const visit = (chunk: ChunkModules) => {
       if (visited.has(chunk.fileName)) return
@@ -30,6 +33,10 @@ export function assertRendererIsolation(chunks: readonly ChunkModules[]) {
       for (const id of chunk.modules) {
         if (/@(?:deck|luma|loaders)\.gl\//.test(id.replaceAll('\\', '/')) || /\/src\/map\/(?:RadarMap|scenegraph)/.test(id)) {
           throw new Error(`${name} statically includes Deck/3D dependency: ${id}`)
+        }
+        // JavaScript only: the stylesheet is imported by index.css on purpose.
+        if (name === 'entry' && /\/node_modules\/maplibre-gl\/.*\.[cm]?js($|\?)/.test(id.replaceAll('\\', '/'))) {
+          throw new Error(`entry statically includes MapLibre: ${id}`)
         }
       }
       for (const dependency of chunk.imports) {

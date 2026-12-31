@@ -7,6 +7,7 @@
     "doc": "docs"
   },
   "scripts": {
+    "alerts:calibrate": "uv run python scripts/calibrate_line_delays.py",
     "antigravity": "agy",
     "codex": "codex",
     "gtfs:check-compatibility": "uv run python scripts/check_gtfs_compatibility.py --feed-url https://production.gtfsrt.vbb.de/data --trips-file data/gtfs-static/GTFS/trips.txt --minimum-scheduled-match 0.99 --json",
@@ -29,6 +30,7 @@
     "build:frontend": "npm --prefix frontend run build",
     "verify": "npm run test && npm run test:frontend && npm run lint:frontend && npm run build:frontend",
     "runtime:check": "node scripts/check_local_runtime.cjs --json",
+    "planner:serve": "uv run python -m bvg_radar.planning.serve",
     "ws:client": "uv run python scripts/ws_positions_client.py",
     "ws:serve": "uv run uvicorn bvg_radar.server:create_app --factory --host 127.0.0.1 --port 8000"
   },

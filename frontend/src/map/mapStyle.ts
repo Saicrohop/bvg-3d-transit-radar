@@ -17,6 +17,9 @@ export const CALIBRATION_MAP_VIEW = {
   bearing: 45,
 }
 
+export const LIGHT_CARTO_STYLE_URL =
+  'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json'
+
 export const DARK_CARTO_STYLE_URL =
   'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json'
 

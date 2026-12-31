@@ -8,6 +8,8 @@ from bvg_radar.planning.local_gtfs import (
     LocalGtfsDataError,
     OPERATION_UNCONFIRMED_MESSAGE,
     LocalGtfsSchedulePlanner,
+    RouteDetails,
+    StopRecord,
     UnsupportedStopLocation,
     UnsupportedFrequencyService,
 )
@@ -104,11 +106,11 @@ def _write_gtfs(directory: Path) -> Path:
     directory.mkdir()
     _write_csv(
         directory / "routes.txt",
-        ["route_id", "route_short_name"],
+        ["route_id", "route_short_name", "route_type", "route_color"],
         [
-            {"route_id": "R1", "route_short_name": "X1"},
-            {"route_id": "R2", "route_short_name": "X2"},
-            {"route_id": "R3", "route_short_name": "X3"},
+            {"route_id": "R1", "route_short_name": "X1", "route_type": "400", "route_color": "ff0000"},
+            {"route_id": "R2", "route_short_name": "X2", "route_type": "109", "route_color": ""},
+            {"route_id": "R3", "route_short_name": "X3", "route_type": "3", "route_color": "zz12"},
             {"route_id": "R4", "route_short_name": "X4"},
             {"route_id": "R5", "route_short_name": "X5"},
             {"route_id": "R6", "route_short_name": "X6"},
@@ -135,9 +137,9 @@ def _write_gtfs(directory: Path) -> Path:
     )
     _write_csv(
         directory / "stops.txt",
-        ["stop_id", "stop_name", "location_type", "parent_station"],
+        ["stop_id", "stop_name", "location_type", "parent_station", "stop_lat", "stop_lon"],
         [
-            {"stop_id": "S1", "stop_name": "Start Platform", "location_type": "0", "parent_station": "STATION"},
+            {"stop_id": "S1", "stop_name": "Start Platform", "location_type": "0", "parent_station": "STATION", "stop_lat": "52.5", "stop_lon": "13.4"},
             {"stop_id": "S2", "stop_name": "Destination Platform", "location_type": "0", "parent_station": "DEST_STATION"},
             {"stop_id": "S3", "stop_name": "Transfer Platform", "location_type": "0", "parent_station": "OTHER_STATION"},
             {"stop_id": "S4", "stop_name": "Final Platform", "location_type": "0", "parent_station": "FINAL_STATION"},
@@ -538,6 +540,96 @@ def test_looping_trip_returns_only_its_best_direct_segment(tmp_path: Path) -> No
     assert loop_journeys[0].arrival_time == "08:40:00"
 
 
+def _add_path_trips(gtfs_directory: Path) -> None:
+    with (gtfs_directory / "trips.txt").open("a", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(
+            stream,
+            fieldnames=["route_id", "service_id", "trip_id", "trip_headsign", "direction_id"],
+        )
+        writer.writerows(
+            [
+                {"route_id": "R1", "service_id": "WEEKDAY", "trip_id": "path", "trip_headsign": "Path", "direction_id": "0"},
+                {"route_id": "R1", "service_id": "WEEKDAY", "trip_id": "path-loop", "trip_headsign": "Loop", "direction_id": "0"},
+            ]
+        )
+    with (gtfs_directory / "stop_times.txt").open("a", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(
+            stream,
+            fieldnames=["trip_id", "stop_id", "stop_headsign", "stop_sequence", "arrival_time", "departure_time", "pickup_type", "drop_off_type"],
+        )
+        rows = [
+            ("path", "S1", 1, "24:00:00", "24:05:00"),
+            ("path", "S2", 2, "24:10:00", "24:11:00"),
+            ("path", "S3", 3, "24:20:00", "24:21:00"),
+            ("path-loop", "S1", 1, "07:00:00", "07:01:00"),
+            ("path-loop", "S2", 2, "07:10:00", "07:11:00"),
+            ("path-loop", "S1", 3, "07:20:00", "07:21:00"),
+            ("path-loop", "S2", 4, "07:30:00", "07:31:00"),
+        ]
+        writer.writerows(
+            {"trip_id": trip, "stop_id": stop, "stop_sequence": str(sequence), "arrival_time": arrival, "departure_time": departure, "pickup_type": "0", "drop_off_type": "0"}
+            for trip, stop, sequence, arrival, departure in rows
+        )
+
+
+def test_scheduled_path_includes_endpoints_in_sequence_order(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _add_path_trips(gtfs_directory)
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    path = planner.scheduled_path(
+        trip_id="path", from_stop_id="S1", to_stop_id="S3", departure_time="24:05:00"
+    )
+
+    assert [p.stop_id for p in path] == ["S1", "S2", "S3"]
+    assert [p.stop_name for p in path] == [
+        "Start Platform",
+        "Destination Platform",
+        "Transfer Platform",
+    ]
+    assert [(p.lat, p.lon) for p in path] == [(52.5, 13.4), (None, None), (None, None)]
+    assert [p.arrival_time for p in path] == ["24:00:00", "24:10:00", "24:20:00"]
+    assert [p.departure_time for p in path] == ["24:05:00", "24:11:00", "24:21:00"]
+
+
+def test_scheduled_path_on_loop_trip_uses_matching_departure(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _add_path_trips(gtfs_directory)
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    path = planner.scheduled_path(
+        trip_id="path-loop", from_stop_id="S1", to_stop_id="S2", departure_time="07:21:00"
+    )
+
+    assert [p.departure_time for p in path] == ["07:21:00", "07:31:00"]
+    assert [p.stop_id for p in path] == ["S1", "S2"]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"trip_id": "nope", "from_stop_id": "S1", "to_stop_id": "S3", "departure_time": "24:05:00"},
+        {"trip_id": "path", "from_stop_id": "nope", "to_stop_id": "S3", "departure_time": "24:05:00"},
+        {"trip_id": "path", "from_stop_id": "S1", "to_stop_id": "nope", "departure_time": "24:05:00"},
+        {"trip_id": "path", "from_stop_id": "S1", "to_stop_id": "S3", "departure_time": "24:06:00"},
+        {"trip_id": "path", "from_stop_id": "S3", "to_stop_id": "S1", "departure_time": "24:21:00"},
+        {"trip_id": "", "from_stop_id": "S1", "to_stop_id": "S3", "departure_time": "24:05:00"},
+        {"trip_id": "path", "from_stop_id": " ", "to_stop_id": "S3", "departure_time": "24:05:00"},
+        {"trip_id": "path", "from_stop_id": "S1", "to_stop_id": "", "departure_time": "24:05:00"},
+        {"trip_id": "path", "from_stop_id": "S1", "to_stop_id": "S3", "departure_time": ""},
+    ],
+)
+def test_scheduled_path_unknown_trip_or_stop_raises_value_error(
+    tmp_path: Path, arguments: dict[str, str]
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _add_path_trips(gtfs_directory)
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    with pytest.raises(ValueError):
+        planner.scheduled_path(**arguments)
+
+
 def test_route_specific_prohibition_overrides_generic_timed_rule(tmp_path: Path) -> None:
     gtfs_directory = _write_gtfs(tmp_path / "GTFS")
     _write_transfers(
@@ -746,6 +838,42 @@ def test_missing_pathway_traversal_time_is_not_guessed(tmp_path: Path) -> None:
     assert journey is None
 
 
+def test_zero_pathway_traversal_time_is_ignored_like_a_missing_time(
+    tmp_path: Path,
+) -> None:
+    # The VBB snapshot of 2026-12-10 ships two zero-length walkways with
+    # traversal_time=0; they must not make the whole snapshot unavailable.
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_pathways(
+        gtfs_directory,
+        [
+            _pathway_row("timed", "S2", "PATH_NODE", 30),
+            _pathway_row("zero", "PATH_NODE", "S5", 0),
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    journey = planner.find_earliest_journey(
+        origin_stop_id="S1",
+        destination_stop_id="S4",
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+    )
+
+    assert journey is None
+
+
+def test_negative_pathway_traversal_time_still_fails_closed(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_pathways(
+        gtfs_directory,
+        [_pathway_row("negative", "S2", "PATH_NODE", -5)],
+    )
+
+    with pytest.raises(LocalGtfsDataError, match="traversal_time"):
+        LocalGtfsSchedulePlanner(gtfs_directory)
+
+
 def test_prohibited_transfer_rule_cannot_be_bypassed_by_a_pathway(
     tmp_path: Path,
 ) -> None:
@@ -779,7 +907,7 @@ def test_pathway_endpoint_marked_stop_access_one_fails_closed(tmp_path: Path) ->
         row["stop_access"] = "1" if row["stop_id"] == "PATH_NODE" else "0"
     _write_csv(
         stops_path,
-        ["stop_id", "stop_name", "location_type", "parent_station", "stop_access"],
+        ["stop_id", "stop_name", "location_type", "parent_station", "stop_access", "stop_lat", "stop_lon"],
         rows,
     )
     _write_pathways(
@@ -1140,3 +1268,663 @@ def test_planner_lazy_index_initialization_is_thread_safe(tmp_path: Path) -> Non
         results = list(executor.map(query, range(12)))
 
     assert all(result == ("added", "next", "overnight") for result in results)
+
+
+def test_route_details_exposes_type_and_normalised_color(tmp_path: Path) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    assert planner.route_details("R1") == RouteDetails(
+        route_id="R1", short_name="X1", route_type=400, color="#FF0000"
+    )
+    assert planner.route_details("R2").color is None
+    assert planner.route_details("R3").color is None
+
+
+def test_route_details_keeps_the_agency_and_treats_a_blank_one_as_unknown(
+    tmp_path: Path,
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_csv(
+        gtfs_directory / "routes.txt",
+        ["route_id", "agency_id", "route_short_name"],
+        [
+            {"route_id": f"R{number}", "agency_id": "796" if number == 1 else "", "route_short_name": f"X{number}"}
+            for number in range(1, 7)
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    assert planner.route_details("R1").agency_id == "796"
+    assert planner.route_details("R2").agency_id is None
+
+
+def test_scheduled_legs_carry_the_direction_of_their_trip(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    trips_path = gtfs_directory / "trips.txt"
+    trips = trips_path.read_text(encoding="utf-8")
+    assert "transfer-leg,Transfer,0" in trips
+    trips_path.write_text(
+        trips.replace("transfer-leg,Transfer,0", "transfer-leg,Transfer,1"),
+        encoding="utf-8",
+    )
+    _write_transfers(
+        gtfs_directory,
+        [
+            {
+                "from_stop_id": "S2",
+                "to_stop_id": "S2",
+                "transfer_type": "2",
+                "min_transfer_time": "300",
+                "from_route_id": "",
+                "to_route_id": "",
+                "from_trip_id": "",
+                "to_trip_id": "",
+            }
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    journey = planner.find_earliest_journey(
+        origin_stop_id="S1",
+        destination_stop_id="S3",
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+    )
+
+    assert journey is not None
+    assert [(leg.trip_id, leg.direction_id) for leg in journey.legs] == [
+        ("added", 0),
+        ("transfer-leg", 1),
+    ]
+
+
+def test_stop_records_include_coordinates(tmp_path: Path) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    records = {record.stop_id: record for record in planner.stop_records()}
+
+    assert records["S1"] == StopRecord(
+        stop_id="S1",
+        name="Start Platform",
+        location_type=0,
+        parent_station="STATION",
+        lat=52.5,
+        lon=13.4,
+    )
+    assert records["S2"].lat is None
+    assert records["S2"].lon is None
+
+
+def test_stop_records_reject_out_of_range_latitude(tmp_path: Path) -> None:
+    directory = _write_gtfs(tmp_path / "GTFS")
+    stops_path = directory / "stops.txt"
+    stops_path.write_text(
+        stops_path.read_text(encoding="utf-8").replace(",52.5,13.4", ",91,13.4"),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(LocalGtfsDataError):
+        LocalGtfsSchedulePlanner(directory)
+
+
+def test_served_route_ids_by_stop_ignores_no_pickup_no_dropoff(tmp_path: Path) -> None:
+    directory = _write_gtfs(tmp_path / "GTFS")
+    _write_csv(
+        directory / "trips.txt",
+        ["route_id", "service_id", "trip_id", "trip_headsign", "direction_id"],
+        [
+            {"route_id": "R1", "service_id": "WEEKDAY", "trip_id": "t1", "trip_headsign": "", "direction_id": "0"},
+            {"route_id": "R2", "service_id": "WEEKDAY", "trip_id": "t2", "trip_headsign": "", "direction_id": "0"},
+        ],
+    )
+    _write_csv(
+        directory / "stop_times.txt",
+        ["trip_id", "stop_id", "stop_sequence", "arrival_time", "departure_time", "pickup_type", "drop_off_type"],
+        [
+            {"trip_id": "t1", "stop_id": "S1", "stop_sequence": "1", "arrival_time": "08:00:00", "departure_time": "08:00:00", "pickup_type": "0", "drop_off_type": "0"},
+            {"trip_id": "t2", "stop_id": "S1", "stop_sequence": "1", "arrival_time": "08:10:00", "departure_time": "08:10:00", "pickup_type": "1", "drop_off_type": "1"},
+            {"trip_id": "t2", "stop_id": "S2", "stop_sequence": "2", "arrival_time": "08:20:00", "departure_time": "08:20:00", "pickup_type": "1", "drop_off_type": "0"},
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(directory)
+
+    served = planner.served_route_ids_by_stop()
+
+    assert served["S1"] == frozenset({"R1"})
+    assert served["S2"] == frozenset({"R2"})
+    assert planner.served_route_ids_by_stop() is served
+
+
+def test_warm_up_builds_index_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+    assert planner._stop_time_index is None
+    original = planner._load_stop_time_index
+    calls = []
+
+    def counting_loader():
+        calls.append(1)
+        return original()
+
+    monkeypatch.setattr(planner, "_load_stop_time_index", counting_loader)
+
+    planner.warm_up()
+    planner.warm_up()
+
+    assert planner._stop_time_index is not None
+    assert len(calls) == 1
+
+
+def _append_trips(
+    directory: Path,
+    trips: list[dict[str, str]],
+    stop_times: list[dict[str, str]],
+) -> None:
+    """Append whole trips after the fixture's, keeping trips.txt grouping order."""
+    for filename, rows in (("trips.txt", trips), ("stop_times.txt", stop_times)):
+        path = directory / filename
+        with path.open(encoding="utf-8", newline="") as stream:
+            fieldnames = next(csv.reader(stream))
+        with path.open("a", encoding="utf-8", newline="") as stream:
+            csv.DictWriter(stream, fieldnames=fieldnames, restval="").writerows(rows)
+
+
+def _stop_time(trip_id: str, stop_id: str, sequence: int, time: str) -> dict[str, str]:
+    return {
+        "trip_id": trip_id,
+        "stop_id": stop_id,
+        "stop_sequence": str(sequence),
+        "arrival_time": time,
+        "departure_time": time,
+        "pickup_type": "0",
+        "drop_off_type": "0",
+    }
+
+
+def _write_multi_platform_gtfs(directory: Path) -> Path:
+    gtfs_directory = _write_gtfs(directory)
+    _append_trips(
+        gtfs_directory,
+        [
+            {"route_id": "R1", "service_id": "WEEKDAY", "trip_id": "s1-to-s3", "trip_headsign": "Via S3", "direction_id": "0"},
+            {"route_id": "R2", "service_id": "WEEKDAY", "trip_id": "s1-s5-s4", "trip_headsign": "Both origins", "direction_id": "0"},
+            {"route_id": "R3", "service_id": "WEEKDAY", "trip_id": "s4-then-s1", "trip_headsign": "Wrong way", "direction_id": "1"},
+        ],
+        [
+            _stop_time("s1-to-s3", "S1", 1, "08:40:00"),
+            _stop_time("s1-to-s3", "S3", 2, "09:05:00"),
+            _stop_time("s1-s5-s4", "S1", 1, "08:45:00"),
+            _stop_time("s1-s5-s4", "S5", 2, "08:50:00"),
+            _stop_time("s1-s5-s4", "S4", 3, "09:10:00"),
+            _stop_time("s4-then-s1", "S4", 1, "08:35:00"),
+            _stop_time("s4-then-s1", "S1", 2, "08:50:00"),
+        ],
+    )
+    return gtfs_directory
+
+
+@pytest.mark.parametrize(
+    ("origin", "destination", "departure_after"),
+    [("S1", "S3", "08:00:00"), ("S1", "S2", "08:24:00"), ("S5", "S4", "08:00:00")],
+)
+def test_between_single_ids_matches_existing_methods(
+    tmp_path: Path, origin: str, destination: str, departure_after: str
+) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    direct_between = planner.find_direct_journeys_between(
+        origin_stop_ids=(origin,),
+        destination_stop_ids=(destination,),
+        service_date=SERVICE_DATE,
+        departure_after=departure_after,
+    )
+    earliest_between = planner.find_earliest_journey_between(
+        origin_stop_ids=(origin,),
+        destination_stop_ids=(destination,),
+        service_date=SERVICE_DATE,
+        departure_after=departure_after,
+    )
+
+    assert direct_between == planner.find_direct_journeys(
+        origin_stop_id=origin,
+        destination_stop_id=destination,
+        service_date=SERVICE_DATE,
+        departure_after=departure_after,
+    )
+    assert earliest_between == planner.find_earliest_journey(
+        origin_stop_id=origin,
+        destination_stop_id=destination,
+        service_date=SERVICE_DATE,
+        departure_after=departure_after,
+    )
+
+
+def test_between_merges_platforms_sorted_by_departure(tmp_path: Path) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_multi_platform_gtfs(tmp_path / "GTFS"))
+
+    journeys = planner.find_direct_journeys_between(
+        origin_stop_ids=("S1", "S5"),
+        destination_stop_ids=("S3", "S4"),
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+    )
+
+    assert [
+        (j.trip_id, j.origin_stop_id, j.destination_stop_id, j.departure_time, j.arrival_time)
+        for j in journeys
+    ] == [
+        ("s1-to-s3", "S1", "S3", "08:40:00", "09:05:00"),
+        ("s1-s5-s4", "S1", "S4", "08:45:00", "09:10:00"),
+        ("pathway-leg", "S5", "S4", "08:51:40", "09:20:00"),
+    ]
+    assert journeys[2].origin_stop_name == "Pathway Platform"
+    assert journeys[2].destination_stop_name == "Final Platform"
+    assert len({journey.trip_id for journey in journeys}) == len(journeys)
+    assert all(journey.operation_confirmed is False for journey in journeys)
+
+    limited = planner.find_direct_journeys_between(
+        origin_stop_ids=("S5", "S1"),
+        destination_stop_ids=("S4", "S3"),
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+        limit=2,
+    )
+    assert limited == journeys[:2]
+
+
+@pytest.mark.parametrize("search_method", ["direct", "earliest"])
+@pytest.mark.parametrize(
+    ("origins", "destinations", "error"),
+    [
+        ((), ("S2",), ValueError),
+        (("S1",), (), ValueError),
+        (("S1", "S2"), ("S2", "S4"), ValueError),
+        (("S1",), ("S1",), ValueError),
+        (("S1", ""), ("S2",), ValueError),
+        (("S1",), ("S2", "   "), ValueError),
+        ("S1", ("S2",), ValueError),
+        (("S1",), ("UNKNOWN",), ValueError),
+        (("S1", "STATION"), ("S2",), UnsupportedStopLocation),
+    ],
+)
+def test_between_rejects_overlapping_or_empty_sets(
+    tmp_path: Path,
+    search_method: str,
+    origins: object,
+    destinations: object,
+    error: type[Exception],
+) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+    method = (
+        planner.find_direct_journeys_between
+        if search_method == "direct"
+        else planner.find_earliest_journey_between
+    )
+
+    with pytest.raises(error):
+        method(
+            origin_stop_ids=origins,
+            destination_stop_ids=destinations,
+            service_date=SERVICE_DATE,
+            departure_after="08:00:00",
+        )
+
+
+@pytest.mark.parametrize("search_method", ["direct", "earliest"])
+def test_between_rejects_frequency_service(tmp_path: Path, search_method: str) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_csv(
+        gtfs_directory / "frequencies.txt",
+        ["trip_id", "start_time", "end_time", "headway_secs", "exact_times"],
+        [
+            {
+                "trip_id": "before",
+                "start_time": "08:00:00",
+                "end_time": "09:00:00",
+                "headway_secs": "600",
+                "exact_times": "0",
+            }
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+    method = (
+        planner.find_direct_journeys_between
+        if search_method == "direct"
+        else planner.find_earliest_journey_between
+    )
+
+    with pytest.raises(UnsupportedFrequencyService):
+        method(
+            origin_stop_ids=("S1", "S5"),
+            destination_stop_ids=("S2",),
+            service_date=SERVICE_DATE,
+            departure_after="08:00:00",
+        )
+
+
+def test_earliest_between_starts_from_any_origin_platform(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_transfers(
+        gtfs_directory,
+        [
+            _transfer_row("S2", "S2", 2, 300),
+            _transfer_row("S3", "S3", 2, 300),
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    single = planner.find_earliest_journey(
+        origin_stop_id="S1",
+        destination_stop_id="S4",
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+    )
+    assert single is not None
+    assert single.arrival_time == "09:45:00"
+
+    for origins in (("S1", "S5"), ("S5", "S1")):
+        journey = planner.find_earliest_journey_between(
+            origin_stop_ids=origins,
+            destination_stop_ids=("S4",),
+            service_date=SERVICE_DATE,
+            departure_after="08:00:00",
+        )
+        assert journey is not None
+        assert journey.legs[0].from_stop_id == "S5"
+        assert journey.legs[0].trip_id == "pathway-leg"
+        assert journey.arrival_time == "09:20:00"
+        assert journey.transfers == ()
+
+
+def test_earliest_between_stops_at_first_reached_destination_platform(
+    tmp_path: Path,
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _write_transfers(gtfs_directory, [_transfer_row("S2", "S2", 2, 300)])
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    journey = planner.find_earliest_journey_between(
+        origin_stop_ids=("S1",),
+        destination_stop_ids=("S3", "S2"),
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+    )
+
+    assert journey is not None
+    assert len(journey.legs) == 1
+    assert journey.legs[0].to_stop_id == "S2"
+    assert journey.arrival_time == "08:50:00"
+
+
+@pytest.mark.parametrize("departure_after", ["24:30:00", "21:40:00"])
+def test_earliest_journey_beyond_first_window_is_found_within_four_hours(
+    tmp_path: Path, departure_after: str
+) -> None:
+    # "overnight" arrives at 25:40: 1h10 after 24:30 (needs the second, 4 h
+    # window) and exactly 4 h after 21:40 (the inclusive horizon boundary).
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    for journey in (
+        planner.find_earliest_journey_between(
+            origin_stop_ids=("S1",),
+            destination_stop_ids=("S2",),
+            service_date=SERVICE_DATE,
+            departure_after=departure_after,
+        ),
+        planner.find_earliest_journey(
+            origin_stop_id="S1",
+            destination_stop_id="S2",
+            service_date=SERVICE_DATE,
+            departure_after=departure_after,
+        ),
+    ):
+        assert journey is not None
+        assert journey.legs[0].trip_id == "overnight"
+        assert journey.departure_time == "25:10:00"
+        assert journey.arrival_time == "25:40:00"
+
+
+@pytest.mark.parametrize("departure_after", ["21:39:59", "08:31:00"])
+def test_earliest_journey_arriving_after_four_hour_horizon_is_not_returned(
+    tmp_path: Path, departure_after: str
+) -> None:
+    # The only remaining S1 -> S2 trip arrives at 25:40, 4h00m01 or more after.
+    planner = LocalGtfsSchedulePlanner(_write_gtfs(tmp_path / "GTFS"))
+
+    assert (
+        planner.find_earliest_journey_between(
+            origin_stop_ids=("S1",),
+            destination_stop_ids=("S2",),
+            service_date=SERVICE_DATE,
+            departure_after=departure_after,
+        )
+        is None
+    )
+    assert (
+        planner.find_earliest_journey(
+            origin_stop_id="S1",
+            destination_stop_id="S2",
+            service_date=SERVICE_DATE,
+            departure_after=departure_after,
+        )
+        is None
+    )
+    # The direct-journey search has no horizon.
+    direct = planner.find_direct_journeys(
+        origin_stop_id="S1",
+        destination_stop_id="S2",
+        service_date=SERVICE_DATE,
+        departure_after=departure_after,
+    )
+    assert [journey.trip_id for journey in direct] == ["overnight"]
+
+
+def _write_lines(
+    directory: Path,
+    lines: dict[str, list[list[tuple[str, str]]]],
+    transfers: list[dict[str, str]],
+) -> LocalGtfsSchedulePlanner:
+    """Append trips per route, each a list of (stop, "HH:MM"), to the fixture without its trips."""
+    gtfs_directory = _write_gtfs(directory)
+    for filename in ("trips.txt", "stop_times.txt"):
+        path = gtfs_directory / filename
+        path.write_text(path.read_text(encoding="utf-8").splitlines()[0] + "\n", encoding="utf-8")
+    trips, stop_times = [], []
+    for route_id, route_trips in lines.items():
+        for index, calls in enumerate(route_trips):
+            trip_id = f"{route_id}-{index}"
+            trips.append({"route_id": route_id, "service_id": "WEEKDAY", "trip_id": trip_id})
+            stop_times += [
+                _stop_time(trip_id, stop_id, sequence, f"{time}:00")
+                for sequence, (stop_id, time) in enumerate(calls)
+            ]
+    _append_trips(gtfs_directory, trips, stop_times)
+    _write_transfers(gtfs_directory, transfers)
+    return LocalGtfsSchedulePlanner(gtfs_directory)
+
+
+def _next_journeys(
+    planner: LocalGtfsSchedulePlanner, *, limit: int = 4, destination: str = "S3"
+) -> list[tuple[str, str, list[str]]]:
+    return [
+        (journey.departure_time[:5], journey.arrival_time[:5], [leg.trip_id for leg in journey.legs])
+        for journey in planner.find_next_journeys_between(
+            origin_stop_ids=("S1",),
+            destination_stop_ids=(destination,),
+            service_date=SERVICE_DATE,
+            departure_after="08:00:00",
+            limit=limit,
+        )
+    ]
+
+
+def test_next_journeys_each_depart_and_arrive_later(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", f"08:{minute:02d}"), ("S2", f"08:{minute + 5:02d}")] for minute in range(0, 50, 10)],
+            "R2": [[("S2", f"08:{minute:02d}"), ("S3", f"08:{minute + 5:02d}")] for minute in (27, 47, 54)],
+        },
+        [_transfer_row("S2", "S2", 2, 120)],
+    )
+
+    # 08:00 and 08:10 only wait longer for the 08:27 that 08:20 catches too.
+    expected = [
+        ("08:20", "08:32", ["R1-2", "R2-0"]),
+        ("08:40", "08:52", ["R1-4", "R2-1"]),
+    ]
+    assert _next_journeys(planner) == expected
+    assert _next_journeys(planner, limit=1) == expected[:1]
+    with pytest.raises(ValueError):
+        _next_journeys(planner, limit=0)
+
+
+def test_a_later_trip_that_overtakes_is_not_missed(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:00"), ("S2", "08:05")]],
+            # Same line and stops; the second one passes the first.
+            "R2": [[("S2", "08:10"), ("S3", "08:50")], [("S2", "08:15"), ("S3", "08:30")]],
+        },
+        [_transfer_row("S2", "S2", 2, 120)],
+    )
+
+    assert _next_journeys(planner) == [("08:00", "08:30", ["R1-0", "R2-1"])]
+
+
+def test_a_slower_arrival_with_a_faster_change_is_not_missed(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:00"), ("S2", "08:05")]],
+            "R3": [[("S1", "08:00"), ("S2", "08:08")]],
+            "R2": [[("S2", "08:10"), ("S3", "08:20")], [("S2", "08:40"), ("S3", "08:50")]],
+        },
+        [
+            _transfer_row("S2", "S2", 2, 1200),
+            _transfer_row("S2", "S2", 2, 60, from_route_id="R3"),
+        ],
+    )
+
+    assert _next_journeys(planner) == [("08:00", "08:20", ["R3-0", "R2-0"])]
+
+
+def test_next_journeys_stay_inside_the_arrival_window(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {"R1": [[("S1", "11:00"), ("S2", "12:00")], [("S1", "11:01"), ("S2", "12:01")]]},
+        [],
+    )
+
+    assert _next_journeys(planner, destination="S2") == [("11:00", "12:00", ["R1-0"])]
+
+
+def _missed(
+    planner: LocalGtfsSchedulePlanner, departure_time: str, most_legs: int = 3
+) -> tuple[str, str, list[str]] | None:
+    journey = planner.find_journey_after_missed_connection(
+        stop_id="S2",
+        missed_departure_time=f"{departure_time}:00",
+        destination_stop_ids=("S3",),
+        service_date=SERVICE_DATE,
+        most_legs=most_legs,
+    )
+    if journey is None:
+        return None
+    return journey.departure_time[:5], journey.arrival_time[:5], [leg.trip_id for leg in journey.legs]
+
+
+def test_after_a_missed_connection_the_earliest_arrival_from_there_is_given(
+    tmp_path: Path,
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R2": [[("S2", "08:10"), ("S3", "08:20")], [("S2", "08:15"), ("S3", "08:50")]],
+            # Another line that leaves later and is there sooner.
+            "R3": [[("S2", "08:25"), ("S3", "08:30")]],
+        },
+        [],
+    )
+
+    assert _missed(planner, "08:10") == ("08:25", "08:30", ["R3-0"])
+    assert _missed(planner, "08:25") is None
+
+
+def test_after_a_missed_connection_another_platform_takes_the_time_to_walk_there(
+    tmp_path: Path,
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R2": [[("S2", "08:10"), ("S3", "08:20")], [("S2", "08:40"), ("S3", "08:50")]],
+            "R4": [[("S4", "08:12"), ("S3", "08:14")], [("S4", "08:16"), ("S3", "08:18")]],
+        },
+        [_transfer_row("S2", "S4", 2, 300)],
+    )
+
+    assert _missed(planner, "08:10") == ("08:16", "08:18", ["R4-1"])
+
+
+def test_after_a_missed_connection_only_so_many_rides_are_taken(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S2", "08:11"), ("S4", "08:15")]],
+            "R2": [[("S4", "08:20"), ("S3", "08:25")]],
+            "R3": [[("S2", "08:30"), ("S3", "08:40")]],
+        },
+        [_transfer_row("S4", "S4", 2, 60)],
+    )
+
+    assert _missed(planner, "08:10", most_legs=2) == ("08:11", "08:25", ["R1-0", "R2-0"])
+    assert _missed(planner, "08:10", most_legs=1) == ("08:30", "08:40", ["R3-0"])
+
+
+def _other_ways(planner: LocalGtfsSchedulePlanner) -> list[tuple[str, str, list[str]]]:
+    search = {
+        "origin_stop_ids": ("S1",),
+        "destination_stop_ids": ("S3",),
+        "service_date": SERVICE_DATE,
+        "departure_after": "08:00:00",
+    }
+    best = planner.find_earliest_journey_between(**search)
+    assert best is not None
+    return [
+        (journey.departure_time[:5], journey.arrival_time[:5], [leg.trip_id for leg in journey.legs])
+        for journey in planner.find_other_ways_between(**search, best=best)
+    ]
+
+
+def test_other_ways_use_no_line_that_covers_the_same_part(tmp_path: Path) -> None:
+    lines = {
+        "R1": [[("S1", "08:00"), ("S2", "08:05")]],
+        "R2": [[("S2", "08:10"), ("S3", "08:20")]],
+        # Covers S2 -> S3 too, so it is not another way.
+        "R3": [[("S2", "08:12"), ("S3", "08:22")]],
+        "R4": [[("S1", "08:02"), ("S4", "08:10")]],
+        "R5": [[("S4", "08:15"), ("S3", "08:30")]],
+    }
+    changes = [_transfer_row("S2", "S2", 2, 120), _transfer_row("S4", "S4", 2, 120)]
+
+    planner = _write_lines(tmp_path / "GTFS", lines, changes)
+    # Avoiding the first line or the second one leads to the same journey: given once.
+    assert _other_ways(planner) == [("08:02", "08:30", ["R4-0", "R5-0"])]
+
+
+def test_other_ways_that_arrive_much_later_are_left_out(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:00"), ("S2", "08:05")]],
+            "R2": [[("S2", "08:10"), ("S3", "08:20")]],
+            "R4": [[("S1", "08:02"), ("S4", "08:10")]],
+            # 08:20 plus 15 minutes is the latest for a journey of 20 minutes.
+            "R5": [[("S4", "08:15"), ("S3", "08:36")]],
+        },
+        [_transfer_row("S2", "S2", 2, 120), _transfer_row("S4", "S4", 2, 120)],
+    )
+
+    assert _other_ways(planner) == []

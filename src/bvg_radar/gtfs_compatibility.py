@@ -13,6 +13,7 @@ import aiohttp
 from google.transit import gtfs_realtime_pb2
 from google.protobuf.message import DecodeError
 
+from .http_identity import USER_AGENT
 from .realtime.source import SUPPORTED_PROTOBUF_MEDIA_TYPES
 
 
@@ -261,7 +262,7 @@ async def fetch_gtfs_realtime_payload(
         raise ValueError("max_bytes must be positive")
     async with session.get(
         feed_url,
-        headers={"User-Agent": "bvg-3d-radar/1.0"},
+        headers={"User-Agent": USER_AGENT},
     ) as response:
         if response.status != 200:
             raise GtfsCompatibilityError(

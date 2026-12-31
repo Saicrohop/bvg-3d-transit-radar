@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { I18nProvider } from '../i18n'
+import { LanguageSelector } from '../ui/LanguageSelector'
 import { urbanContextStyleFixture } from '../test/urbanContextStyleFixture'
 
 const mapRuntime = vi.hoisted(() => ({
@@ -210,6 +212,24 @@ describe('RadarMap', () => {
     view.unmount()
   })
 
+  it('changes the language without creating the map, its overlay or its layers again', () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() })
+    render(<I18nProvider locale="en"><LanguageSelector /><RadarMap vehicles={[vehicle]} /></I18nProvider>)
+    const element = screen.getByLabelText('Map of Berlin with estimated vehicle positions')
+    const { layers } = mapRuntime.overlays[0].props
+    const activity = () => [
+      mapRuntime.mapOptions.length, mapRuntime.removedMaps, mapRuntime.overlays.length,
+      mapRuntime.addedLayers.length, mapRuntime.cameraChanges.length, vi.mocked(planVehicleRendering).mock.calls.length,
+    ]
+    const before = activity()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
+
+    expect(screen.getByLabelText('Karte von Berlin mit geschätzten Fahrzeugpositionen')).toBe(element)
+    expect(activity()).toEqual(before)
+    expect(mapRuntime.overlays[0].props.layers).toBe(layers)
+  })
+
   it('sets native building lighting only on load without changing the calibrated vehicle lights', () => {
     mapRuntime.delayLoad = true
     const view = render(<RadarMap vehicles={[vehicle]} />)
@@ -242,7 +262,7 @@ describe('RadarMap', () => {
   it('preserves the vehicle overlay after optional urban styling fails', () => {
     mapRuntime.setPaintProperty.mockImplementationOnce(() => { throw new Error('synthetic styling failure') })
     const view = render(<RadarMap vehicles={[vehicle]} />)
-    expect(screen.getByText(/Estilo urbano parcialmente indisponível/)).toBeTruthy()
+    expect(screen.getByText(/Some city details are missing/)).toBeTruthy()
     expect(mapRuntime.overlays).toHaveLength(1)
     expect(mapRuntime.removedMaps).toBe(0)
     view.unmount()
@@ -329,18 +349,18 @@ describe('RadarMap', () => {
     })
     vi.stubGlobal('fetch', request)
     const view = render(<RadarMap vehicles={[vehicle]} selectedRouteId="route-s41" />)
-    await waitFor(() => expect(screen.getByText(/Percurso de uma ou mais linhas selecionadas indisponível/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/The route of one or more selected lines is not available/)).toBeTruthy())
 
     view.rerender(<RadarMap vehicles={[vehicle]} selectedRouteId="route-u8" />)
     await waitFor(() => expect(pathCalls).toBe(2))
-    expect(screen.getByText(/Carregando percursos das linhas selecionadas/)).toBeTruthy()
-    expect(screen.queryByText(/Percurso de uma ou mais linhas selecionadas indisponível/)).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Tentar novamente' })).toBeNull()
+    expect(screen.getByText(/Loading the routes of the selected lines/)).toBeTruthy()
+    expect(screen.queryByText(/The route of one or more selected lines is not available/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
 
     await act(async () => {
       resolveSecondPath({ ok: true, json: async () => selectedPath } as Response)
     })
-    await waitFor(() => expect(screen.queryByText(/Carregando percursos das linhas selecionadas/)).toBeNull())
+    await waitFor(() => expect(screen.queryByText(/Loading the routes of the selected lines/)).toBeNull())
     view.unmount()
   })
 
@@ -747,13 +767,13 @@ describe('RadarMap', () => {
     act(() => {
       mapRuntime.errorListeners.forEach(listener => listener())
     })
-    expect(screen.getByText(/Alguns recursos do mapa não carregaram/)).toBeTruthy()
+    expect(screen.getByText(/Some parts of the map did not load/)).toBeTruthy()
     expect(mapRuntime.removedMaps).toBe(0)
 
     act(() => {
       mapRuntime.contextLostListeners.forEach(listener => listener())
     })
-    expect(screen.getByRole('alert').textContent).toContain('Contexto gráfico perdido')
+    expect(screen.getByRole('alert').textContent).toContain('graphics problem')
     expect(mapRuntime.removedMaps).toBe(1)
 
     view.unmount()

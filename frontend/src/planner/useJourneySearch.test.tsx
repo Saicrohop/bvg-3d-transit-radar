@@ -6,7 +6,7 @@ import type { DepartureChoice } from './departureText'
 import { timesOf } from './journeyFormat'
 import { PlannerApiError, type PlannerClient } from './plannerClient'
 import { directJourneyFixture, twoLegSuggestionFixture } from './testFixtures'
-import type { JourneySearchResponse, Station } from './types'
+import type { JourneySearchResponse, Station, TransferSuggestion } from './types'
 import { NO_OPTIONS, searchRequest, useJourneySearch, type SearchOptions, type SearchQuery } from './useJourneySearch'
 
 const station = (station_id: string): Station => ({ station_id, name: station_id, child_stop_ids: [], lines: [] })
@@ -285,6 +285,59 @@ describe('more journeys', () => {
     expect(result.current.moreState).toBe('none')
     expect(added()).toEqual([])
     expect(client.planAlternatives).not.toHaveBeenCalled()
+  })
+
+  describe('past journeys that are shown elsewhere', () => {
+    const change = (departure_time: string, arrival_time: string): TransferSuggestion => ({
+      ...twoLegSuggestionFixture, departure_time, arrival_time,
+      legs: twoLegSuggestionFixture.legs.map((leg) => ({ ...leg, trip_id: `${leg.trip_id} ${departure_time}` })),
+    })
+    const changes = (...found: TransferSuggestion[]): JourneySearchResponse =>
+      ({ ...NONE, transfer_suggestion: found[0], later_transfer_suggestions: found.slice(1) })
+
+    it.each<[string, DepartureChoice, SearchOptions, JourneySearchResponse, TransferSuggestion, string[]]>([
+      ['Earlier', arrive('2026-11-03', '09:00'), NO_OPTIONS, LISTED, change('08:10:00', '08:40:30'),
+        ['2026-11-03 by 08:48:30', '2026-11-03 by 08:40:30', '2026-11-03 by 08:39:59']],
+      ['Later', leave('2026-11-03', '08:00'), NO_OPTIONS, LATER, change('08:20:10', '08:50:00'),
+        ['2026-11-03 after 08:13:00', '2026-11-03 after 08:21:00']],
+      ['Later with fewer changes', leave('2026-11-03', '08:00'), FEWER, LATER, change('08:20:10', '08:50:00'),
+        ['2026-11-03 after 08:12:20', '2026-11-03 after 08:20:10', '2026-11-03 after 08:21:00']],
+    ])('goes on from the suggestion or the other way that "%s" brings', async (_, departure, options, first, shown, times) => {
+      for (const elsewhere of [{ transfer_suggestion: shown }, { other_ways: [shown] }]) {
+        const { client, result, loadMore, added, asked } = await searched({ departure, options }, { ...first, ...elsewhere })
+        for (let page = 1; page < times.length; page += 1) client.planStationJourneys.mockResolvedValueOnce(changes(shown))
+        client.planStationJourneys.mockResolvedValueOnce(changes(change('07:00:00', '07:30:00')))
+
+        await loadMore()
+
+        expect(asked()).toEqual(times)
+        expect(added()).toEqual(['2026-11-03 07:00:00'])
+        expect(result.current.moreState).toBe('idle')
+      }
+    })
+
+    it('ends once a page brings none that it has not passed', async () => {
+      const shown = change('08:10:00', '08:40:30')
+      const { client, result, loadMore, asked } = await searched({}, { ...LISTED, transfer_suggestion: shown })
+      client.planStationJourneys.mockResolvedValue(changes(shown))
+
+      await loadMore()
+
+      expect(asked()).toEqual(['2026-11-03 by 08:48:30', '2026-11-03 by 08:40:30', '2026-11-03 by 08:39:59'])
+      expect(result.current.moreState).toBe('none')
+    })
+
+    it('sends no more than two requests for each of them and two for the list, and then ends', async () => {
+      const ways = [change('08:10:00', '08:40:30'), change('08:00:00', '08:30:30'), change('07:50:00', '08:20:30')]
+      const { client, result, loadMore, asked } = await searched({}, { ...LISTED, other_ways: ways })
+      for (const way of ways) client.planStationJourneys.mockResolvedValueOnce(NONE).mockResolvedValueOnce(changes(way))
+      client.planStationJourneys.mockResolvedValue(NONE)
+
+      await loadMore()
+
+      expect(asked()).toHaveLength(8)
+      expect(result.current.moreState).toBe('none')
+    })
   })
 
   it('asks "Later" once, from the minute after, without fewer changes', async () => {

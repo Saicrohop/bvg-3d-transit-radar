@@ -6,7 +6,6 @@ import {
   boardingStopName,
   hasDeparted,
   journeyKey,
-  listedJourneys,
   mainJourneys,
   otherWays,
   sameJourney,
@@ -143,8 +142,7 @@ export function JourneyList({ result, alternatives = null, more, now, selected, 
     )
   }
 
-  const allLeft = arriving
-    && listedJourneys(response, alternatives, searchedServiceDate, added).every((item) => hasDeparted(item, now))
+  const allLeft = arriving && [...above, ...ways].every((item) => hasDeparted(item, now))
 
   return (
     <div className="planner-results">

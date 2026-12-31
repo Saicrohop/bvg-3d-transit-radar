@@ -1501,7 +1501,7 @@ describe('PlanView: later journeys', () => {
     await search()
     rendered.client.planStationJourneys.mockResolvedValueOnce({
       ...noDirect(twoLegSuggestionFixture), later_transfer_suggestions: [laterChange],
-    })
+    }).mockResolvedValueOnce(answer())
 
     await pressLater()
 
@@ -3287,7 +3287,8 @@ describe('PlanView: arriving and options', () => {
     })
   })
 
-  it('copies, adds to the calendar and follows a journey found by arrival', async () => {
+  /** Runs with a clipboard and with files that are kept instead of downloaded. */
+  async function exporting(run: (writeText: ReturnType<typeof vi.fn>, files: Blob[]) => Promise<void>) {
     const writeText = vi.fn(async () => {})
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     const files: Blob[] = []
@@ -3296,23 +3297,48 @@ describe('PlanView: arriving and options', () => {
     URL.revokeObjectURL = () => {}
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     try {
-      await searched({ departure: NINE })
-
-      await act(async () => click('Copy'))
-      expect(writeText).toHaveBeenCalledWith(expect.stringContaining('08:40 – 08:56'))
-      click('Calendar')
-      expect(await files[0].text()).toContain('DTSTART:20261103T074000Z')
-
-      click('Start journey')
-      expect(screenName()).toBe('trip')
-      click('End')
-      expect(screenName()).toBe('results')
-      expect(screen.getByText(LAST)).toBeTruthy()
+      await run(writeText, files)
     } finally {
       Reflect.deleteProperty(navigator, 'clipboard')
       Object.assign(URL, { createObjectURL, revokeObjectURL })
     }
-  })
+  }
+
+  it('copies, adds to the calendar and follows a journey found by arrival', () => exporting(async (writeText, files) => {
+    await searched({ departure: NINE })
+
+    await act(async () => click('Copy'))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('08:40 – 08:56'))
+    click('Calendar')
+    expect(await files[0].text()).toContain('DTSTART:20261103T074000Z')
+
+    click('Start journey')
+    expect(screenName()).toBe('trip')
+    click('End')
+    expect(screenName()).toBe('results')
+    expect(screen.getByText(LAST)).toBeTruthy()
+  }))
+
+  it('copies, adds to the calendar and saves by its own day a journey that leaves the evening before', () => exporting(async (writeText, files) => {
+    // It leaves on Saturday 7 November for an arrival on Sunday, the day that is asked for.
+    const { client } = await searched(
+      { departure: { kind: 'arrive', serviceDate: '2026-11-08', time: '00:30' } },
+      { ...FOUND, direct_journeys: [{ ...ride('23:50:00', '24:06:00'), service_date: '2026-11-07' }] },
+    )
+    expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ service_date: '2026-11-08', arrival_by: '00:30:00' })
+    expect(cards()[0].getAttribute('aria-label')).toContain('23:50 -1 – 00:06')
+
+    await act(async () => click('Copy'))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('7 November 2026, 23:50 – 00:06 +1'))
+    click('Calendar')
+    const event = await files[0].text()
+    expect(event).toContain('DTSTART:20261107T225000Z')
+    expect(event).toContain('DTEND:20261107T230600Z')
+
+    click('Save journey')
+    click('Save')
+    expect(JSON.parse(items.get('berlin-pulse-favorites')!).journeys[0]).toMatchObject({ time: '23:50', days: [6] })
+  }))
 
   it('shows the usual error when an older planner refuses the new fields, and other searches work', async () => {
     const { client } = setup()

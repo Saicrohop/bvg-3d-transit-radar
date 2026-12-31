@@ -97,13 +97,13 @@ export function searchRequest(
 }
 
 /**
- * What to ask for to go on from the main group: the second only when the first brings nothing new.
+ * What to ask for to go on from the journeys passed: the second only when the first brings nothing new.
  * The planner chooses the number of changes of a page from its quickest journey, so where that
  * matters a page starts with the last one listed; from the next minute on it may allow more.
  */
-function pagesAfter(main: JourneyItem[], { departure, options }: SearchQuery): ServiceTime[] {
-  if (departure.kind === 'arrive') return [arrivalOfLast(main), arrivalBeforeLast(main)]
-  return options.fewerChanges ? [departureOfLast(main), departureAfterLast(main)] : [departureAfterLast(main)]
+function pagesAfter(passed: JourneyItem[], { departure, options }: SearchQuery): ServiceTime[] {
+  if (departure.kind === 'arrive') return [arrivalOfLast(passed), arrivalBeforeLast(passed)]
+  return options.fewerChanges ? [departureOfLast(passed), departureAfterLast(passed)] : [departureAfterLast(passed)]
 }
 
 /** The journey search and what it shows. The form that asks for it belongs to the caller. */
@@ -221,14 +221,17 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
     const latestFirst = query.departure.kind === 'arrive'
     const main = [...mainJourneys(found, serviceDate, latestFirst), ...more]
     const listed = listedJourneys(found, alternatives, serviceDate, more)
+    const notIn = (known: JourneyItem[]) => (item: JourneyItem) => !known.some((one) => sameJourney(one, item))
     setMoreState('loading')
     try {
-      for (const when of pagesAfter(main, query)) {
+      let passed = main
+      let pages = pagesAfter(passed, query)
+      for (let when = pages.shift(); when; when = pages.shift()) {
         const body = requestAt(origin, destination, when, query.options)
         const response = await client.planStationJourneys(body, signal)
         if (requestSeq.current !== sequence) return
-        const added = mainJourneys(response, serviceDate, latestFirst)
-          .filter((item) => !listed.some((one) => sameJourney(one, item)))
+        const page = mainJourneys(response, serviceDate, latestFirst)
+        const added = page.filter(notIn(listed))
         if (added.length > 0) {
           setMore([...more, ...added])
           setMoreState('idle')
@@ -236,6 +239,13 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
         }
         reloadIfOtherSchedule(response)
         if (added.length > 0) return
+        // Shown already, but in another group: the page got further, so more may come after it. Each
+        // is passed once, which bounds the requests: there is one suggestion and a few other ways.
+        const further = page.filter(notIn(passed))
+        if (further.length > 0) {
+          passed = [...passed, ...further]
+          pages = pagesAfter(passed, query)
+        }
       }
       setMoreState('none')
     } catch (caught) {

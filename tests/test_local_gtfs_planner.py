@@ -13,6 +13,7 @@ from bvg_radar.planning.local_gtfs import (
     UnsupportedStopLocation,
     UnsupportedFrequencyService,
 )
+from bvg_radar.planning.shapes import ShapeStore
 
 
 SERVICE_DATE = date(2026, 10, 21)
@@ -628,6 +629,103 @@ def test_scheduled_path_unknown_trip_or_stop_raises_value_error(
 
     with pytest.raises(ValueError):
         planner.scheduled_path(**arguments)
+
+
+def _add_shapes(gtfs_directory: Path, shape_id_by_trip: dict[str, str]) -> None:
+    """Place the stops S1, S2 and S3 along a track that turns a corner after S2."""
+    trips_path = gtfs_directory / "trips.txt"
+    with trips_path.open(encoding="utf-8", newline="") as stream:
+        trips = list(csv.DictReader(stream))
+    for trip in trips:
+        trip["shape_id"] = shape_id_by_trip.get(trip["trip_id"], "")
+    _write_csv(trips_path, list(trips[0]), trips)
+    stops_path = gtfs_directory / "stops.txt"
+    with stops_path.open(encoding="utf-8", newline="") as stream:
+        stops = list(csv.DictReader(stream))
+    places = {"S1": ("52.5", "13.40"), "S2": ("52.5", "13.41"), "S3": ("52.51", "13.42")}
+    for stop in stops:
+        if stop["stop_id"] in places:
+            stop["stop_lat"], stop["stop_lon"] = places[stop["stop_id"]]
+    _write_csv(stops_path, list(stops[0]), stops)
+    (gtfs_directory / "shapes.txt").write_text(
+        "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n"
+        "corner,52.5,13.40,0\n"
+        "corner,52.5,13.42,1\n"
+        "corner,52.51,13.42,2\n",
+        encoding="utf-8",
+    )
+
+
+def test_ride_shape_gives_the_track_of_the_ride(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _add_path_trips(gtfs_directory)
+    _add_shapes(gtfs_directory, {"path": "corner"})
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+    planner.warm_up()
+
+    track = planner.ride_shape(
+        trip_id="path", from_stop_id="S2", to_stop_id="S3", departure_time="24:11:00"
+    )
+
+    assert track is not None
+    assert [(round(lat, 5), round(lon, 5)) for lat, lon in track] == [
+        (52.5, 13.41),
+        (52.5, 13.42),
+        (52.51, 13.42),
+    ]
+
+
+def test_rides_of_the_same_line_place_its_stops_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _add_path_trips(gtfs_directory)
+    _add_shapes(gtfs_directory, {"path": "corner"})
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+    reads: list[str] = []
+    real_points = ShapeStore.points
+
+    def counted(self: ShapeStore, shape_id: str) -> object:
+        reads.append(shape_id)
+        return real_points(self, shape_id)
+
+    monkeypatch.setattr(ShapeStore, "points", counted)
+
+    for from_stop_id, departure_time in (("S1", "24:05:00"), ("S2", "24:11:00")):
+        assert planner.ride_shape(
+            trip_id="path",
+            from_stop_id=from_stop_id,
+            to_stop_id="S3",
+            departure_time=departure_time,
+        )
+
+    assert reads == ["corner"]
+
+
+@pytest.mark.parametrize("shape_id", ["", "unknown"])
+def test_ride_shape_without_a_readable_shape_is_none(tmp_path: Path, shape_id: str) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _add_path_trips(gtfs_directory)
+    _add_shapes(gtfs_directory, {"path": shape_id})
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    assert (
+        planner.ride_shape(
+            trip_id="path", from_stop_id="S1", to_stop_id="S3", departure_time="24:05:00"
+        )
+        is None
+    )
+
+
+def test_ride_shape_without_the_shape_id_column_is_none(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _add_path_trips(gtfs_directory)
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+    ride = {"trip_id": "path", "from_stop_id": "S1", "to_stop_id": "S3"}
+
+    assert planner.ride_shape(**ride, departure_time="24:05:00") is None
+    with pytest.raises(ValueError):
+        planner.ride_shape(**ride, departure_time="24:06:00")
 
 
 def test_route_specific_prohibition_overrides_generic_timed_rule(tmp_path: Path) -> None:

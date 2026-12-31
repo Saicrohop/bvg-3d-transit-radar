@@ -769,17 +769,25 @@ def _serialize_route_and_path(
     departure_time: str,
 ) -> dict[str, Any]:
     details = planner.route_details(route_id)
-    path = planner.scheduled_path(
-        trip_id=trip_id,
-        from_stop_id=from_stop_id,
-        to_stop_id=to_stop_id,
-        departure_time=departure_time,
-    )
+    ride = {
+        "trip_id": trip_id,
+        "from_stop_id": from_stop_id,
+        "to_stop_id": to_stop_id,
+        "departure_time": departure_time,
+    }
+    path = planner.scheduled_path(**ride)
+    track = planner.ride_shape(**ride)
     return {
         "agency_id": details.agency_id,
         "route_mode": route_mode(details.route_type),
         "route_color": details.color,
         "path_stops": [_serialize_path_stop(stop) for stop in path],
+        # GeoJSON order; five decimals are about a metre.
+        "shape": (
+            None
+            if track is None
+            else [[round(lon, 5), round(lat, 5)] for lat, lon in track]
+        ),
     }
 
 

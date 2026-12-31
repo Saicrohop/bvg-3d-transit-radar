@@ -2,6 +2,7 @@ import asyncio
 import csv
 import json
 import logging
+import math
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -781,6 +782,7 @@ def test_journey_route_returns_direct_journeys_in_departure_order_with_limit() -
                 "departure_time": "08:30:00",
             },
         ],
+        "shape": None,
     }
     assert body["transfer_suggestion"] is None
 
@@ -864,6 +866,7 @@ def test_journey_route_serializes_one_non_exhaustive_multileg_suggestion() -> No
                         "departure_time": "08:20:00",
                     },
                 ],
+                "shape": None,
             },
             {
                 "trip_id": "transfer-second",
@@ -901,6 +904,7 @@ def test_journey_route_serializes_one_non_exhaustive_multileg_suggestion() -> No
                         "departure_time": "08:50:00",
                     },
                 ],
+                "shape": None,
             },
         ],
         "transfers": [
@@ -1297,6 +1301,7 @@ def test_existing_stop_id_requests_unchanged() -> None:
         "route_mode",
         "route_color",
         "path_stops",
+        "shape",
     }
 
 
@@ -1500,6 +1505,117 @@ def test_journeys_by_station_returns_platform_codes_and_path_stops(tmp_path: Pat
     }
     # The earliest journey is the direct U2 trip, so there is no transfer suggestion.
     assert body["transfer_suggestion"] is None
+
+
+def _set_column(path: Path, key: str, column: str, values: dict[str, str]) -> None:
+    with path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    for row in rows:
+        row[column] = values.get(row[key], row.get(column, ""))
+    _write_rows(path, list(rows[0]), rows)
+
+
+def _write_shapes(gtfs: Path, shapes: dict[str, list[tuple[float, float]]]) -> None:
+    _write_rows(
+        gtfs / "shapes.txt",
+        ["shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"],
+        [
+            {
+                "shape_id": shape_id,
+                "shape_pt_lat": str(lat),
+                "shape_pt_lon": str(lon),
+                "shape_pt_sequence": str(sequence),
+            }
+            for shape_id, points in shapes.items()
+            for sequence, (lat, lon) in enumerate(points)
+        ],
+    )
+
+
+def _assert_shape_joins_the_stops(ride: dict) -> None:
+    for (lon, lat), stop in (
+        (ride["shape"][0], ride["path_stops"][0]),
+        (ride["shape"][-1], ride["path_stops"][-1]),
+    ):
+        north = (lat - stop["lat"]) * 111_195
+        east = (lon - stop["lon"]) * 111_195 * math.cos(math.radians(lat))
+        assert math.hypot(north, east) <= 150
+
+
+def test_a_direct_journey_has_the_track_of_its_ride(tmp_path: Path) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    _set_column(gtfs / "trips.txt", "trip_id", "shape_id", {"u2-a": "u2", "u2-b": "u2"})
+    # The track starts before the first stop and turns between the second and the last.
+    _write_shapes(
+        gtfs,
+        {
+            "u2": [
+                (52.4950, 13.3400),
+                (52.49921234, 13.35351234),
+                (52.5118, 13.3842),
+                (52.5118, 13.4113),
+                (52.5215, 13.4113),
+            ]
+        },
+    )
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    with_shapes = _post(app, "/api/planner/journeys", json=STATION_JOURNEY_REQUEST)
+    (gtfs / "shapes.txt").unlink()
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+    without_shapes = _post(app, "/api/planner/journeys", json=STATION_JOURNEY_REQUEST)
+
+    assert with_shapes.status_code == without_shapes.status_code == 200
+    body = with_shapes.json()
+    plain = without_shapes.json()
+    assert len(body["direct_journeys"]) == 2
+    for journey in body["direct_journeys"]:
+        assert journey["shape"][1:] == [
+            [13.3842, 52.5118],
+            [13.4113, 52.5118],
+            [13.4113, 52.5215],
+        ]
+        assert all(round(value, 5) == value for point in journey["shape"] for value in point)
+        _assert_shape_joins_the_stops(journey)
+    assert [journey["shape"] for journey in plain["direct_journeys"]] == [None, None]
+    for journey in (*body["direct_journeys"], *plain["direct_journeys"]):
+        del journey["shape"]
+    assert body == plain
+
+
+def test_each_leg_has_the_track_of_its_ride(tmp_path: Path) -> None:
+    fixture = tmp_path / "snapshot"
+    shutil.copytree(GTFS_DIRECTORY.parent, fixture)
+    gtfs = fixture / "GTFS"
+    _set_column(gtfs / "stops.txt", "stop_id", "stop_lat", {"S5": "52.5", "S3": "52.5", "S4": "52.52"})
+    _set_column(gtfs / "stops.txt", "stop_id", "stop_lon", {"S5": "13.4", "S3": "13.42", "S4": "13.44"})
+    _set_column(
+        gtfs / "trips.txt",
+        "trip_id",
+        "shape_id",
+        {"transfer-first": "first", "transfer-second": "second"},
+    )
+    _write_shapes(
+        gtfs,
+        {
+            "first": [(52.5, 13.4), (52.51, 13.41), (52.5, 13.42)],
+            "second": [(52.5, 13.42), (52.5, 13.44), (52.52, 13.44)],
+        },
+    )
+    app = create_planner_app(gtfs, fixture / "manifest.json")
+
+    response = _post(
+        app, "/api/planner/journeys", json={**JOURNEY_REQUEST, "origin_stop_id": "S5"}
+    )
+
+    assert response.status_code == 200
+    legs = response.json()["transfer_suggestion"]["legs"]
+    assert [leg["shape"] for leg in legs] == [
+        [[13.4, 52.5], [13.41, 52.51], [13.42, 52.5]],
+        [[13.42, 52.5], [13.44, 52.5], [13.44, 52.52]],
+    ]
+    for leg in legs:
+        _assert_shape_joins_the_stops(leg)
 
 
 def test_journeys_name_the_agency_and_direction(tmp_path: Path) -> None:

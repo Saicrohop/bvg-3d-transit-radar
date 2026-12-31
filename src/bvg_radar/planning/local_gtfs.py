@@ -22,6 +22,14 @@ import threading
 from typing import Iterable, Iterator, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
+from bvg_radar.planning.shapes import (
+    Point,
+    ShapeStore,
+    Stretch,
+    join_stretches,
+    trip_stretches,
+)
+
 OPERATION_UNCONFIRMED_MESSAGE = (
     "Há previsão de passagem, mas não conseguimos confirmar se o serviço está operando."
 )
@@ -167,6 +175,7 @@ class _Trip:
     service_id: str
     headsign: str | None
     direction_id: int | None
+    shape_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -539,10 +548,14 @@ class LocalGtfsSchedulePlanner:
         # One request searches the same day and destination several times.
         self._active_trips = lru_cache(maxsize=4)(self._load_active_trips)
         self._least_seconds_to = lru_cache(maxsize=4)(self._load_least_seconds_to)
+        self._shapes = ShapeStore(self._directory / "shapes.txt")
+        # Many journeys share a line and the stops of its trips.
+        self._trip_stretches = lru_cache(maxsize=512)(self._load_trip_stretches)
 
     def warm_up(self) -> None:
-        """Build the stop-time index now so the first query is not slow."""
+        """Build the indexes now so the first query is not slow."""
         self._ensure_stop_time_index()
+        self._shapes.warm_up()
 
     def route_details(self, route_id: str) -> RouteDetails:
         details = self._route_details.get(route_id)
@@ -615,6 +628,80 @@ class LocalGtfsSchedulePlanner:
         departure equals `departure_time`; the path ends at the first later
         event at `to_stop_id`. Both endpoints are included.
         """
+        _, board_event, alight_event = self._ride_events(
+            trip_id=trip_id,
+            from_stop_id=from_stop_id,
+            to_stop_id=to_stop_id,
+            departure_time=departure_time,
+        )
+        _, trip_events = self._ensure_stop_time_index()
+        path: list[ScheduledPathStop] = []
+        for event in range(board_event, alight_event + 1):
+            stop = self._stops_by_index[trip_events.stop_indexes[event]]
+            path.append(
+                ScheduledPathStop(
+                    stop_id=stop.stop_id,
+                    stop_name=stop.name,
+                    lat=stop.lat,
+                    lon=stop.lon,
+                    arrival_time=_format_gtfs_time(trip_events.arrival_seconds[event]),
+                    departure_time=_format_gtfs_time(trip_events.departure_seconds[event]),
+                )
+            )
+        return tuple(path)
+
+    def ride_shape(
+        self,
+        *,
+        trip_id: str,
+        from_stop_id: str,
+        to_stop_id: str,
+        departure_time: str,
+    ) -> tuple[Point, ...] | None:
+        """The track of the ride that `scheduled_path` lists, or None without one."""
+        trip_index, board_event, alight_event = self._ride_events(
+            trip_id=trip_id,
+            from_stop_id=from_stop_id,
+            to_stop_id=to_stop_id,
+            departure_time=departure_time,
+        )
+        shape_id = self._trips_by_index[trip_index].shape_id
+        if shape_id is None:
+            return None
+        _, trip_events = self._ensure_stop_time_index()
+        start = trip_events.trip_offsets[trip_index]
+        end = trip_events.trip_offsets[trip_index + 1]
+        # All stops of the trip: the ones before the ride tell the passes of a loop apart.
+        stop_indexes = tuple(trip_events.stop_indexes[start:end])
+        return join_stretches(
+            self._trip_stretches(shape_id, stop_indexes),
+            self._stop_points(stop_indexes),
+            board_event - start,
+            alight_event - start,
+        )
+
+    def _load_trip_stretches(
+        self, shape_id: str, stop_indexes: tuple[int, ...]
+    ) -> tuple[Stretch, ...]:
+        shape = self._shapes.points(shape_id)
+        return trip_stretches(shape or (), self._stop_points(stop_indexes))
+
+    def _stop_points(self, stop_indexes: tuple[int, ...]) -> list[Point | None]:
+        stops = (self._stops_by_index[index] for index in stop_indexes)
+        return [
+            None if stop.lat is None or stop.lon is None else (stop.lat, stop.lon)
+            for stop in stops
+        ]
+
+    def _ride_events(
+        self,
+        *,
+        trip_id: str,
+        from_stop_id: str,
+        to_stop_id: str,
+        departure_time: str,
+    ) -> tuple[int, int, int]:
+        """The trip index and the boarding and alighting events of a ride."""
         for name, value in (
             ("trip_id", trip_id),
             ("from_stop_id", from_stop_id),
@@ -654,21 +741,7 @@ class LocalGtfsSchedulePlanner:
         )
         if alight_event is None:
             raise ValueError("The trip does not reach to_stop_id after boarding")
-
-        path: list[ScheduledPathStop] = []
-        for event in range(board_event, alight_event + 1):
-            stop = self._stops_by_index[stop_indexes[event]]
-            path.append(
-                ScheduledPathStop(
-                    stop_id=stop.stop_id,
-                    stop_name=stop.name,
-                    lat=stop.lat,
-                    lon=stop.lon,
-                    arrival_time=_format_gtfs_time(trip_events.arrival_seconds[event]),
-                    departure_time=_format_gtfs_time(trip_events.departure_seconds[event]),
-                )
-            )
-        return tuple(path)
+        return trip_index, board_event, alight_event
 
 
     def find_next_scheduled_departures(
@@ -2295,6 +2368,7 @@ class LocalGtfsSchedulePlanner:
                 service_id=service_id,
                 headsign=_optional_text(row.get("trip_headsign")),
                 direction_id=direction_id,
+                shape_id=_optional_text(row.get("shape_id")),
             )
         return trips
 

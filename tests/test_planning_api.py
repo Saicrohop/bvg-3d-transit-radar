@@ -2248,6 +2248,33 @@ def test_departures_of_a_station_have_the_fields_of_the_board(tmp_path: Path) ->
     }
 
 
+def test_departures_have_the_colour_of_the_next_route_and_null_for_what_is_unknown(
+    tmp_path: Path,
+) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot", extra_bus_stops=1)
+    # Another route of the U2 runs the second trip; the bus has no name and no platform.
+    _append_row(
+        gtfs / "routes.txt",
+        route_id="U2X", route_short_name="U2", route_type="400", route_color="00ff00",
+    )
+    _set_column(gtfs / "trips.txt", "trip_id", "route_id", {"u2-b": "U2X"})
+    _set_column(gtfs / "routes.txt", "route_id", "route_short_name", {"M48R": ""})
+    _set_column(gtfs / "stops.txt", "stop_id", "platform_code", {f"{NOLLENDORFPLATZ}::1": ""})
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    both, second = (
+        _post(app, "/api/planner/departures", json={**DEPARTURES_REQUEST, "departure_after": time})
+        for time in ("08:00:00", "08:11:00")
+    )
+
+    assert both.status_code == second.status_code == 200
+    underground, bus = both.json()["rows"]
+    assert [one["trip_id"] for one in underground["departures"]] == ["u2-a", "u2-b"]
+    assert underground["route_color"] == "#DA421E"
+    assert second.json()["rows"][0]["route_color"] == "#00FF00"
+    assert (bus["route_short_name"], bus["route_mode"], bus["platform_code"]) == (None, "bus", None)
+
+
 def test_departures_of_a_quiet_stop_say_that_none_is_within_the_hour(tmp_path: Path) -> None:
     gtfs = _write_station_snapshot(tmp_path / "snapshot")
     app = create_planner_app(gtfs, gtfs.parent / "manifest.json")

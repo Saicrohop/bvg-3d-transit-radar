@@ -21,7 +21,8 @@ TUESDAY = date(2026, 11, 3)
 AUTUMN_SATURDAY, AUTUMN_SUNDAY = date(2026, 10, 24), date(2026, 10, 25)
 SPRING_SATURDAY, SPRING_SUNDAY = date(2027, 3, 27), date(2027, 3, 28)
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-_ROUTE_TYPES = {"U1": "400", "U1-bus": "700"}
+# What follows a dash tells routes of the same short name apart.
+_ROUTE_TYPES = {"U1": "400", "U1-other": "400", "U1-bus": "700"}
 
 # Line, weekday, headsign, and the calls as "stop HH:MM", with a pickup type or a
 # headsign of the stop after it. A1 and A2 are the platforms of the board, Z is elsewhere.
@@ -48,7 +49,7 @@ def _planner(directory: Path, *trips: Trip) -> LocalGtfsSchedulePlanner:
         directory / "routes.txt",
         ["route_id", "route_short_name", "route_type"],
         [
-            [line, line.removesuffix("-bus"), _ROUTE_TYPES.get(line, "700")]
+            [line, line.partition("-")[0], _ROUTE_TYPES.get(line, "700")]
             for line in sorted({line for line, *_ in trips})
         ],
     )
@@ -202,6 +203,60 @@ def test_trips_that_end_here_or_do_not_let_one_board_are_left_out(tmp_path: Path
     )
 
     assert _rows(_board(planner)) == [("M1", "East", "A1", ["08:14"])]
+
+
+def test_routes_of_the_same_name_and_mode_share_a_row(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        ("U1", "monday", "East", "A1 08:01, Z 08:30"),
+        ("U1-other", "monday", "East", "A1 08:05, Z 08:30"),
+        ("U1", "monday", "East", "A1 08:09, Z 08:30"),
+    )
+
+    [row] = _board(planner).rows
+    [later_row] = _board(planner, departure_after="08:02:00").rows
+
+    assert [one.route_id for one in row.departures] == ["U1", "U1-other", "U1"]
+    # The route is the one of the next departure.
+    assert (row.route_id, later_row.route_id) == ("U1", "U1-other")
+
+
+@pytest.mark.parametrize(
+    ("calls", "expected"),
+    [
+        ("Z 08:00, A1 08:10, A2 08:12", []),
+        ("Z 08:00, A1 08:10, A2 08:12, A1 08:14", []),
+        # It goes on to elsewhere, at once or after another platform.
+        ("Z 08:00, A1 08:10, Z 08:20", [("A1", "08:10")]),
+        ("A1 08:10, A2 08:12, Z 08:20", [("A1", "08:10"), ("A2", "08:12")]),
+        # A ring line comes back; on the way in it ends here.
+        ("A1 08:10, Z 08:20, A1 08:30, A2 08:32", [("A1", "08:10")]),
+    ],
+)
+def test_a_trip_that_goes_on_only_inside_the_station_is_left_out(
+    tmp_path: Path, calls: str, expected: list[tuple[str, str]]
+) -> None:
+    planner = _planner(tmp_path, ("M1", "monday", "East", calls))
+
+    board = _board(planner)
+
+    assert [
+        (row.stop_id, one.departure_time[:5]) for row in board.rows for one in row.departures
+    ] == expected
+    assert board.within_the_hour is bool(expected)
+
+
+def test_a_trip_that_ends_inside_the_station_does_not_count_for_the_hour(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        ("M1", "monday", "East", "A1 08:10, A2 08:12"),
+        ("M2", "monday", "East", "A1 09:30, Z 09:50"),
+    )
+
+    board = _board(planner)
+
+    assert not board.within_the_hour
+    assert _rows(board) == [("M2", "East", "A1", ["09:30"])]
 
 
 def test_a_trip_that_calls_twice_is_listed_once_for_each_time(tmp_path: Path) -> None:

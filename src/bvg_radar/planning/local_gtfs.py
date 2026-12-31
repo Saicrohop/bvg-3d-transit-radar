@@ -853,10 +853,11 @@ class LocalGtfsSchedulePlanner:
         from_time: str,
         until_time: str,
     ) -> tuple[ScheduledDeparture, ...]:
-        """All departures of these platforms in the window, both ends included.
+        """All departures of one station's platforms in the window, both ends included.
 
         They come by departure. Only what the journey search would board counts:
-        `pickup_type` 0, and never the last call of a trip.
+        `pickup_type` 0, and never the last call of a trip. Nor is there one for a
+        trip that only goes on to these platforms: for the passenger it ends here.
         """
         stop_ids = _stop_id_tuple(stop_ids, "stop_ids")
         if type(service_date) is not date:
@@ -874,6 +875,7 @@ class LocalGtfsSchedulePlanner:
         if not active_trip_indexes:
             return ()
         stop_time_index, trip_events = self._ensure_stop_time_index()
+        station_stop_indexes = {self._stop_index_by_id[stop_id] for stop_id in stop_ids}
         found: list[tuple[int, ScheduledDeparture]] = []
         for events in _present_columns(stop_time_index, stop_ids):
             # A trip may call here twice at the same time.
@@ -891,10 +893,16 @@ class LocalGtfsSchedulePlanner:
                 trip_index = events.trip_indexes[row_index]
                 if trip_index not in active_trip_indexes or events.pickup_types[row_index] != 0:
                     continue
-                next_event = events.event_indexes[row_index] + 1
+                later_events = range(
+                    events.event_indexes[row_index] + 1, trip_events.trip_offsets[trip_index + 1]
+                )
                 if (
-                    next_event >= trip_events.trip_offsets[trip_index + 1]
-                    or trip_events.arrival_seconds[next_event] < departure_seconds
+                    # True for the last call of a trip too: it has no later one.
+                    all(
+                        trip_events.stop_indexes[event] in station_stop_indexes
+                        for event in later_events
+                    )
+                    or trip_events.arrival_seconds[later_events[0]] < departure_seconds
                     or (trip_index, departure_seconds) in seen
                 ):
                     continue

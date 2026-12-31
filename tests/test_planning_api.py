@@ -30,6 +30,12 @@ JOURNEY_REQUEST = {
     "service_date": "2026-11-03",
     "departure_after": "08:00:00",
 }
+ARRIVAL_REQUEST = {
+    "origin_stop_id": "S5",
+    "destination_stop_id": "S4",
+    "service_date": "2026-11-03",
+    "arrival_by": "09:25:00",
+}
 
 
 def _post(app: ASGIApp, path: str, **kwargs: object) -> httpx2.Response:
@@ -676,6 +682,7 @@ def test_journey_stop_ids_are_checked_against_catalog_before_planner_mapping(
         ("departure_after", "08:00:00\n"),
         ("departure_after", "1000:00:00"),
         ("departure_after", "٠٨:00:00"),
+        ("departure_after", None),
         ("direct_limit", 21),
         ("direct_limit", True),
     ],
@@ -688,6 +695,29 @@ def test_journey_request_rejects_noncanonical_dates_times_and_limits(
     request = {**JOURNEY_REQUEST, field: value}
 
     response = _post(app, "/api/planner/journeys", json=request)
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {"code": "invalid_request", "message": "Invalid request"}
+    }
+
+
+@pytest.mark.parametrize("arrival_by", ["08:00", "08:60:00", "08:00:00\n", "1000:00:00", 8, None])
+def test_journey_request_rejects_noncanonical_arrival_times(arrival_by: object) -> None:
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+
+    response = _post(app, "/api/planner/journeys", json={**ARRIVAL_REQUEST, "arrival_by": arrival_by})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_request"
+
+
+@pytest.mark.parametrize("times", [{}, {"departure_after": "08:00:00", "arrival_by": "09:00:00"}])
+def test_journey_request_has_exactly_one_time(times: dict[str, str]) -> None:
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+    request = {key: value for key, value in JOURNEY_REQUEST.items() if key != "departure_after"}
+
+    response = _post(app, "/api/planner/journeys", json={**request, **times})
 
     assert response.status_code == 422
     assert response.json() == {
@@ -1117,6 +1147,80 @@ def test_other_ways_are_the_ones_by_other_lines(monkeypatch: pytest.MonkeyPatch)
     assert way["legs"][0]["route_short_name"] == "M19"
     assert len(way["legs"]) == 2
     assert "if_missed" in way["transfers"][0]
+
+
+def test_arriving_gives_the_latest_departure_and_the_ones_before_it(tmp_path: Path) -> None:
+    gtfs = _write_change_snapshot(
+        tmp_path / "snapshot",
+        ["08:00", "08:05", "08:20", "08:40", "09:00", "09:20"],
+        ["08:20", "08:35", "08:55", "09:15", "09:35"],
+    )
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/journeys", json=ARRIVAL_REQUEST)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["direct_journeys"] == []
+    # 09:00 arrives at the wanted minute itself.
+    assert _change_times(body) == [
+        ("09:00", "09:25"),
+        ("08:40", "09:05"),
+        ("08:20", "08:45"),
+        ("08:05", "08:30"),
+    ]
+
+
+def test_direct_arrivals_have_the_latest_departure_first() -> None:
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+    departing = _post(app, "/api/planner/journeys", json=JOURNEY_REQUEST).json()["direct_journeys"]
+    request = {key: value for key, value in JOURNEY_REQUEST.items() if key != "departure_after"}
+    last = departing[-1]
+
+    body = _post(
+        app, "/api/planner/journeys", json={**request, "arrival_by": last["arrival_time"]}
+    ).json()
+
+    times = [journey["departure_time"] for journey in body["direct_journeys"]]
+    assert len(times) > 1
+    assert body["direct_journeys"][0] == last
+    assert times == sorted(times, reverse=True)
+    assert body["later_transfer_suggestions"] == []
+
+
+def test_the_alternatives_of_an_arrival_reuse_its_search(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gtfs = _write_change_snapshot(tmp_path / "snapshot", ["08:05"], ["08:20", "08:35"])
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+    searches = 0
+    search = LocalGtfsSchedulePlanner.find_latest_journeys_between
+
+    def counted(self: LocalGtfsSchedulePlanner, **request: object) -> object:
+        nonlocal searches
+        searches += 1
+        return search(self, **request)
+
+    monkeypatch.setattr(LocalGtfsSchedulePlanner, "find_latest_journeys_between", counted)
+    request = {**ARRIVAL_REQUEST, "arrival_by": "08:30:00"}
+    plain = _post(app, "/api/planner/journeys", json=request).json()
+    asked = searches
+    full = _post(
+        app, "/api/planner/journeys", json={**request, "include_alternatives": True}
+    ).json()
+
+    assert asked > 0
+    assert searches == asked
+    assert full.pop("other_ways") == []
+    # After a missed connection the arrival may be later than the wanted time.
+    after = full["transfer_suggestion"]["transfers"][0].pop("if_missed")
+    assert (after["departure_time"], after["arrival_time"]) == ("08:35:00", "08:45:00")
+    assert full == plain
+
+    # The same time asked as a departure is another search.
+    _post(app, "/api/planner/journeys", json={**JOURNEY_REQUEST, "departure_after": "08:30:00"})
+    _post(app, "/api/planner/journeys", json={**request, "arrival_by": "08:31:00"})
+    assert searches > asked
 
 
 def test_next_to_direct_journeys_no_later_changes_are_given() -> None:

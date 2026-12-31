@@ -12,6 +12,7 @@ from bvg_radar.planning.local_gtfs import (
     StopRecord,
     UnsupportedStopLocation,
     UnsupportedFrequencyService,
+    parse_gtfs_time,
 )
 from bvg_radar.planning.shapes import ShapeStore
 
@@ -2094,3 +2095,280 @@ def test_other_ways_that_arrive_much_later_are_left_out(tmp_path: Path) -> None:
     )
 
     assert _other_ways(planner) == []
+
+
+def _latest_journeys(
+    planner: LocalGtfsSchedulePlanner, arrive_by: str, *, limit: int = 4, **options: object
+) -> list[tuple[str, str, list[str]]]:
+    return [
+        (journey.departure_time[:5], journey.arrival_time[:5], [leg.trip_id for leg in journey.legs])
+        for journey in planner.find_latest_journeys_between(
+            origin_stop_ids=("S1",),
+            destination_stop_ids=("S3",),
+            service_date=SERVICE_DATE,
+            arrive_by=arrive_by,
+            limit=limit,
+            **options,
+        )
+    ]
+
+
+def test_latest_journeys_arrive_in_time_and_each_next_one_leaves_earlier(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", f"08:{minute:02d}"), ("S2", f"08:{minute + 5:02d}")] for minute in range(0, 50, 10)],
+            "R2": [[("S2", f"08:{minute:02d}"), ("S3", f"08:{minute + 5:02d}")] for minute in (12, 27, 47, 54)],
+        },
+        [_transfer_row("S2", "S2", 2, 120)],
+    )
+
+    # 08:10 and 08:30 only wait longer for a connection that a later one catches too.
+    expected = [
+        ("08:40", "08:52", ["R1-4", "R2-2"]),
+        ("08:20", "08:32", ["R1-2", "R2-1"]),
+        ("08:00", "08:17", ["R1-0", "R2-0"]),
+    ]
+    # The wanted second itself counts.
+    assert _latest_journeys(planner, "08:52:00") == expected
+    assert _latest_journeys(planner, "08:51:59") == expected[1:]
+    assert _latest_journeys(planner, "08:52:00", limit=2) == expected[:2]
+    # Nothing leaves later than the first one.
+    assert _latest_journeys(planner, "08:52:00", depart_from="08:40:00") == expected[:1]
+    assert _latest_journeys(planner, "08:52:00", depart_from="08:40:01") == []
+    with pytest.raises(ValueError):
+        _latest_journeys(planner, "08:52:00", limit=0)
+
+
+def test_a_later_departure_with_more_changes_to_the_same_train_is_found(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:00"), ("S2", "08:30")], [("S1", "08:05"), ("S2", "08:50")]],
+            "R4": [[("S1", "08:10"), ("S4", "08:15")], [("S1", "08:20"), ("S4", "08:25")]],
+            "R5": [[("S4", "08:20"), ("S2", "08:32")], [("S4", "08:30"), ("S2", "08:52")]],
+            "R2": [[("S2", "08:35"), ("S3", "08:40")], [("S2", "08:55"), ("S3", "09:00")]],
+            # Leaves after them all: they are in the middle of the list, not at its end.
+            "R3": [[("S1", "08:30"), ("S3", "09:10")]],
+        },
+        [_transfer_row("S2", "S2", 2, 120), _transfer_row("S4", "S4", 2, 120)],
+    )
+
+    # Neither 08:05 nor 08:00, which reach the same trains with one change less.
+    assert _latest_journeys(planner, "09:10:00") == [
+        ("08:30", "09:10", ["R3-0"]),
+        ("08:20", "09:00", ["R4-1", "R5-1", "R2-1"]),
+        ("08:10", "08:40", ["R4-0", "R5-0", "R2-0"]),
+    ]
+    # With at most one change those two are the ones.
+    assert _latest_journeys(planner, "09:10:00", most_transfers=1) == [
+        ("08:30", "09:10", ["R3-0"]),
+        ("08:05", "09:00", ["R1-1", "R2-1"]),
+        ("08:00", "08:40", ["R1-0", "R2-0"]),
+    ]
+
+
+def test_a_change_too_many_does_not_hide_an_earlier_departure(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:00"), ("S2", "08:30")]],
+            "R4": [[("S1", "08:10"), ("S5", "08:15")]],
+            "R5": [[("S5", "08:20"), ("S2", "08:30")]],
+            # Both get on here, and it takes one more change from its end.
+            "R2": [[("S2", "08:35"), ("S4", "08:40")]],
+            "R3": [[("S4", "08:45"), ("S3", "08:50")]],
+        },
+        [_transfer_row(stop, stop, 2, 120) for stop in ("S2", "S4", "S5")],
+    )
+
+    assert _latest_journeys(planner, "09:00:00", most_transfers=2) == [
+        ("08:00", "08:50", ["R1-0", "R2-0", "R3-0"])
+    ]
+
+
+def test_of_equal_departures_the_earlier_arrival_then_fewer_changes_is_the_latest(
+    tmp_path: Path,
+) -> None:
+    lines = {
+        "R1": [[("S1", "08:00"), ("S2", "08:05")]],
+        "R2": [[("S2", "08:10"), ("S3", "08:20")]],
+        "R3": [[("S1", "08:00"), ("S3", "08:30")]],
+    }
+    changes = [_transfer_row("S2", "S2", 2, 120)]
+
+    planner = _write_lines(tmp_path / "faster", lines, changes)
+    assert _latest_journeys(planner, "09:00:00") == [("08:00", "08:20", ["R1-0", "R2-0"])]
+
+    lines["R3"] = [[("S1", "08:00"), ("S3", "08:20")]]
+    planner = _write_lines(tmp_path / "equal", lines, changes)
+    assert _latest_journeys(planner, "09:00:00") == [("08:00", "08:20", ["R3-0"])]
+
+
+def test_latest_journeys_leave_at_most_four_hours_before(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {"R1": [[("S1", "08:00"), ("S3", "11:30")], [("S1", "08:01"), ("S3", "12:01")]]},
+        [],
+    )
+
+    assert _latest_journeys(planner, "12:00:00") == [("08:00", "11:30", ["R1-0"])]
+    assert _latest_journeys(planner, "12:00:01") == []
+    assert _latest_journeys(planner, "12:01:00") == [("08:01", "12:01", ["R1-1"])]
+    # depart_from only makes the window shorter.
+    assert _latest_journeys(planner, "12:00:01", depart_from="07:00:00") == []
+
+
+@pytest.mark.parametrize(
+    ("departures", "searched_from"),
+    [
+        # Two in the last hour are enough, one is not.
+        (("09:20", "09:40"), ["09:00:00"]),
+        (("08:20", "09:40"), ["09:00:00", "08:00:00"]),
+        # Two hours only have to give something.
+        (("07:20", "08:20"), ["09:00:00", "08:00:00"]),
+        (("06:20", "06:40"), ["09:00:00", "08:00:00", "06:00:00"]),
+    ],
+)
+def test_the_window_of_the_latest_journeys_grows_only_when_needed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    departures: tuple[str, str],
+    searched_from: list[str],
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {"R1": [[("S1", time), ("S3", f"{time[:3]}{int(time[3:]) + 5:02d}")] for time in departures]},
+        [],
+    )
+    starts: list[int] = []
+    search = planner._search
+
+    def recorded(departures_from: dict[str, int], *args: object, **options: object) -> object:
+        starts.append(departures_from["S1"])
+        return search(departures_from, *args, **options)
+
+    monkeypatch.setattr(planner, "_search", recorded)
+    found = _latest_journeys(planner, "10:00:00", limit=2)
+
+    assert starts == [parse_gtfs_time(time) for time in searched_from]
+    assert found[0][0] == departures[1]
+
+
+def test_latest_journeys_start_no_earlier_than_the_service_day(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS", {"R1": [[("S1", "00:00"), ("S3", "00:20")]]}, []
+    )
+
+    assert _latest_journeys(planner, "00:20:00") == [("00:00", "00:20", ["R1-0"])]
+    assert _latest_journeys(planner, "00:19:59") == []
+
+
+def test_latest_journeys_can_leave_out_lines(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {"R1": [[("S1", "08:10"), ("S3", "08:20")]], "R2": [[("S1", "08:00"), ("S3", "08:15")]]},
+        [],
+    )
+
+    assert _latest_journeys(planner, "09:00:00", without_route_ids=frozenset({"R1"})) == [
+        ("08:00", "08:15", ["R2-0"])
+    ]
+
+
+def test_direct_journeys_can_be_given_with_the_latest_first(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [
+                *([("S1", f"08:{minute:02d}"), ("S3", f"08:{minute + 1:02d}")] for minute in range(50)),
+                *([("S1", f"09:{minute:02d}"), ("S3", f"09:{minute + 1:02d}")] for minute in range(55)),
+                # As late as the last one, and slower.
+                [("S1", "09:54"), ("S3", "09:56")],
+            ],
+            # Calls at the first side twice: the second time is the later departure.
+            "R2": [[("S1", "09:00"), ("S3", "09:10"), ("S1", "09:57"), ("S3", "09:59")]],
+        },
+        [],
+    )
+
+    journeys = planner.find_direct_journeys_between(
+        origin_stop_ids=("S1",),
+        destination_stop_ids=("S3",),
+        service_date=SERVICE_DATE,
+        departure_after="06:00:00",
+        arrive_by="10:00:00",
+        limit=4,
+        latest_first=True,
+    )
+
+    assert [(journey.departure_time[:5], journey.arrival_time[:5]) for journey in journeys] == [
+        ("09:57", "09:59"),
+        ("09:54", "09:55"),
+        ("09:54", "09:56"),
+        ("09:53", "09:54"),
+    ]
+
+
+def test_other_ways_can_arrive_by_a_time_with_the_latest_departure(tmp_path: Path) -> None:
+    def ways(directory: str, arrive_by: str, departure_after: str = "05:00:00") -> list[str]:
+        planner = _write_lines(
+            tmp_path / directory,
+            {
+                "R1": [[("S1", "08:30"), ("S2", "08:35")]],
+                "R2": [[("S2", "08:40"), ("S3", "08:50")]],
+                "R4": [[("S1", time), ("S4", "08:32")] for time in ("08:05", "08:15", "08:20")],
+                # The last one arrives at 09:00, the one before it reaches the same place sooner.
+                "R5": [[("S4", "08:36"), ("S3", "08:52")], [("S4", "08:37"), ("S3", "09:00")]],
+            },
+            [_transfer_row("S2", "S2", 2, 120), _transfer_row("S4", "S4", 2, 120)],
+        )
+        search = {
+            "origin_stop_ids": ("S1",),
+            "destination_stop_ids": ("S3",),
+            "service_date": SERVICE_DATE,
+            "arrive_by": arrive_by,
+        }
+        [best] = planner.find_latest_journeys_between(**search, limit=1)
+        assert best.departure_time == "08:30:00"
+        return [
+            f"{journey.departure_time[:5]}-{journey.arrival_time[:5]}"
+            for journey in planner.find_other_ways_between(
+                **search, departure_after=departure_after, best=best
+            )
+        ]
+
+    assert ways("in-time", "09:00:00") == ["08:20-08:52"]
+    assert ways("too-late", "08:51:00") == []
+    assert ways("too-early", "09:00:00", "08:21:00") == []
+
+
+def test_other_ways_that_leave_much_earlier_are_left_out(tmp_path: Path) -> None:
+    def departures(other: str) -> list[str]:
+        planner = _write_lines(
+            tmp_path / other.replace(":", ""),
+            {
+                "R1": [[("S1", "08:30"), ("S2", "08:35")]],
+                "R2": [[("S2", "08:40"), ("S3", "08:50")]],
+                "R4": [[("S1", other), ("S4", "08:32")]],
+                "R5": [[("S4", "08:36"), ("S3", "08:45")]],
+            },
+            [_transfer_row("S2", "S2", 2, 120), _transfer_row("S4", "S4", 2, 120)],
+        )
+        search = {
+            "origin_stop_ids": ("S1",),
+            "destination_stop_ids": ("S3",),
+            "service_date": SERVICE_DATE,
+            "arrive_by": "09:00:00",
+        }
+        [best] = planner.find_latest_journeys_between(**search, limit=1)
+        return [
+            journey.departure_time[:5]
+            for journey in planner.find_other_ways_between(
+                **search, departure_after="05:00:00", best=best
+            )
+        ]
+
+    # 15 minutes before 08:30 is the earliest for a journey of 20 minutes.
+    assert departures("08:15") == ["08:15"]
+    assert departures("08:14") == []

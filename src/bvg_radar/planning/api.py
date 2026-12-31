@@ -57,6 +57,7 @@ _DEFAULT_GTFS_DIRECTORY = Path("data/gtfs-static/GTFS")
 _GZIP_MINIMUM_SIZE_BYTES = 1024
 _STOP_NOT_FOUND = "stop_not_found"
 _STOP_NOT_BOARDABLE = "stop_not_boardable"
+_GTFS_TIME_PATTERN = r"^[0-9]{1,3}:[0-5][0-9]:[0-5][0-9]$"
 _LOGGER = logging.getLogger(__name__)
 # A client asks for the alternatives right after the same search without them.
 _KEPT_SEARCHES = 8
@@ -114,7 +115,10 @@ class _StopSearchRequest(BaseModel):
 
 
 class _JourneyRequest(BaseModel):
-    """Each side names exactly one platform stop_id or one station_id."""
+    """Each side names exactly one platform stop_id or one station_id.
+
+    The time is either departure_after or arrival_by.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -128,10 +132,8 @@ class _JourneyRequest(BaseModel):
         pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
         strict=True,
     )
-    departure_after: str = Field(
-        pattern=r"^[0-9]{1,3}:[0-5][0-9]:[0-5][0-9]$",
-        strict=True,
-    )
+    departure_after: str | None = Field(default=None, pattern=_GTFS_TIME_PATTERN, strict=True)
+    arrival_by: str | None = Field(default=None, pattern=_GTFS_TIME_PATTERN, strict=True)
     direct_limit: int = Field(default=5, ge=1, le=20, strict=True)
     include_alternatives: bool = Field(default=False, strict=True)
 
@@ -164,6 +166,12 @@ class _JourneyRequest(BaseModel):
         ):
             if (stop_id is None) == (station_id is None):
                 raise ValueError("give exactly one stop_id or station_id per side")
+        return self
+
+    @model_validator(mode="after")
+    def require_one_time(self) -> _JourneyRequest:
+        if (self.departure_after is None) == (self.arrival_by is None):
+            raise ValueError("give exactly one of departure_after and arrival_by")
         return self
 
 
@@ -460,9 +468,15 @@ def create_planner_app(
             with cache_lock:
                 found = kept_searches.get(search_key)
             if found is None:
-                found = search.departing(
-                    service_date, payload.departure_after, direct_limit=payload.direct_limit
-                )
+                if payload.arrival_by is not None:
+                    found = search.arriving(
+                        service_date, payload.arrival_by, direct_limit=payload.direct_limit
+                    )
+                else:
+                    assert payload.departure_after is not None
+                    found = search.departing(
+                        service_date, payload.departure_after, direct_limit=payload.direct_limit
+                    )
                 with cache_lock:
                     kept_searches[search_key] = found
                     if len(kept_searches) > _KEPT_SEARCHES:

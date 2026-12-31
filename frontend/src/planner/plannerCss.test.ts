@@ -303,6 +303,33 @@ describe('planner.css', () => {
     expect(declarations('.planner-ribbon').getPropertyValue('height')).toBe('1.75rem')
   })
 
+  it('gives the board one column of 720px, and separates its rows with a rule', () => {
+    const [rule] = allRules().filter((one) => one.style.getPropertyValue('max-width') === '720px')
+    expect(rule.selectorText).toBe(".planner-view[data-screen='board'] :is(.planner-column, .planner-footer p)")
+    const row = declarations('.planner-board-row')
+    expect(row.getPropertyValue('border-top')).toBe('1px solid var(--rule)')
+    expect(row.getPropertyValue('box-shadow')).toBe('')
+    expect(row.getPropertyValue('border-radius')).toBe('')
+  })
+
+  // At 320px a long headsign wraps.
+  it('cuts nothing on the board and keeps each time whole', () => {
+    expect(declarations('.planner-board-row').getPropertyValue('grid-template-columns')).toBe('fit-content(6rem) minmax(0, 1fr) auto')
+    expect(declarations('.planner-board-to').getPropertyValue('overflow-wrap')).toBe('anywhere')
+    expect(declarations('.planner-board-title').getPropertyValue('overflow-wrap')).toBe('anywhere')
+    expect(declarations('.planner-board-next').getPropertyValue('white-space')).toBe('nowrap')
+    expect(declarations('.planner-board-later > span').getPropertyValue('white-space')).toBe('nowrap')
+    expect(css).not.toMatch(/\.planner-board[^{]*\{[^}]*(ellipsis|overflow: hidden)/)
+    // Fixed-width digits come from the page.
+    expect(readFileSync(resolve(process.cwd(), 'src', 'index.css'), 'utf8')).toContain('font-variant-numeric: tabular-nums')
+  })
+
+  it('keeps the hidden texts of the board in their place, and shows the focus of a row', () => {
+    expect(declarations('.planner-board').getPropertyValue('position')).toBe('relative')
+    expect(declarations('.planner-board-row').getPropertyValue('position')).toBe('relative')
+    expect(css).toMatch(/\.planner :is\([^)]*\.planner-board-row[^)]*\):focus-visible/)
+  })
+
   // Otherwise the hidden text is placed against the page, far from its card.
   it('keeps the hidden weekdays inside their saved journey', () => {
     expect(declarations('.planner-favorite').getPropertyValue('position')).toBe('relative')

@@ -92,6 +92,18 @@ export const pt: Record<MessageKey, string> = {
   noneWithoutBus: 'Nenhuma viagem sem ônibus.',
   allowBus: 'Permitir ônibus',
 
+  // Departures of a stop
+  departuresOf: 'Partidas de uma parada',
+  searchFromHere: 'Buscar viagem daqui',
+  all: 'Todos',
+  showAll: 'Mostrar todas',
+  leavesInShort: 'em {minutes} min',
+  leavesNowShort: 'agora',
+  nextDepartureAt: 'A próxima partida é às {time}.',
+  noDepartures: 'Nenhuma partida encontrada.',
+  boardStationGone: 'Esta estação não está mais na tabela de horários.',
+  boardNotice: 'Horários programados. Não mostramos atrasos nem cancelamentos.',
+
   // Journey detail
   platform: 'Plataforma {platform}',
   platformStop: 'Plataforma {platform}',

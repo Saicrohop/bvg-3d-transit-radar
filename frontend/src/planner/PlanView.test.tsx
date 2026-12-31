@@ -997,7 +997,7 @@ describe('PlanView: home and results', () => {
     setup({ locale })
     expect(screen.getByRole('heading', { level: 2, name: where })).toBeTruthy()
     expect(when().textContent).toBe(leaveNow)
-    screen.getAllByRole('combobox').forEach((input, index) => {
+    screen.getAllByRole('combobox').slice(0, 2).forEach((input, index) => {
       fireEvent.click(input)
       fireEvent.change(input, { target: { value: [NOLLENDORF, ALEX][index].name } })
       fireEvent.keyDown(input, { key: 'Enter' })
@@ -3519,5 +3519,261 @@ describe('PlanView: arriving and options', () => {
     await search()
 
     expect(client.planStationJourneys.mock.lastCall![0]).toMatchObject({ service_date: '2026-11-03', departure_after: '08:00:00' })
+  })
+})
+
+describe('PlanView: the departures of a stop', () => {
+  const BOARD_NOTICE = 'Scheduled times. Delays and cancellations are not shown.'
+  const work = {
+    id: 1,
+    name: 'Work',
+    origin: { stationId: NOLLENDORF.station_id, name: NOLLENDORF.name },
+    destination: { stationId: ALEX.station_id, name: ALEX.name },
+    lines: [{ agencyId: '796', mode: 'u_bahn', shortName: 'U2', directionId: 1, headsign: null }],
+    time: '08:02',
+    days: [1, 2, 3, 4, 5],
+  }
+  const save = (stations: string[], journeys: object[] = []) => items.set('berlin-pulse-favorites', JSON.stringify({
+    version: 1, nextId: 2, stations, journeys,
+  }))
+  const section = () => screen.getByRole('region', { name: 'Departures from a stop' })
+  const field = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'Departures from a stop' })
+  const shortcuts = () => within(section()).queryAllByRole('button').map((one) => one.textContent)
+  const boardTitle = () => document.querySelector('.planner-board-title')
+  const value = (name: 'From' | 'To') => screen.getByRole<HTMLInputElement>('combobox', { name }).value
+
+  async function openBoard(chosen = ALEX) {
+    fireEvent.click(field())
+    fireEvent.change(field(), { target: { value: chosen.name } })
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    await settle()
+  }
+
+  it('has its section between the search and the saved journeys', () => {
+    save([], [work])
+    setup()
+
+    expect(screen.getAllByRole('heading', { level: 2 }).map((one) => one.textContent))
+      .toEqual(['Where to?', 'Departures from a stop', 'Your journeys'])
+    expect(section().compareDocumentPosition(find()) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    expect(shortcuts()).toEqual([])
+  })
+
+  it.each([
+    ['de', 'Abfahrten an einer Haltestelle', 'Fahrt ab hier suchen', 'Fahrplanzeiten. Verspätungen und Ausfälle werden nicht angezeigt.'],
+    ['pt', 'Partidas de uma parada', 'Buscar viagem daqui', 'Horários programados. Não mostramos atrasos nem cancelamentos.'],
+  ] as const)('speaks %s', async (locale, heading, fromHere, notice) => {
+    save([ALEX.station_id])
+    setup({ locale })
+    expect(screen.getByRole('heading', { level: 2, name: heading })).toBeTruthy()
+    click('Alexanderplatz')
+    await settle()
+    expect(button(fromHere)).toBeTruthy()
+    expect(screen.getByText(notice)).toBeTruthy()
+  })
+
+  it('opens the board of a chosen station in place of the home page, with the focus on its title', async () => {
+    save([], [work])
+    const { client } = setup()
+    document.querySelector('.planner-scroll')!.scrollTop = 300
+    await openBoard()
+
+    expect(screenName()).toBe('board')
+    expect(boardTitle()?.textContent).toBe('Alexanderplatz')
+    expect(document.activeElement).toBe(boardTitle())
+    expect(document.querySelector('.planner-scroll')!.scrollTop).toBe(0)
+    expect(client.getDepartures).toHaveBeenCalledExactlyOnceWith(
+      { station_id: ALEX.station_id, service_date: '2026-11-03', departure_after: '08:00:00' }, expect.any(AbortSignal),
+    )
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(document.querySelector<HTMLElement>('.planner-form')!.hidden).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Find journeys' })).toBeNull()
+    expect(screen.queryByText('Your journeys')).toBeNull()
+  })
+
+  it('offers the starred stations that still exist, in the order they were starred', async () => {
+    save([ZOO.station_id, 'de:gone', ALEX.station_id])
+    const { client } = setup()
+    expect(shortcuts()).toEqual(['Zoologischer Garten', 'Alexanderplatz'])
+
+    click('Zoologischer Garten')
+    await settle()
+
+    expect(document.activeElement).toBe(boardTitle())
+    expect(client.getDepartures.mock.calls[0][0].station_id).toBe(ZOO.station_id)
+  })
+
+  it('shows the field as the form does while there is no list, or when it failed', () => {
+    save([ALEX.station_id])
+    const { update } = setup({ stations: { list: null } })
+    const says = () => within(section()).getByRole('status').textContent
+    fireEvent.click(field())
+    expect(says()).toBe('Loading stations…')
+    expect(shortcuts()).toEqual([])
+
+    update({ list: null, error: 'stationsUnavailable' })
+    expect(says()).toBe('The station list is not available right now.')
+  })
+
+  it('has its own notice in the footer, in sight with the date of the timetable', async () => {
+    const answer = deferred<typeof boardFixture>()
+    const { client } = setup()
+    client.getDepartures.mockReturnValueOnce(answer.promise)
+    expectNotice()
+    await openBoard()
+
+    const footer = document.querySelector('.planner-footer')!
+    expect([...footer.children].map((one) => one.textContent)).toEqual([BOARD_NOTICE, SCHEDULE_DATE])
+    await act(async () => answer.reject(new PlannerApiError('request_failed', 'no', 404)))
+    expect(screen.getByRole('alert').textContent).toBe(FAILED)
+    expect(footer.textContent).toContain(BOARD_NOTICE)
+
+    click('Home')
+    expectNotice()
+    expect(screen.queryByText(BOARD_NOTICE)).toBeNull()
+  })
+
+  it('goes home with the focus on the title there, and stops asking', async () => {
+    const { client } = setup()
+    client.getDepartures.mockReturnValueOnce(new Promise(() => {}))
+    await openBoard()
+
+    click('Home')
+
+    expect(screenName()).toBe('home')
+    expect(document.activeElement?.textContent).toBe('Where to?')
+    expect(client.getDepartures.mock.calls[0][1]?.aborted).toBe(true)
+    await wait(3_600_000)
+    expect(client.getDepartures).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['keeps "To"', [NOLLENDORF, ZOO], 'Zoologischer Garten'],
+    ['empties "To" when it is the same station', [NOLLENDORF, ALEX], ''],
+    ['leaves an empty "To" empty', [], ''],
+  ])('finds a journey from here: %s', async (_, [origin, destination], to) => {
+    const { client } = setup()
+    if (origin) chooseRoute(origin, destination)
+    toggle('Fewer changes')
+    arriveBy('09:30')
+    await openBoard()
+
+    click('Find a journey from here')
+
+    expect(screenName()).toBe('home')
+    expect([value('From'), value('To')]).toEqual(['Alexanderplatz', to])
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'To' }))
+    // Its own time and options stay, and nothing is searched for yet.
+    expect(when().textContent).toBe('Arrive by today, 09:30')
+    expect(isOn('Fewer changes')).toBe(true)
+    await wait(1_000)
+    expect(client.planStationJourneys).not.toHaveBeenCalled()
+  })
+
+  it('starts with "Now" each time, and leaves the time of the form alone', async () => {
+    save([ALEX.station_id])
+    const { client } = setup()
+    click('Alexanderplatz')
+    await settle()
+    fireEvent.click(when())
+    click('Other time')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Hour' }), { target: { value: '17' } })
+    await wait(500)
+    expect(client.getDepartures.mock.lastCall![0].departure_after).toBe('17:00:00')
+
+    click('Home')
+    expect(when().textContent).toBe('Leave now')
+    chooseOtherTime()
+    click('Alexanderplatz')
+    await settle()
+
+    expect(when().textContent).toBe('Leave now')
+    expect(client.getDepartures.mock.lastCall![0].departure_after).toBe('08:00:00')
+  })
+
+  it('asks for no saved journeys while it is open, and stores nothing', async () => {
+    save([ALEX.station_id], [work])
+    const { client, automatic } = setup()
+    await settle()
+    const asked = automatic.mock.calls.length
+    const href = location.href
+    setItem.mockClear()
+
+    click('Alexanderplatz')
+    await wait(1_800_000)
+    click('Find a journey from here')
+
+    expect(automatic.mock.calls.length).toBe(asked)
+    expect(client.planStationJourneys).not.toHaveBeenCalled()
+    expect(setItem).not.toHaveBeenCalled()
+    expect(location.href).toBe(href)
+  })
+
+  it('is as it was after a visit to the radar', async () => {
+    const { client, update } = setup()
+    client.getDepartures.mockResolvedValue({ ...boardFixture, rows: [
+      ...['08:30', '08:31'].map((time, index) => ({
+        ...boardFixture.rows[0],
+        route_mode: index === 0 ? 'bus' as const : 'tram' as const,
+        departures: [{ service_date: '2026-11-03', departure_time: `${time}:00`, trip_id: time }],
+      })),
+    ] })
+    await openBoard()
+    click('Bus')
+    const rows = document.querySelector('.planner-board-rows')
+
+    update({}, false)
+    await wait(60_000)
+    update({}, true)
+    await settle()
+
+    expect(screenName()).toBe('board')
+    expect(document.querySelector('.planner-board-rows')).toBe(rows)
+    expect(button('Bus').getAttribute('aria-pressed')).toBe('true')
+    expect(client.getDepartures).toHaveBeenCalledOnce()
+  })
+
+  it('does nothing with Escape', async () => {
+    const { client } = setup()
+    await openBoard()
+
+    for (const target of [boardTitle()!, button('Home'), when()]) fireEvent.keyDown(target, { key: 'Escape' })
+
+    expect(screenName()).toBe('board')
+    expect(document.activeElement).toBe(boardTitle())
+    expect(client.getDepartures).toHaveBeenCalledOnce()
+  })
+
+  it('stars its station, and says when that could not be saved until the board is left', async () => {
+    setup()
+    await openBoard()
+    const star = button('Show Alexanderplatz first in the list')
+    setItem.mockImplementationOnce(() => {
+      throw new Error('blocked')
+    })
+    fireEvent.click(star)
+    expect(screen.getByRole('alert').textContent).toBe('This could not be saved on this device.')
+    click('Home')
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await openBoard()
+    click('Show Alexanderplatz first in the list')
+    click('Home')
+    expect(shortcuts()).toEqual(['Alexanderplatz'])
+  })
+
+  it('says that its station is gone after the list was loaded again for it, and leaves the way home', async () => {
+    const { client, reload, update } = setup()
+    client.getDepartures.mockRejectedValue(new PlannerApiError('stop_not_found', 'no', 404))
+    await openBoard()
+    expect(reload).toHaveBeenCalledOnce()
+    expect(screen.getByRole('alert').textContent).toBe(FAILED)
+
+    update({ list: { ...stationList({ schedule_hash: 'ffffffff' }), stations: [NOLLENDORF, ZOO] } })
+    expect(screen.getByRole('alert').textContent).toBe('This station is no longer in the schedule.')
+
+    click('Home')
+    expect(screenName()).toBe('home')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

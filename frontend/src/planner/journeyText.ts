@@ -1,10 +1,10 @@
-// Translated wording for journey cards and the stop timeline (no React).
+// Translated wording for journey cards, the stop timeline and the departure board (no React).
 import { countText, dateLocale, type Locale, type MessageKey, type Translator } from '../i18n'
 import { addDays, berlinNow, departureCountdown, gtfsTimeToEpochMs, type Countdown } from './berlinTime'
 import { displayedMinutes, formatGtfsTime, timesOf, timelineOf, type JourneyItem } from './journeyFormat'
 import { shortStopName } from './stopName'
 import type { TripStep } from './tripStep'
-import type { AfterMissedConnection, ScheduledTransfer, TransitMode } from './types'
+import type { AfterMissedConnection, BoardRow, ScheduledTransfer, TransitMode } from './types'
 
 const MODE_LABEL_KEYS: Record<TransitMode, MessageKey> = {
   u_bahn: 'mode_u_bahn',
@@ -163,6 +163,48 @@ export function tripDay(time: string, serviceDate: string, now: Date, t: Transla
   const today = berlinNow(now).serviceDate
   const day = date === today ? t('today') : date === addDays(today, 1) ? t('tomorrow') : shortDate(date, locale)
   return { day, clock }
+}
+
+/**
+ * What a row of the departure board says. `stop` is where it leaves, when that is not the main
+ * stop of the station.
+ */
+export function boardRowText(row: BoardRow, stop: string | null, now: Date, t: Translator, locale: Locale) {
+  /** The day that was named last: it holds for the times after it. */
+  let named = berlinNow(now).serviceDate
+  const departures = row.departures.map(({ service_date, departure_time }) => {
+    const countdown = departureCountdown(now, service_date, departure_time)
+    if (countdown.kind === 'minutes') return { countdown, day: null, time: t('leavesInShort', { minutes: countdown.minutes }) }
+    if (countdown.kind === 'now') return { countdown, day: null, time: t('leavesNowShort') }
+    const { date } = clockOf(departure_time, service_date)
+    const { day, clock } = tripDay(departure_time, service_date, now, t, locale)
+    const isNamed = date === named
+    named = date
+    return { countdown, day: isNamed ? null : day, time: clock }
+  })
+  const [next, ...others] = departures
+  const later = others.map(({ day, time }) => (day ? `${day}, ${time}` : time))
+  const line = lineLabel(row.route_short_name, row.route_mode, t)
+  const headsign = row.headsign && shortStopName(row.headsign)
+  const departed = next.countdown.kind === 'departed' ? t('departed') : null
+  const place = [platformLabel(row.platform_code, row.route_mode, t), stop && t('leavesFrom', { stop })]
+  const counts = next.countdown.kind === 'minutes' || next.countdown.kind === 'now'
+  return {
+    line,
+    headsign,
+    /** The next departure; its day only when it is not today. */
+    next: next.time,
+    day: next.day,
+    /** The ones after it, each with its day when that is another one. */
+    later,
+    facts: [...place, departed].filter(Boolean).join(', '),
+    /** All of it in one spoken sentence. */
+    label: [
+      line, headsign, ...place,
+      ...(counts ? [countdownLabel(next.countdown, t, locale)] : [next.day, next.time, departed]),
+      ...later,
+    ].filter(Boolean).join(', '),
+  }
 }
 
 /** How a line is spoken of: as a line, a bus or a train, or without a short name by its mode. */

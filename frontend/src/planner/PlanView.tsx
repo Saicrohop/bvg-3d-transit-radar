@@ -31,6 +31,8 @@ import { useFavorites } from '../favorites/useFavorites'
 import { useNextDepartures } from '../favorites/useNextDepartures'
 import { dateLocale, useI18n, type Locale } from '../i18n'
 import { Icon } from '../ui/Icon'
+import { DepartureBoard } from './DepartureBoard'
+import { DepartureStart } from './DepartureStart'
 import { JourneyActions } from './JourneyActions'
 import { JourneyDetail } from './JourneyDetail'
 import {
@@ -76,7 +78,8 @@ function formatDay(instant: Date, locale: Locale, timeZone: string): string {
 /**
  * The planner: a calm home, from the first search on the results beside a map, and a trip that
  * takes their place. All share one form and one place for the map, which are therefore never
- * mounted anew; only in one column a trip has no map.
+ * mounted anew; only in one column a trip has no map. The departures of a stop take the place of
+ * the home page, and have none either.
  */
 export function PlanView({ client, stations, active, onTripChange, ref }: {
   client: PlanClient
@@ -97,7 +100,9 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     () => new Set(currentStationIds(favorites.stations, listed)), [favorites.stations, listed],
   )
   const [starFailures, setStarFailures] = useState(0)
-  const [screen, setScreen] = useState<'home' | 'results'>('home')
+  const [screen, setScreen] = useState<'home' | 'results' | 'board'>('home')
+  /** The station whose departures were opened last. */
+  const [boardStation, setBoardStation] = useState<Station | null>(null)
   const [query, setQuery] = useState<SearchQuery>({ departure: { kind: 'now' }, options: NO_OPTIONS })
   /** On the results the form is one line until the person opens it. */
   const [editing, setEditing] = useState(false)
@@ -283,6 +288,35 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     titleRef.current?.focus()
   }
 
+  const openBoard = (station: Station) => {
+    // What could not be saved was said on the other screen, and would be announced again on this one.
+    setStarFailures(0)
+    // The board itself takes the focus, without scrolling.
+    flushSync(() => {
+      setBoardStation(station)
+      setScreen('board')
+    })
+    if (panelRef.current) panelRef.current.scrollTop = 0
+  }
+
+  const leaveBoard = () => {
+    setStarFailures(0)
+    goHome()
+  }
+
+  /** From the board back to the form, which only lacks where to go; its time and options are its own. */
+  const searchFrom = (station: Station) => {
+    setStarFailures(0)
+    flushSync(() => {
+      onChange({
+        origin: station,
+        ...(query.destination?.station_id === station.station_id && { destination: undefined }),
+      })
+      setScreen('home')
+    })
+    formRef.current?.querySelectorAll('input')[1]?.focus()
+  }
+
   // A reloaded schedule may no longer cover the chosen day.
   const chosenDay = query.departure.kind === 'now' ? null : query.departure.serviceDate
   const dayDropped = chosenDay !== null && coverage !== null && (chosenDay < coverage.min || chosenDay > coverage.max)
@@ -408,7 +442,22 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
         {/* Kept during a trip, so that the results are the same after it. */}
         <div ref={panelRef} className="planner-scroll" hidden={trip !== null}>
           <div className="planner-column">
-            {screen === 'home' ? (
+            {screen === 'board' ? boardStation && (
+              <DepartureBoard
+                client={client}
+                station={boardStation}
+                stations={stations}
+                starred={starred}
+                starFailures={starFailures}
+                onToggleStar={toggleStar}
+                coverage={coverage}
+                coverageEnd={coverageEnd}
+                active={active}
+                now={now}
+                onHome={leaveBoard}
+                onSearchFrom={searchFrom}
+              />
+            ) : screen === 'home' ? (
               <h2 ref={titleRef} className="planner-title" tabIndex={-1}>{t('whereTo')}</h2>
             ) : line ? (
               <SearchLine ref={lineRef} query={line} stations={listed} now={now} onHome={goHome} onEdit={editSearch} />
@@ -434,7 +483,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
             <SearchForm
               ref={formRef}
               id={formId}
-              hidden={line !== null}
+              hidden={line !== null || screen === 'board'}
               submitButton={screen === 'home'}
               stations={stations}
               starred={starred}
@@ -451,6 +500,16 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
               canSearch={searchable(query)}
             />
 
+            {screen === 'home' && (
+              <DepartureStart
+                stations={listed}
+                failed={stations.error !== null}
+                starred={starred}
+                onToggleStar={toggleStar}
+                onOpen={openBoard}
+              />
+            )}
+
             {screen === 'home' ? (
               <FavoriteList
                 journeys={favorites.journeys}
@@ -461,7 +520,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
                 onReplace={(journey) => store((current) => replaceJourney(current, journey))}
                 onRemove={removeFavorite}
               />
-            ) : (
+            ) : screen === 'results' && (
               <SearchOutcome
                 ref={outcomeRef}
                 returning={returning}
@@ -525,7 +584,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
 
       {/* Outside of all that scrolls: always visible, and never over an open list. */}
       <footer className="planner-footer" hidden={trip !== null}>
-        <p>{t('scheduleNotice')}</p>
+        <p>{t(screen === 'board' ? 'boardNotice' : 'scheduleNotice')}</p>
         {snapshot && <p>{t('snapshotLine', { date: scheduleDate ?? '' })}</p>}
       </footer>
     </section>

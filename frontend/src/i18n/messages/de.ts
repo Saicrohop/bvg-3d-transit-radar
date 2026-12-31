@@ -92,6 +92,18 @@ export const de: Record<MessageKey, string> = {
   noneWithoutBus: 'Keine Fahrt ohne Bus.',
   allowBus: 'Bus erlauben',
 
+  // Departures of a stop
+  departuresOf: 'Abfahrten an einer Haltestelle',
+  searchFromHere: 'Fahrt ab hier suchen',
+  all: 'Alle',
+  showAll: 'Alle anzeigen',
+  leavesInShort: 'in {minutes} min',
+  leavesNowShort: 'jetzt',
+  nextDepartureAt: 'Die nächste Abfahrt ist um {time}.',
+  noDepartures: 'Keine Abfahrten gefunden.',
+  boardStationGone: 'Diese Haltestelle ist nicht mehr im Fahrplan.',
+  boardNotice: 'Fahrplanzeiten. Verspätungen und Ausfälle werden nicht angezeigt.',
+
   // Journey detail
   platform: 'Gleis {platform}',
   platformStop: 'Steig {platform}',

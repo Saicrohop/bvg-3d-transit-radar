@@ -46,7 +46,7 @@ import App from '../App'
 import { I18nProvider, type Locale } from '../i18n'
 import { MapLibreLite } from '../map/MapLibreLite'
 import { RadarMap } from '../map/RadarMap'
-import { locatedJourneyFixture, twoLegSuggestionFixture } from '../planner/testFixtures'
+import { boardFixture, boardRowFixture, locatedJourneyFixture, twoLegSuggestionFixture } from '../planner/testFixtures'
 import type { Station } from '../planner/types'
 import { createEstimatedVehiclePosition } from '../test/estimatedVehiclePositionFixture'
 import { MapErrorBoundary } from './LazyRadarMap'
@@ -113,6 +113,19 @@ const punctuality = {
   most_punctual: [rankEntry({})],
   least_punctual: [rankEntry({ route_id: '17515_700', route_short_name: null, vehicle_category: 'bus', mean_delay_seconds: 90 })],
   totals: { routes: 2, route_categories: 2, samples: 2400, on_time: 2000, late: 400 },
+}
+
+/** Two modes, more than 12 rows, and a line without a name, headsign or platform. */
+const departures = {
+  ...boardFixture,
+  within_the_hour: false,
+  rows: [
+    ...Array.from({ length: 13 }, (_, index) => ({
+      ...boardRowFixture, stop_id: `de:nollen:${index}`,
+      departures: ['11:12:00', '11:40:00', '28:10:00'].map((departure_time) => ({ ...boardRowFixture.departures[0], departure_time })),
+    })),
+    { ...boardRowFixture, route_short_name: null, route_mode: 'bus', route_color: null, headsign: null, platform_code: null },
+  ],
 }
 
 const vehicles = [
@@ -185,6 +198,7 @@ beforeEach(() => {
     ok: true,
     json: async () => {
       if (url.endsWith('/api/planner/stations')) return { snapshot: locatedJourneyFixture.snapshot, stations }
+      if (url.endsWith('/api/planner/departures')) return departures
       if (url.endsWith('/api/planner/journeys')) return { ...locatedJourneyFixture, transfer_suggestion: twoLegSuggestionFixture }
       return punctuality
     },
@@ -265,6 +279,22 @@ describe.each(LOCALES)('the whole site in %s', locale => {
     }
     // To board, on the way, at the change and at the end.
     expect(new Set(titles).size).toBe(4)
+  })
+
+  it('speaks plainly on the board of a stop', async () => {
+    await renderSite(locale)
+    const input = screen.getAllByRole('combobox')[2]
+    fireEvent.click(input)
+    fireEvent.change(input, { target: { value: 'Nollendorfplatz' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    // While it waits, and then with its rows.
+    expectPlainLanguage(locale)
+    await waitFor(() => expect(document.querySelectorAll('.planner-board-row')).toHaveLength(12))
+    expectPlainLanguage(locale)
+    fireEvent.click(screen.getByRole('button', { name: { en: 'Show all', de: 'Alle anzeigen', pt: 'Mostrar todas' }[locale] }))
+    fireEvent.click(document.querySelector('.planner-when')!)
+    expect(document.querySelectorAll('.planner-board-row')).toHaveLength(14)
+    expectPlainLanguage(locale)
   })
 
   it.each(RADAR_STATES)('speaks plainly in the radar: $name', async ({ feed, selectTrip, says }) => {

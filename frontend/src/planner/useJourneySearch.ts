@@ -45,7 +45,7 @@ export type PlanClient = Pick<PlannerClient, 'planStationJourneys' | 'planAltern
 
 const DIRECT_LIMIT = 5
 /** After this long the search says that it may take a while and offers to cancel. */
-const SLOW_SEARCH_MS = 5_000
+export const SLOW_SEARCH_MS = 5_000
 
 function errorCode(error: unknown): string | null {
   return error instanceof PlannerApiError ? error.code : null

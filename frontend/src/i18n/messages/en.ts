@@ -91,6 +91,18 @@ export const en = {
   noneWithoutBus: 'No journey without buses.',
   allowBus: 'Allow buses',
 
+  // Departures of a stop
+  departuresOf: 'Departures from a stop',
+  searchFromHere: 'Find a journey from here',
+  all: 'All',
+  showAll: 'Show all',
+  leavesInShort: 'in {minutes} min',
+  leavesNowShort: 'now',
+  nextDepartureAt: 'The next departure is at {time}.',
+  noDepartures: 'No departures found.',
+  boardStationGone: 'This station is no longer in the schedule.',
+  boardNotice: 'Scheduled times. Delays and cancellations are not shown.',
+
   // Journey detail
   platform: 'Platform {platform}',
   platformStop: 'Platform {platform}',

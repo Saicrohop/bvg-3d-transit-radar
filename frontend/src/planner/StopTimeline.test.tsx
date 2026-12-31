@@ -158,6 +158,24 @@ describe('StopTimeline', () => {
     expect(stops()[0]).toContain('00:40 Nollendorfplatz')
   })
 
+  it('names the day of the times on the day before the searched one', () => {
+    const [first] = transferWithPathFixture.transfers
+    renderTimeline({
+      ...withTransfer({
+        if_missed: {
+          service_date: '2026-11-03', departure_time: '23:59:00', arrival_time: '24:25:00',
+          from_stop_id: first.to_stop_id, from_stop_name: first.to_stop_name, from_platform_code: null,
+          lines: [{ route_short_name: 'S2', route_mode: 's_bahn', route_color: null }],
+        },
+      }),
+      searchedServiceDate: '2026-11-04',
+    })
+
+    expect(stops()[0]).toContain('23:52 (Tue 3 Nov) Nollendorfplatz')
+    expect(stops()[5]).toContain('00:04 Potsdamer Platz')
+    expect(screen.getByText('If you miss the S1: S2 at 23:59 (Tue 3 Nov), arrives 00:25')).toBeTruthy()
+  })
+
   it('names the mode of a line without a short name, with the German platform word', () => {
     renderTimeline(
       { kind: 'direct', journey: { ...directJourneyFixture.direct_journeys[0], route_short_name: null, route_mode: 'bus' } },

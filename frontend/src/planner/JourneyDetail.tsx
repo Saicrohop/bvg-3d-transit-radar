@@ -22,7 +22,7 @@ export function JourneyDetail({ item, next = null, lastInTime = null, alternativ
   startRef?: Ref<HTMLButtonElement>
   actions?: ReactNode
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   return (
     <>
       {/* First: below the stops of a long journey it would be out of sight. */}
@@ -33,7 +33,7 @@ export function JourneyDetail({ item, next = null, lastInTime = null, alternativ
         </button>
       )}
       <StopTimeline item={withMissedConnections(item, alternatives)} />
-      {next ? <p className="planner-missed">{missedText(item, next, t)}</p>
+      {next ? <p className="planner-missed">{missedText(item, next, t, locale)}</p>
         : lastInTime && <p className="planner-missed">{t('lastInTime', { time: lastInTime })}</p>}
       {actions}
     </>

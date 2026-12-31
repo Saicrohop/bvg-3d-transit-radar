@@ -417,6 +417,35 @@ describe('useNextDepartures', () => {
     expect(shown()).toEqual([[1, '08:26:00']])
   })
 
+  it.each<[string, Partial<Props>]>([
+    ['another station of the saved journey', { journeys: [journey(1, 'de:a', 'de:f')] }],
+    ['its deletion', { journeys: [FIVE[1]] }],
+  ])('only pauses after a slow request behind one that was stopped by %s', async (_, change) => {
+    const plan = vi.fn<Plan>(never)
+    const { update, tick } = await setup({ journeys: [FIVE[0]] }, plan)
+    await update(change)
+    await wait(5_000)
+    expect(plan.mock.calls.map(([, signal]) => signal?.aborted)).toEqual([true, true])
+
+    await tick(new Date(Date.now() + 5 * 60_000 - 1))
+    expect(plan).toHaveBeenCalledTimes(2)
+    await tick(new Date(Date.now() + 1))
+
+    expect(plan).toHaveBeenCalledTimes(3)
+  })
+
+  it('gives up for good after a slow request when an edited journey stopped none', async () => {
+    const plan = vi.fn<Plan>().mockResolvedValueOnce(answer('08:06:00')).mockImplementation(never)
+    const { update, tick } = await setup({ journeys: [FIVE[0]] }, plan)
+    await update({ journeys: [journey(1, 'de:a', 'de:f')] })
+    await wait(5_000)
+    expect(plan.mock.calls[1][1]?.aborted).toBe(true)
+
+    await tick(at('08:30:00'))
+
+    expect(plan).toHaveBeenCalledTimes(2)
+  })
+
   it('gives up for good after a slow request when the change of the options stopped none', async () => {
     const plan = vi.fn<Plan>().mockResolvedValueOnce(answer('08:06:00')).mockImplementation(never)
     const { update, tick } = await setup({ journeys: [FIVE[0]] }, plan)

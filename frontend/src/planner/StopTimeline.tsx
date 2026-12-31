@@ -1,8 +1,8 @@
 import type { CSSProperties, ReactNode } from 'react'
 
 import { countText, useI18n } from '../i18n'
-import { dayContextOf, formatGtfsTime, timelineOf, type JourneyItem, type TimelineStop } from './journeyFormat'
-import { lineLabel, missedConnectionText, platformLabel, transferLines } from './journeyText'
+import { dayContextOf, timelineOf, type JourneyItem, type TimelineStop } from './journeyFormat'
+import { lineLabel, missedConnectionText, platformLabel, resultTime, transferLines } from './journeyText'
 import { LineChip } from './LineChip'
 import { lineColor, lineOutline } from './modes'
 import './planner.css'
@@ -18,7 +18,7 @@ export function StopTimeline({ item }: { item: JourneyItem }) {
       {legs.map((leg, legIndex) => {
         const transfer = legIndex > 0 ? transfers[legIndex - 1] : undefined
         const line = lineLabel(leg.lineName, leg.mode, t)
-        const missed = transfer && missedConnectionText(transfer, line, day.searchedServiceDate ?? day.serviceDate, t)
+        const missed = transfer && missedConnectionText(transfer, line, day.searchedServiceDate ?? day.serviceDate, t, locale)
         const arrival = legs[legIndex - 1]?.stops.at(-1)?.time ?? ''
         const rail = lineColor(leg.mode, leg.lineName, leg.color)
         const row = (stop: TimelineStop, below?: ReactNode) => {
@@ -26,7 +26,7 @@ export function StopTimeline({ item }: { item: JourneyItem }) {
           return (
             <li key={stop.key} className="planner-stop">
               <span className="planner-stop-time">
-                {formatGtfsTime(stop.time, day.serviceDate, day.searchedServiceDate)}
+                {resultTime(stop.time, day.serviceDate, day.searchedServiceDate, locale)}
               </span>
               {' '}
               <span className="planner-stop-dot" aria-hidden="true" />

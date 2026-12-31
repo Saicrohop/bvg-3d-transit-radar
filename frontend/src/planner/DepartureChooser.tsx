@@ -48,7 +48,6 @@ export function DepartureChooser({ coverage, arrival = false, value, onChange, n
 }) {
   const { t, locale } = useI18n()
   const id = useId()
-  const buttonId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const choiceRef = useRef<HTMLDivElement>(null)
@@ -149,7 +148,6 @@ export function DepartureChooser({ coverage, arrival = false, value, onChange, n
       <button
         ref={buttonRef}
         type="button"
-        id={buttonId}
         className="planner-choice planner-when"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
@@ -162,7 +160,7 @@ export function DepartureChooser({ coverage, arrival = false, value, onChange, n
       </button>
       {open && (
         <div ref={choiceRef} id={id} className="planner-when-choice">
-          <div className="planner-kinds" role="group" aria-labelledby={buttonId}>
+          <div className="planner-kinds" role="group" aria-label={t('time')}>
             {(arrival ? WITH_ARRIVAL : KINDS).map(([kind, label]) => (
               <button
                 key={kind}

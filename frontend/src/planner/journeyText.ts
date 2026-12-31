@@ -75,7 +75,7 @@ function journeyFacts(item: JourneyItem, t: Translator, locale: Locale): string 
 export function cardText(item: JourneyItem, stop: string | null, now: Date, t: Translator, locale: Locale) {
   const { service_date, departure_time, arrival_time } = timesOf(item)
   const countdown = departureCountdown(now, service_date, departure_time)
-  const time = (value: string) => formatGtfsTime(value, service_date, item.searchedServiceDate)
+  const time = (value: string) => resultTime(value, service_date, item.searchedServiceDate, locale)
   const times = `${time(departure_time)} – ${time(arrival_time)}`
   const facts = journeyFacts(item, t, locale)
   const stopText = stop && t('leavesFrom', { stop })
@@ -93,22 +93,22 @@ export function cardText(item: JourneyItem, stop: string | null, now: Date, t: T
 }
 
 /** "If you miss it: U2 + S2 at 20:02, arrives 20:15 (5 min later)", in scheduled times. */
-export function missedText(item: JourneyItem, next: JourneyItem, t: Translator): string {
+export function missedText(item: JourneyItem, next: JourneyItem, t: Translator, locale: Locale): string {
   const { service_date, departure_time, arrival_time } = timesOf(next)
   const minuteOfArrival = (one: JourneyItem) =>
     Math.floor(gtfsTimeToEpochMs(timesOf(one).service_date, timesOf(one).arrival_time) / 60_000)
   const minutes = minuteOfArrival(next) - minuteOfArrival(item)
   return t(minutes > 0 ? 'ifMissedLater' : 'ifMissed', {
     lines: timelineOf(next).legs.map((leg) => lineLabel(leg.lineName, leg.mode, t)).join(' + '),
-    departure: formatGtfsTime(departure_time, service_date, next.searchedServiceDate),
-    arrival: formatGtfsTime(arrival_time, service_date, next.searchedServiceDate),
+    departure: resultTime(departure_time, service_date, next.searchedServiceDate, locale),
+    arrival: resultTime(arrival_time, service_date, next.searchedServiceDate, locale),
     minutes,
   })
 }
 
 /** "If you miss the S25: S2 at 20:14, arrives 20:15 · from another stop"; null while it is not known. */
 export function missedConnectionText(
-  transfer: ScheduledTransfer, line: string, searchedServiceDate: string | undefined, t: Translator,
+  transfer: ScheduledTransfer, line: string, searchedServiceDate: string | undefined, t: Translator, locale: Locale,
 ): string | null {
   const after: AfterMissedConnection | null | undefined = transfer.if_missed
   if (after === undefined) return null
@@ -116,8 +116,8 @@ export function missedConnectionText(
   const text = t('ifMissedConnection', {
     line,
     lines: after.lines.map((one) => lineLabel(one.route_short_name, one.route_mode, t)).join(' + '),
-    departure: formatGtfsTime(after.departure_time, after.service_date, searchedServiceDate),
-    arrival: formatGtfsTime(after.arrival_time, after.service_date, searchedServiceDate),
+    departure: resultTime(after.departure_time, after.service_date, searchedServiceDate, locale),
+    arrival: resultTime(after.arrival_time, after.service_date, searchedServiceDate, locale),
   })
   if (after.from_stop_id === transfer.to_stop_id) return text
   const stop = after.from_stop_name === transfer.to_stop_name ? null : t('leavesFrom', { stop: after.from_stop_name })
@@ -155,6 +155,19 @@ function shortDate(date: string, locale: Locale): string {
 export function timeBeside(knownDay: string, time: string, serviceDate: string, locale: Locale): string {
   const { date, clock } = clockOf(time, serviceDate)
   return date === knownDay ? clock : `${clock} (${shortDate(date, locale)})`
+}
+
+/**
+ * A time in the answer to a search. A later day than the searched one is marked "+1"; an earlier
+ * one is named, since "23:50 -1 – 00:06" is hard to read.
+ */
+export function resultTime(
+  time: string, serviceDate: string, searchedServiceDate: string | undefined, locale: Locale,
+): string {
+  const searched = searchedServiceDate ?? serviceDate
+  return clockOf(time, serviceDate).date < searched
+    ? timeBeside(searched, time, serviceDate, locale)
+    : formatGtfsTime(time, serviceDate, searched)
 }
 
 /** A time of a running trip, with its date unless that is today. */

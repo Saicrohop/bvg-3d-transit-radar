@@ -24,6 +24,7 @@ export const en = {
   withoutBuses: 'Without buses',
   today: 'Today',
   tomorrow: 'Tomorrow',
+  time: 'Time',
   day: 'Day',
   hour: 'Hour',
   minute: 'Minute',

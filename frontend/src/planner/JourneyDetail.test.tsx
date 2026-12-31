@@ -45,6 +45,16 @@ describe('JourneyDetail', () => {
     expect(screen.getByText(text)).toBeTruthy()
   })
 
+  it('names the day of the next one when that is before the day searched for', () => {
+    const next: JourneyItem = {
+      kind: 'direct', searchedServiceDate: '2026-11-04',
+      journey: { ...journey, service_date: '2026-11-03', departure_time: '23:50:00', arrival_time: '24:06:00' },
+    }
+    render(<I18nProvider locale="en"><JourneyDetail item={first} next={next} /></I18nProvider>)
+
+    expect(screen.getByText(/^If you miss it: U2 at 23:50 \(Tue 3 Nov\), arrives 00:06 /)).toBeTruthy()
+  })
+
   it.each([
     ['en', 'This is the latest departure we found that arrives by 09:00.'],
     ['de', 'Das ist die späteste Abfahrt, die wir mit Ankunft bis 09:00 gefunden haben.'],

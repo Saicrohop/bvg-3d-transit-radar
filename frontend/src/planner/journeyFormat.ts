@@ -24,7 +24,8 @@ function daysBetween(fromDate: string, toDate: string): number {
 /**
  * GTFS times may pass 24:00:00; show HH:MM with a day marker ("+1") relative to
  * `referenceDate` (the searched date). A night trip of the previous service date
- * at 24:40 is 00:40 of the searched date, so it has no marker.
+ * at 24:40 is 00:40 of the searched date, so it has no marker. Nor does an earlier
+ * day have one: where a time may lie before the searched date, use `resultTime`.
  */
 export function formatGtfsTime(time: string, serviceDate?: string, referenceDate?: string): string {
   const [h, m] = time.split(':').map(Number)
@@ -32,8 +33,7 @@ export function formatGtfsTime(time: string, serviceDate?: string, referenceDate
   const offset = serviceDate && referenceDate ? daysBetween(referenceDate, serviceDate) : 0
   const days = Math.floor(h / 24) + offset
   const base = `${pad(h % 24)}:${pad(m)}`
-  if (days === 0) return base
-  return days > 0 ? `${base} +${days}` : `${base} ${days}`
+  return days > 0 ? `${base} +${days}` : base
 }
 
 /**

@@ -17,8 +17,8 @@ const SLOW_MS = 5_000
 /** After a failure, or an answer with nothing to show, before the same is asked again. */
 const PAUSE_MS = 5 * 60_000
 /**
- * The planner goes on computing an aborted search. So soon after coming back, or after a change of
- * the options that stopped a request, a slow answer may only be waiting behind that one.
+ * The planner goes on computing an aborted search. So soon after coming back, or after a change that
+ * stopped a request, a slow answer may only be waiting behind that one.
  */
 const BUSY_MS = 30_000
 
@@ -72,7 +72,7 @@ export function useNextDepartures({ client, journeys, stations, options, schedul
   /** Allowed to ask: enabled and the page visible. */
   const wasOn = useRef(false)
   const hasBeenOn = useRef(false)
-  /** The last return, or change of the options that stopped a request. */
+  /** The last return, or change that stopped a request. */
   const busySince = useRef(-Infinity)
   const askedFor = useRef(options)
   /** Runs after a change of the options, until the next one is no longer to be expected. */
@@ -156,7 +156,7 @@ export function useNextDepartures({ client, journeys, stations, options, schedul
     if (current && !(on && wanted.some((one) => one.id === current.id && one.key === current.key))) {
       current.controller.abort()
       running.current = null
-      if (otherOptions) busySince.current = Date.now()
+      busySince.current = Date.now()
     }
     if (!on || optionsTimer.current !== undefined || running.current || tooSlow.current || now.getTime() < pausedUntil.current) return
     const next = wanted.find(isDue)

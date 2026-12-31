@@ -23,7 +23,6 @@ describe('formatGtfsTime', () => {
     expect(formatGtfsTime('24:40:00', '2026-12-28', '2026-12-29')).toBe('00:40')
     expect(formatGtfsTime('24:40:00')).toBe('00:40 +1')
     expect(formatGtfsTime('08:05:00', '2026-12-29', '2026-12-28')).toBe('08:05 +1')
-    expect(formatGtfsTime('23:50:00', '2026-12-27', '2026-12-28')).toBe('23:50 -1')
   })
 })
 

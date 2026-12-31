@@ -217,7 +217,7 @@ describe('JourneyList', () => {
     ['hidden seconds', '2026-12-11', '08:04:00', '08:20:30', 990, '08:04 – 08:20', 16],
     ['midnight', '2026-12-11', '23:50:40', '24:10:00', 1160, '23:50 – 00:10 +1', 20],
     ['a night trip of the previous service day', '2026-12-10', '24:40:00', '25:00:40', 1240, '00:40 – 01:00', 20],
-    ['a night trip that starts on the previous day', '2026-12-10', '23:58:50', '24:05:10', 380, '23:58 -1 – 00:05', 7],
+    ['a night trip that starts on the previous day', '2026-12-10', '23:58:50', '24:05:10', 380, '23:58 (Thu 10 Dec) – 00:05', 7],
     ['an arrival written without its day', '2026-12-11', '23:50:00', '00:10:00', 1200, '23:50 – 00:10', 20],
   ])('shows and says the duration between the displayed times: %s', (_, service_date, departure_time, arrival_time, duration_seconds, times, minutes) => {
     renderList(response({
@@ -465,12 +465,17 @@ describe('JourneyList when arriving', () => {
     expect(labels().slice(0, 3).map((label) => label!.match(/\d\d:\d\d/)![0])).toEqual(['21:48', '21:20', '21:10'])
   })
 
-  it('marks what leaves on the day before', () => {
+  it.each([
+    ['en', '23:50 (Thu 10 Dec) – 00:06'],
+    ['de', '23:50 (Do., 10. Dez.) – 00:06'],
+    ['pt', '23:50 (qui., 10 de dez.) – 00:06'],
+  ] as const)('names the day of what leaves on the day before, to be seen and to be heard (%s)', (locale, times) => {
     renderList(response({
       direct_journeys: [journey({ service_date: '2026-12-10', departure_time: '23:50:00', arrival_time: '24:06:00' })],
-    }), { kind: 'arrive', time: '00:30' })
+    }), { kind: 'arrive', time: '00:30', locale })
 
-    expect(cards()[0].textContent).toContain('23:50 -1 – 00:06')
+    expect(cards()[0].textContent).toContain(times)
+    expect(labels()[0]).toContain(`U2, ${times}, `)
   })
 
   it.each([

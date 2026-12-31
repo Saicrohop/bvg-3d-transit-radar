@@ -25,6 +25,7 @@ export const pt: Record<MessageKey, string> = {
   withoutBuses: 'Sem ônibus',
   today: 'Hoje',
   tomorrow: 'Amanhã',
+  time: 'Horário',
   day: 'Dia',
   hour: 'Hora',
   minute: 'Minuto',

@@ -3499,7 +3499,7 @@ describe('PlanView: arriving and options', () => {
       { ...FOUND, direct_journeys: [{ ...ride('23:50:00', '24:06:00'), service_date: '2026-11-07' }] },
     )
     expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ service_date: '2026-11-08', arrival_by: '00:30:59' })
-    expect(cards()[0].getAttribute('aria-label')).toContain('23:50 -1 – 00:06')
+    expect(cards()[0].getAttribute('aria-label')).toContain('23:50 (Sat 7 Nov) – 00:06')
 
     await act(async () => click('Copy'))
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('7 November 2026, 23:50 – 00:06 +1'))

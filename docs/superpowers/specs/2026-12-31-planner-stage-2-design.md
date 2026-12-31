@@ -182,6 +182,7 @@ Tudo é acréscimo; os pedidos e campos de hoje continuam válidos, e o app do c
 | Leave at | Abfahrt um | Sair às |
 | Arrive by | Ankunft bis | Chegar até |
 | Arrive by {time} | Ankunft bis {time} | Chegar até {time} |
+| Time | Zeit | Horário |
 | Earlier | Früher | Mais cedo |
 | No earlier journeys found. | Keine früheren Fahrten gefunden. | Nenhuma viagem mais cedo encontrada. |
 | No earlier journeys without buses found. | Keine früheren Fahrten ohne Bus gefunden. | Nenhuma viagem mais cedo sem ônibus encontrada. |

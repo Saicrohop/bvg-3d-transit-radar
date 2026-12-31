@@ -416,11 +416,12 @@ describe('DepartureChooser', () => {
       expect(kinds().map((kind) => kind.textContent)).toEqual(['Now', 'Other time'])
     })
 
-    it('groups the kinds under the name of the button', () => {
-      renderOpen(<Harness arrival initial={arrive('2026-12-29', '09:00')} />)
+    it.each([['en', 'Time'], ['de', 'Zeit'], ['pt', 'Horário']] as const)('groups the kinds as the time, whatever is chosen (%s)', (locale, name) => {
+      renderOpen(<I18nProvider locale={locale}><Harness arrival /></I18nProvider>)
 
-      const group = screen.getByRole('group', { name: 'Arrive by tomorrow, 09:00' })
-      expect(within(group).getAllByRole('button')).toEqual(kinds())
+      expect(within(screen.getByRole('group', { name })).getAllByRole('button')).toEqual(kinds())
+      fireEvent.click(kinds()[2])
+      expect(within(screen.getByRole('group', { name })).getAllByRole('button')).toEqual(kinds())
     })
 
     it.each([

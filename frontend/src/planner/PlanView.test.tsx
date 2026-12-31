@@ -14,7 +14,7 @@ import {
   transferWithPathFixture,
   twoLegSuggestionFixture,
 } from './testFixtures'
-import type { JourneySearchResponse, Station, StationListResponse } from './types'
+import type { JourneySearchResponse, Station, StationJourneySearchRequest, StationListResponse } from './types'
 import type { useStations } from './useStations'
 
 // The map itself is covered by JourneyMap.test.tsx; no renderer is loaded here.
@@ -3255,7 +3255,7 @@ describe('PlanView: arriving and options', () => {
     await wait(2_000)
 
     expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
-    expect(client.planStationJourneys.mock.calls[1][0]).toMatchObject({ service_date: '2026-11-04', arrival_by: '09:30:00' })
+    expect(client.planStationJourneys.mock.calls[1][0]).toMatchObject({ service_date: '2026-11-04', arrival_by: '09:30:59' })
     expect(cards()).toHaveLength(2)
   })
 
@@ -3268,7 +3268,7 @@ describe('PlanView: arriving and options', () => {
 
     expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
     expect(client.planStationJourneys.mock.calls[1][0])
-      .toMatchObject({ service_date: '2026-11-04', arrival_by: '09:30:00', without_bus: true })
+      .toMatchObject({ service_date: '2026-11-04', arrival_by: '09:30:59', without_bus: true })
   })
 
   it('says the arrival and the options in the one line of the form and in its name', async () => {
@@ -3295,7 +3295,7 @@ describe('PlanView: arriving and options', () => {
   it('opens the latest departure, says that it is the last one, and what comes after the others', async () => {
     const { client } = await searched(NINE)
 
-    expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ arrival_by: '09:00:00' })
+    expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ arrival_by: '09:00:59' })
     expect(cards()[0].getAttribute('aria-label')).toContain('08:40 – 08:56')
     expect(cards()[0].getAttribute('aria-expanded')).toBe('true')
     expect(within(detail()!).getByText(LAST)).toBeTruthy()
@@ -3305,6 +3305,26 @@ describe('PlanView: arriving and options', () => {
 
     expect(screen.queryByText(LAST)).toBeNull()
     expect(screen.getByText('If you miss it: U2 at 08:40, arrives 08:56 (10 min later)')).toBeTruthy()
+  })
+
+  it('finds what arrives within the chosen minute, which is shown as that time', async () => {
+    const { client } = setup()
+    const rides = [ride('08:44:00', '09:00:30'), ride('08:30:00', '08:46:00')]
+    // As the planner does: up to the exact second.
+    const plan = async (body: StationJourneySearchRequest) => ({
+      ...FOUND, direct_journeys: rides.filter((one) => 'arrival_by' in body && one.arrival_time <= body.arrival_by),
+    })
+    client.planStationJourneys.mockImplementation(plan)
+    client.planAlternatives.mockImplementation(plan)
+    chooseRoute()
+    arriveBy('09:00')
+    await search()
+
+    expect(cards().map((one) => one.getAttribute('aria-label'))).toEqual([
+      expect.stringContaining('08:44 – 09:00'), expect.stringContaining('08:30 – 08:46'),
+    ])
+    expect(within(detail()!).getByText(LAST)).toBeTruthy()
+    expect(screen.queryByText(ALL_LEFT)).toBeNull()
   })
 
   it('says it of the suggestion with a change when that one leaves last', async () => {
@@ -3478,7 +3498,7 @@ describe('PlanView: arriving and options', () => {
       { by: ['00:30', 'Sun 8 Nov'] },
       { ...FOUND, direct_journeys: [{ ...ride('23:50:00', '24:06:00'), service_date: '2026-11-07' }] },
     )
-    expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ service_date: '2026-11-08', arrival_by: '00:30:00' })
+    expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ service_date: '2026-11-08', arrival_by: '00:30:59' })
     expect(cards()[0].getAttribute('aria-label')).toContain('23:50 -1 – 00:06')
 
     await act(async () => click('Copy'))

@@ -84,13 +84,14 @@ function requestAt(
   }
 }
 
-/** What is chosen as time of a service day; "Now" is the minute of `now`. */
+/**
+ * What is chosen as time of a service day; "Now" is the minute of `now`. To arrive it is the last
+ * second of the minute: an arrival at 09:00:30 is shown as 09:00, so it counts as "by 09:00".
+ */
 export function serviceTimeOf(departure: DepartureChoice, now: Date): { serviceDate: string; time: string } {
-  return epochMsToGtfsTime(
-    departure.kind === 'now'
-      ? Math.floor(now.getTime() / 60_000) * 60_000
-      : clockToEpochMs(departure.serviceDate, departure.time),
-  )
+  if (departure.kind === 'now') return epochMsToGtfsTime(Math.floor(now.getTime() / 60_000) * 60_000)
+  const minute = clockToEpochMs(departure.serviceDate, departure.time)
+  return epochMsToGtfsTime(departure.kind === 'arrive' ? minute + 59_000 : minute)
 }
 
 /** What a search sends; "Now" is the minute of `now`, by default the moment of asking. */

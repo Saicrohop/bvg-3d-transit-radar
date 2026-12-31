@@ -53,7 +53,7 @@ describe('searchRequest', () => {
     expect(searchRequest(A, B, leave('2026-11-03', '08:00'), NO_OPTIONS))
       .toEqual({ ...stations, service_date: '2026-11-03', departure_after: '08:00:00' })
     expect(searchRequest(A, B, arrive('2026-11-03', '09:00'), NO_OPTIONS))
-      .toEqual({ ...stations, service_date: '2026-11-03', arrival_by: '09:00:00' })
+      .toEqual({ ...stations, service_date: '2026-11-03', arrival_by: '09:00:59' })
   })
 
   it.each([
@@ -80,11 +80,13 @@ describe('searchRequest', () => {
     ['2026-11-03', '12:00', '2026-11-03', '12:00:00'],
     ['2026-11-03', '23:50', '2026-11-03', '23:50:00'],
     ['2026-11-03', '00:30', '2026-11-03', '00:30:00'],
+    ['2026-11-03', '23:59', '2026-11-03', '23:59:00'],
     ['2026-07-03', '00:30', '2026-07-03', '00:30:00'],
     // The night with 25 hours: its first hour is before the service day of the date.
     ['2026-10-24', '23:50', '2026-10-24', '23:50:00'],
     ['2026-10-25', '00:00', '2026-10-24', '24:00:00'],
     ['2026-10-25', '00:30', '2026-10-24', '24:30:00'],
+    ['2026-10-25', '00:59', '2026-10-24', '24:59:00'],
     ['2026-10-25', '01:30', '2026-10-25', '00:30:00'],
     ['2026-10-25', '02:30', '2026-10-25', '01:30:00'],
     ['2026-10-25', '03:00', '2026-10-25', '03:00:00'],
@@ -92,11 +94,14 @@ describe('searchRequest', () => {
     ['2027-03-27', '23:50', '2027-03-27', '23:50:00'],
     ['2027-03-28', '00:30', '2027-03-28', '01:30:00'],
     ['2027-03-28', '01:30', '2027-03-28', '02:30:00'],
+    ['2027-03-28', '01:59', '2027-03-28', '02:59:00'],
     ['2027-03-28', '02:30', '2027-03-28', '03:00:00'],
     ['2027-03-28', '03:00', '2027-03-28', '03:00:00'],
   ])('sends %s %s on the clock as time of a service day', (date, time, service_date, sent) => {
     expect(searchRequest(A, B, leave(date, time), NO_OPTIONS)).toMatchObject({ service_date, departure_after: sent })
-    expect(searchRequest(A, B, arrive(date, time), NO_OPTIONS)).toMatchObject({ service_date, arrival_by: sent })
+    // Until the end of the minute, which is still the same service day.
+    expect(searchRequest(A, B, arrive(date, time), NO_OPTIONS))
+      .toMatchObject({ service_date, arrival_by: sent.replace(/00$/, '59') })
   })
 
   it.each([
@@ -171,7 +176,7 @@ describe('more journeys', () => {
       { departure: arrive('2026-10-25', '00:30') }, answer(ride('24:05:00', '24:20:00', '2026-10-24')),
     )
 
-    expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ service_date: '2026-10-24', arrival_by: '24:30:00' })
+    expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ service_date: '2026-10-24', arrival_by: '24:30:59' })
     expect(result.current.result).toMatchObject({ serviceDate: '2026-10-25', time: '00:30' })
     expect(result.current.selected).toMatchObject({ searchedServiceDate: '2026-10-25' })
   })

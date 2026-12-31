@@ -256,6 +256,93 @@ def test_a_late_change_of_tonight_decides_the_group(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("departure_after", "monday", "tuesday", "expected"),
+    [
+        (
+            "23:50:00",
+            [("28:10", "28:40"), ("28:40", "29:10"), ("29:30", "30:00"), ("30:30", "31:00")],
+            [("00:30", "01:00")],
+            [
+                (TUESDAY, "00:30", "01:00"),
+                (MONDAY, "28:10", "28:40"),
+                (MONDAY, "28:40", "29:10"),
+                (MONDAY, "29:30", "30:00"),
+            ],
+        ),
+        (
+            "23:50:00",
+            [("23:55", "24:25"), ("28:30", "29:00"), ("29:30", "30:00"), ("30:30", "31:00")],
+            [("00:30", "01:00"), ("04:35", "05:20")],
+            [
+                (MONDAY, "23:55", "24:25"),
+                (TUESDAY, "00:30", "01:00"),
+                (MONDAY, "28:30", "29:00"),
+                (TUESDAY, "04:35", "05:20"),
+            ],
+        ),
+        (
+            "20:00:00",
+            [("20:10", "21:10"), ("23:10", "24:10"), ("24:10", "25:10"), ("26:55", "27:55")],
+            [("01:50", "02:50")],
+            [
+                (MONDAY, "20:10", "21:10"),
+                (MONDAY, "23:10", "24:10"),
+                (MONDAY, "24:10", "25:10"),
+                (TUESDAY, "01:50", "02:50"),
+            ],
+        ),
+    ],
+)
+def test_full_changes_past_midnight_do_not_hide_those_of_the_next_day(
+    tmp_path: Path,
+    departure_after: str,
+    monday: list[tuple[str, str]],
+    tuesday: list[tuple[str, str]],
+    expected: list[tuple[date, str, str]],
+) -> None:
+    planner = _planner(
+        tmp_path,
+        *(trip for times in monday for trip in _change("monday", *times)),
+        *(trip for times in tuesday for trip in _change("tuesday", *times)),
+    )
+
+    found = _search(planner).departing(MONDAY, departure_after, direct_limit=5)
+
+    assert _times(found.changes) == expected
+
+
+def test_full_direct_journeys_past_midnight_do_not_hide_those_of_the_next_day(
+    tmp_path: Path,
+) -> None:
+    planner = _planner(
+        tmp_path,
+        ("D", "monday", "A 24:30, B 24:50"),
+        ("D", "monday", "A 25:00, B 25:20"),
+        ("D", "tuesday", "A 00:10, B 00:30"),
+    )
+
+    found = _search(planner).departing(MONDAY, "23:50:00", direct_limit=2)
+
+    assert _times(found.direct) == [(TUESDAY, "00:10", "00:30"), (MONDAY, "24:30", "24:50")]
+
+
+def test_four_changes_before_midnight_need_no_next_day(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planner = _planner(
+        tmp_path,
+        *(trip for hour in range(20, 24) for trip in _change("monday", f"{hour}:10", f"{hour}:40")),
+        *_change("tuesday", "00:10", "00:40"),
+    )
+    asked = _count_searches(monkeypatch, planner)
+
+    found = _search(planner).departing(MONDAY, "20:00:00", direct_limit=5)
+
+    assert len(found.changes) == 4
+    assert asked == [("direct", MONDAY), ("next", MONDAY)]
+
+
+@pytest.mark.parametrize(
     ("service_date", "departure_after", "monday", "tuesday", "expected"),
     [
         (MONDAY, "23:50:00", ("23:55", "24:40"), ("00:10", "00:40"), (TUESDAY, "00:10", "00:40")),

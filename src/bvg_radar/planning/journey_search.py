@@ -91,15 +91,17 @@ class JourneySearch:
         next_date = service_date + timedelta(days=1)
         if is_evening and self._covers(next_date):
             # The group shown is the one of tonight: with only changes left, a direct
-            # journey of the morning does not take their place.
+            # journey of the morning does not take their place. Nothing of the next day
+            # leaves before it starts, so it is asked unless enough journeys do.
+            next_day_start = service_day_start(next_date)
             if not direct and not changes:
                 direct = self._direct_on([next_date], wanted, direct_limit, until)
                 changes = self._next_on([next_date], wanted, until, _changes_limit(direct))
-            elif direct and len(direct) < direct_limit:
+            elif direct and _count_before(next_day_start, direct) < direct_limit:
                 direct = _by_departure(
                     direct + self._direct_on([next_date], wanted, direct_limit, until)
                 )[:direct_limit]
-            elif not direct and len(changes) < _TRANSFER_JOURNEY_LIMIT:
+            elif not direct and _count_before(next_day_start, changes) < _TRANSFER_JOURNEY_LIMIT:
                 tomorrow = self._next_on(
                     [next_date], wanted, until, _TRANSFER_JOURNEY_LIMIT, least_transfers=1
                 )
@@ -220,6 +222,16 @@ def _by_departure(journeys: list[DirectScheduledJourney]) -> list[DirectSchedule
     return sorted(
         journeys,
         key=lambda journey: _absolute_time(journey.service_date, journey.departure_time),
+    )
+
+
+def _count_before(
+    instant: datetime, journeys: Sequence[DirectScheduledJourney | ScheduledJourney]
+) -> int:
+    """How many of the journeys leave before this instant."""
+    return sum(
+        _absolute_time(journey.service_date, journey.departure_time) < instant
+        for journey in journeys
     )
 
 

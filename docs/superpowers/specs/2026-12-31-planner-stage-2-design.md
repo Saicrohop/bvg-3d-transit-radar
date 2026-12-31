@@ -1,7 +1,8 @@
 # Site, etapa 2: novas opções do planejador
 
 - **Data:** 2026-12-31
-- **Estado:** proposta aprovada pelo usuário em 2026-12-31; **este desenho aguarda aprovação**.
+- **Estado:** proposta aprovada pelo usuário em 2026-12-31; este desenho foi **aprovado pelo
+  usuário em 2026-12-31**. Plano: `docs/superpowers/plans/2026-12-31-planner-stage-2.md`.
 - **Branch:** `feat/planner-stage-2`, criada a partir de `feat/site-redesign` (PR 4). Entra depois dele.
 - **Base:** `2026-12-29-site-redesign-design.md`. O que este documento não muda continua valendo.
 
@@ -69,7 +70,7 @@ Sem dependência nova. As partidas usam a busca por parada que o planejador já 
 - Os grupos são os de hoje, espelhados: até 5 diretas e uma sugestão com troca, se ela sair depois da
   última direta; ou até 4 com troca quando não há direta.
 - O botão no fim diz **Mais cedo** e acrescenta viagens que chegam antes da última listada.
-- No cartão de saída mais tardia, sem "Menos trocas", o lugar de "se perder esta viagem" diz "Depois desta,
+- No cartão de saída mais tardia, sem nenhuma opção do §4.3 ligada, o lugar de "se perder esta viagem" diz "Depois desta,
   nenhuma outra chega até 09:00 pelo horário programado." Nos outros cartões, só são sugeridas
   viagens que ainda chegam a tempo.
 - "Se perder a conexão" continua igual e pode chegar depois da hora pedida; o horário fica à vista.
@@ -105,6 +106,8 @@ desliga a opção e busca de novo.
 ### 4.4 Fim da noite
 - A partir das 20:00, se faltarem viagens para completar a lista, o planejador olha também o dia de
   serviço seguinte, até 8 horas depois da hora pedida. Vale para diretas e com troca, e para "Mais tarde".
+  O dia seguinte completa o mesmo grupo: se à noite só há viagens com troca, elas continuam na frente, e uma
+  direta só da manhã não toma o lugar delas.
 - Em "Chegar até" de madrugada e cedo, ele olha também o dia de serviço anterior, onde ficam as
   viagens que passam da meia-noite. A tabela tem horários até 30:36, ou seja, 06:36 do dia seguinte.
 - As viagens dos dois dias são juntadas pelo instante real, sem repetir. Isso corrige também o erro

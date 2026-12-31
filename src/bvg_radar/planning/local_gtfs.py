@@ -496,6 +496,10 @@ def _transfer_specificity(
 _GENERAL_TRANSFER = _transfer_specificity(None, None, None, None)
 
 
+class _NoShape(Exception):
+    """A shape without points; raised so that the cache does not keep the failure."""
+
+
 class LocalGtfsSchedulePlanner:
     """Find schedule-only departures and journeys from selected platforms.
 
@@ -673,8 +677,12 @@ class LocalGtfsSchedulePlanner:
         end = trip_events.trip_offsets[trip_index + 1]
         # All stops of the trip: the ones before the ride tell the passes of a loop apart.
         stop_indexes = tuple(trip_events.stop_indexes[start:end])
+        try:
+            stretches = self._trip_stretches(shape_id, stop_indexes)
+        except _NoShape:
+            return None
         return join_stretches(
-            self._trip_stretches(shape_id, stop_indexes),
+            stretches,
             self._stop_points(stop_indexes),
             board_event - start,
             alight_event - start,
@@ -684,7 +692,9 @@ class LocalGtfsSchedulePlanner:
         self, shape_id: str, stop_indexes: tuple[int, ...]
     ) -> tuple[Stretch, ...]:
         shape = self._shapes.points(shape_id)
-        return trip_stretches(shape or (), self._stop_points(stop_indexes))
+        if shape is None:
+            raise _NoShape
+        return trip_stretches(shape, self._stop_points(stop_indexes))
 
     def _stop_points(self, stop_indexes: tuple[int, ...]) -> list[Point | None]:
         stops = (self._stops_by_index[index] for index in stop_indexes)

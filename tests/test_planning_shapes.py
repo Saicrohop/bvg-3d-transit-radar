@@ -107,6 +107,30 @@ def test_a_missing_or_foreign_file_has_no_shapes(tmp_path: Path) -> None:
     assert _store(tmp_path, "a,52.1", header="shape_id,shape_pt_lat").points("a") is None
 
 
+@pytest.mark.parametrize("header", [None, "shape_id,shape_pt_lat"])
+def test_shapes_that_cannot_be_indexed_give_one_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, header: str | None
+) -> None:
+    if header is None:
+        store = ShapeStore(tmp_path / "shapes.txt")
+    else:
+        store = _store(tmp_path, "secret-id,52.1", header=header)
+
+    store.warm_up()
+    assert store.points("secret-id") is None
+
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert "secret-id" not in caplog.text
+
+
+def test_a_file_that_could_not_be_read_is_tried_again(tmp_path: Path) -> None:
+    store = ShapeStore(tmp_path / "shapes.txt")
+    assert store.points("a") is None
+    _store(tmp_path, "a,52.1,13.1,0")
+
+    assert store.points("a") == ((52.1, 13.1),)
+
+
 def test_a_file_changed_after_the_index_gives_no_foreign_points(tmp_path: Path) -> None:
     store = _store(tmp_path, "a,52.1,13.1,0", "b,52.2,13.2,0")
     store.warm_up()
@@ -148,6 +172,24 @@ def test_a_ride_starts_beside_its_stop_and_not_before_it() -> None:
     assert _metres(track) == [(505, 0), (1000, 0)]
 
 
+def test_a_stop_inside_a_bend_is_placed_at_its_closest_point() -> None:
+    # The track goes round the stop at 62 m to 50 m, one chord every 10 degrees.
+    stop = (0, 0)
+    bend = [
+        (radius * math.cos(math.radians(angle)), radius * math.sin(math.radians(angle)))
+        for angle in range(-180, 1, 10)
+        for radius in [50 + 12 * abs(angle) / 180]
+    ]
+    shape = _points((-62, 1000), *bend, (50, 1000))
+
+    track = ride_track(shape, _points((-62, 1000), stop, (50, 1000)), 1, 2)
+
+    assert track is not None
+    ((east, north),) = _metres(track[:1])
+    assert math.hypot(east, north) < 51
+    assert east > 45
+
+
 def test_a_loop_boards_at_the_first_pass_of_its_stop() -> None:
     # The second pass is a little closer to the stop.
     shape = _points((0, 5), (500, 5), (500, 500), (0, 500), (0, -1000))
@@ -163,6 +205,17 @@ def test_a_stop_visited_twice_uses_its_second_pass_for_the_second_visit() -> Non
 
     assert _metres(ride_track(shape, stops, 0, 1)) == [(0, 0), (500, 0), (500, 500)]
     assert _metres(ride_track(shape, stops, 1, 2)) == [(500, 500), (0, 500), (0, 0)]
+
+
+def test_a_repeated_stop_with_only_unplaced_stops_between_draws_no_loop() -> None:
+    shape = _points((0, 0), (500, 0), (500, 500), (0, 500), (0, 0), (0, -400), (300, -400))
+    stops = _points((0, 0), (900, 900), (0, 0), (0, -400), (300, -400))
+
+    assert ride_track(shape, stops, 2, 3) is None
+    # The rest of the ride follows its track again.
+    assert _metres(ride_track(shape, stops, 2, 4)) == [(0, 0), (0, -400), (300, -400)]
+    unknown = [stops[0], None, *stops[2:]]
+    assert ride_track(shape, unknown, 2, 3) is None
 
 
 STEPS = _points((0, 0), (2500, 0), (2500, 500), (3000, 500))

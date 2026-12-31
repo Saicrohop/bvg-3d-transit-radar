@@ -702,6 +702,26 @@ def test_rides_of_the_same_line_place_its_stops_once(
     assert reads == ["corner"]
 
 
+def test_a_track_that_could_not_be_read_is_tried_again(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "GTFS")
+    _add_path_trips(gtfs_directory)
+    _add_shapes(gtfs_directory, {"path": "corner"})
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+    planner.warm_up()
+    ride = {
+        "trip_id": "path",
+        "from_stop_id": "S1",
+        "to_stop_id": "S3",
+        "departure_time": "24:05:00",
+    }
+    shapes_path = gtfs_directory / "shapes.txt"
+    away = shapes_path.rename(gtfs_directory / "away.txt")
+
+    assert planner.ride_shape(**ride) is None
+    away.rename(shapes_path)
+    assert planner.ride_shape(**ride) is not None
+
+
 @pytest.mark.parametrize("shape_id", ["", "unknown"])
 def test_ride_shape_without_a_readable_shape_is_none(tmp_path: Path, shape_id: str) -> None:
     gtfs_directory = _write_gtfs(tmp_path / "GTFS")

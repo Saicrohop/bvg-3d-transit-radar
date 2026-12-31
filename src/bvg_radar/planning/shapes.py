@@ -7,6 +7,7 @@ here is None and the caller draws straight lines: nothing in it raises.
 from __future__ import annotations
 
 import csv
+import logging
 import math
 import threading
 from collections.abc import Sequence
@@ -19,6 +20,7 @@ _Metres = tuple[float, float]  # (east, north)
 # A place on the track: the index of a segment and how far along it, 0 to 1.
 _Place = tuple[int, float]
 
+_LOGGER = logging.getLogger(__name__)
 _ID_COLUMN = "shape_id"
 _VALUE_COLUMNS = ("shape_pt_lat", "shape_pt_lon", "shape_pt_sequence")
 _METRES_PER_DEGREE = 111_195.0
@@ -36,6 +38,7 @@ class ShapeStore:
         self._lock = threading.Lock()
         self._index: dict[str, tuple[int, int]] | None = None
         self._columns: tuple[int, ...] = ()
+        self._warned = False
 
     def warm_up(self) -> None:
         """Find the bytes of every shape now so the first track is not slow."""
@@ -80,9 +83,19 @@ class ShapeStore:
             if self._index is None:
                 try:
                     self._index = self._load_index()
-                except (OSError, ValueError, csv.Error):
+                except OSError:
+                    # Not kept: the file may be readable at the next search.
+                    self._warn_once()
+                    return {}
+                except (ValueError, csv.Error):
+                    self._warn_once()
                     self._index = {}
             return self._index
+
+    def _warn_once(self) -> None:
+        if not self._warned:
+            self._warned = True
+            _LOGGER.warning("GTFS shapes.txt cannot be read; tracks are drawn straight")
 
     def _load_index(self) -> dict[str, tuple[int, int]]:
         """Map each shape to its first byte and the one after its last."""
@@ -183,11 +196,17 @@ def trip_stretches(
     line = [on_plane(point) for point in shape]
     places: list[_Place | None] = []
     start: _Place = (0, 0.0)
+    last_placed: Point | None = None
     for stop in stops:
-        place = None if stop is None else _place_after(line, start, on_plane(stop))
+        # Without a placed stop in between, a repeat would find the same pass
+        # again and the ride from it would draw the loop already travelled.
+        if stop is None or stop == last_placed:
+            places.append(None)
+            continue
+        place = _place_after(line, start, on_plane(stop))
         places.append(place)
         if place is not None:
-            start = place
+            start, last_placed = place, stop
 
     stretches: list[Stretch] = []
     for one, other in zip(places, places[1:]):
@@ -237,14 +256,12 @@ def _place_after(line: Sequence[_Metres], start: _Place, stop: _Metres) -> _Plac
     if least > _FARTHEST_STOP_METRES:
         return None
     limit = least + _EARLIER_PASS_METRES
-    index = next(i for i, (distance, _) in enumerate(nearest) if distance <= limit)
-    # Follow this pass up to the stop: its first segment in reach may end before it.
-    while (
-        index + 1 < len(nearest)
-        and nearest[index][1] == 1
-        and nearest[index + 1][1] > 0
-    ):
-        index += 1
+    reached = next(i for i, (distance, _) in enumerate(nearest) if distance <= limit)
+    # This pass goes on while the track stays in reach from one segment to the next.
+    last = reached
+    while last + 1 < len(nearest) and math.dist(line[first + last + 1], stop) <= limit:
+        last += 1
+    index = min(range(reached, last + 1), key=lambda i: nearest[i][0])
     return first + index, nearest[index][1]
 
 

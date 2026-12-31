@@ -123,6 +123,9 @@
 }
 
 .planner-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.planner-view[data-screen='results'] :is(.planner-bar, .planner-form) { scroll-margin: 8px; }
+/* Else the browser holds the journeys where they are, and the form that opens above them goes up, out of sight. */
+.planner-view:has(.planner-bar) :is(.planner-body, .planner-scroll) { overflow-anchor: none; }
 .planner-done { min-height: 44px; margin-right: -8px; padding: 0 14px; border: 0; border-radius: 13px; background: transparent; color: var(--action); font-weight: 600; }
 
 /* What was searched for, instead of the form: the room is for the journeys. */
@@ -251,7 +254,7 @@
 /* ---- Outcome ---- */
 /* Flex, not grid: a negative margin takes back the gap only here. Positioned, so the count that is
    only announced stays within it. */
-.planner-outcome { position: relative; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 8px; }
+.planner-outcome { position: relative; display: flex; flex-direction: column; gap: 12px; scroll-margin: 8px; }
 .planner-progress,
 .planner-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .planner-problem p { margin: 0; font-size: .9375rem; line-height: 1.5; color: var(--ink); }

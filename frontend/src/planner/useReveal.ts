@@ -20,7 +20,7 @@ export function useReveal({ active, searching, settled }: {
   /** Grows by one each time a search ends with a result or an error. */
   settled: number
 }): {
-  /** For the element to bring into view. */
+  /** For the element with the outcome. */
   outcomeRef: RefObject<HTMLDivElement | null>
   /** Asks for it; call it when the search starts. Without `scroll` only the focus moves. */
   reveal(focusFrom: Element | null, scroll: boolean): void
@@ -63,7 +63,11 @@ export function useReveal({ active, searching, settled }: {
     if (mark.focusFrom && (focused === document.body || (mark.scroll && focused === mark.focusFrom))) {
       outcome.focus({ preventScroll: true })
     }
-    if (mark.scroll) outcome.scrollIntoView?.({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' })
+    if (!mark.scroll) return
+    // Only as far as it takes to see the open journey, or what is said instead of one: the map and
+    // the line of the search are above.
+    const card = outcome.querySelector('.planner-journey[data-open] > button')
+    ;(card ?? outcome).scrollIntoView?.({ block: 'nearest', behavior: reducedMotion ? 'auto' : 'smooth' })
   }, [settled, searching, active, reducedMotion])
 
   return {

@@ -1030,6 +1030,23 @@ describe('PlanView: the form in one line', () => {
     expect(client.planStationJourneys).toHaveBeenCalledOnce()
   })
 
+  it('brings the opened form into view, and last its buttons, which win in a low window', async () => {
+    setup()
+    chooseRoute()
+    await search()
+    const shown: unknown[] = []
+    Element.prototype.scrollIntoView = function (options) { shown.push([this, options]) }
+    try {
+      openForm()
+      expect(shown).toEqual([
+        [form(), { block: 'nearest' }],
+        [button('Done').parentElement, { block: 'nearest' }],
+      ])
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView
+    }
+  })
+
   it('stays open while stations and the time are changed, and then says the new ones', async () => {
     const { client } = setup()
     chooseRoute()
@@ -1203,7 +1220,7 @@ describe('PlanView: the end of a search', () => {
   beforeEach(() => {
     scrolled = []
     Element.prototype.scrollIntoView = function (options) {
-      if ((options as ScrollIntoViewOptions).block === 'start') scrolled.push(this)
+      if ((options as ScrollIntoViewOptions).behavior) scrolled.push(this)
     }
   })
   afterEach(() => {
@@ -1331,7 +1348,7 @@ describe('PlanView: the end of a search', () => {
     expect(document.activeElement).toBe(outcome())
     await act(async () => pending.resolve(directJourneyFixture))
     expect(document.activeElement).toBe(outcome())
-    expect(scrolled).toEqual(narrow ? [outcome()] : [])
+    expect(scrolled).toEqual(narrow ? [card()] : [])
   })
 
   it('neither scrolls nor moves the focus for a search that a change starts', async () => {
@@ -2735,9 +2752,9 @@ describe('PlanView: bringing results into view', () => {
 
   beforeEach(() => {
     scrolled = []
-    // The station list scrolls its options to the nearest edge; only the jumps to a top count.
+    // The lists and the cards scroll too, but without saying how; only what a search led to counts.
     Element.prototype.scrollIntoView = function (options) {
-      if ((options as ScrollIntoViewOptions).block === 'start') scrolled.push({ element: this, options })
+      if ((options as ScrollIntoViewOptions).behavior) scrolled.push({ element: this, options })
     }
     items.set('berlin-pulse-favorites', JSON.stringify({
       version: 1,
@@ -2795,7 +2812,8 @@ describe('PlanView: bringing results into view', () => {
     return { ...rendered, answer }
   }
 
-  it('scrolls to an opened journey once, when its search has settled, and focuses it', async () => {
+  // No further than needed: above the first journey are the map and the line of the search.
+  it('brings the first journey of a saved one into view once, when its search has settled, and focuses the outcome', async () => {
     oneColumn()
     const { container, open, answer } = pending()
     open()
@@ -2803,7 +2821,7 @@ describe('PlanView: bringing results into view', () => {
 
     await answer()
 
-    expect(scrolled).toEqual([{ element: block(container), options: { block: 'start', behavior: 'smooth' } }])
+    expect(scrolled).toEqual([{ element: card(), options: { block: 'nearest', behavior: 'smooth' } }])
     expect(document.activeElement).toBe(block(container))
     expect(block(container).tabIndex).toBe(-1)
     fireEvent.click(card())
@@ -2829,7 +2847,7 @@ describe('PlanView: bringing results into view', () => {
 
     await act(async () => answer.resolve(directJourneyFixture))
 
-    expect(scrolled.map((call) => call.element)).toEqual([block(container)])
+    expect(scrolled.map((call) => call.element)).toEqual([card()])
     expect(block(container).textContent).toContain(HINT)
     expect(document.activeElement).toBe(screen.getByText(HINT))
   })
@@ -2881,7 +2899,7 @@ describe('PlanView: bringing results into view', () => {
   it.each([
     ['its journeys', () => Promise.resolve(directJourneyFixture)],
     ['its error', () => Promise.reject(new PlannerApiError('internal_error', 'x', 500))],
-  ])('in one column brings %s into view, which the map and the form push down', async (_, answer) => {
+  ])('in one column brings %s into view, which the map pushes down', async (_, answer) => {
     oneColumn()
     const { client, container } = setup()
     client.planStationJourneys.mockImplementationOnce(answer)
@@ -2890,7 +2908,7 @@ describe('PlanView: bringing results into view', () => {
 
     await search()
 
-    expect(scrolled.map((call) => call.element)).toEqual([block(container)])
+    expect(scrolled.map((call) => call.element)).toEqual([cardOrNull() ?? block(container)])
     expect(document.activeElement).toBe(block(container))
   })
 
@@ -3024,7 +3042,7 @@ describe('PlanView: bringing results into view', () => {
 
     await answer()
 
-    expect(scrolled.map((call) => call.options)).toEqual([{ block: 'start', behavior: 'auto' }])
+    expect(scrolled.map((call) => call.options)).toEqual([{ block: 'nearest', behavior: 'auto' }])
   })
 })
 

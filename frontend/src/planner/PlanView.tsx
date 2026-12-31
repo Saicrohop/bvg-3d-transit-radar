@@ -108,6 +108,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
   const formId = useId()
   const formRef = useRef<HTMLFormElement>(null)
   const lineRef = useRef<HTMLButtonElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
   const doneRef = useRef<HTMLButtonElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -205,6 +206,9 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     flushSync(() => setEditing(true))
     // Not a field, where a phone would open its keyboard.
     doneRef.current?.focus({ preventScroll: true })
+    // The line may have been at an edge. The buttons last: in a low window they matter more.
+    formRef.current?.scrollIntoView?.({ block: 'nearest' })
+    barRef.current?.scrollIntoView?.({ block: 'nearest' })
   }
 
   const closeForm = () => {
@@ -225,7 +229,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     // The form that had the focus is now the line.
     const line = lineRef.current
     line?.focus({ preventScroll: true })
-    // In one column the map pushes the outcome out of sight.
+    // In one column the map may push the outcome out of sight.
     if (isOneColumn()) reveal(line, true)
   }
 
@@ -390,7 +394,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
             ) : line ? (
               <SearchLine ref={lineRef} query={line} stations={listed} now={now} onHome={goHome} onEdit={editSearch} />
             ) : (
-              <div className="planner-bar" onKeyDown={onFormKey}>
+              <div ref={barRef} className="planner-bar" onKeyDown={onFormKey}>
                 <button type="button" className="planner-home" onClick={goHome}>
                   <Icon name="back" />
                   {t('home')}

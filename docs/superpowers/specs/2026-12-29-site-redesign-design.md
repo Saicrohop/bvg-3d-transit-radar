@@ -76,6 +76,8 @@ As estações vão apenas ao planejador deste computador, como já acontece ao c
   Brandenburger Tor", o horário embaixo e um lápis. Nomes longos quebram a linha, nunca são cortados.
   Tocar nela abre os campos, com "Início" e "Pronto". Ela se recolhe com "Pronto", Esc ou ao abrir
   outra viagem, e fica aberta enquanto houver algo errado na busca.
+- No celular, a página só rola depois da busca o necessário para mostrar a primeira viagem, para que o
+  mapa e a linha continuem à vista. Ao abrir a linha, "Início", "Pronto" e os campos ficam à vista.
 - Não há "Buscar viagens" com viagens na tela: as mudanças buscam sozinhas. O botão só aparece no
   lugar das viagens quando nada responde ao formulário, como depois de cancelar. Enquanto busca, o
   mesmo lugar diz "Buscando…".

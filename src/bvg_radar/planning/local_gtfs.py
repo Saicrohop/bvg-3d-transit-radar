@@ -1172,8 +1172,8 @@ class LocalGtfsSchedulePlanner:
             parse_gtfs_time(depart_from) if depart_from is not None else 0,
         )
         latest: list[ScheduledJourney] = []
-        # A short window is much faster: a longer one only when it gives too few.
-        for window_seconds in (3600, 2 * 3600, EARLIEST_JOURNEY_MAX_HORIZON_SECONDS):
+        # A short window is much faster: an hour more only when it gives too few.
+        for window_seconds in range(3600, EARLIEST_JOURNEY_MAX_HORIZON_SECONDS + 1, 3600):
             start = max(earliest_start, arrive_by_seconds - window_seconds)
             journeys = self._search(
                 {stop_id: start for stop_id in sorted(origins)},

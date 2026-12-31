@@ -1,4 +1,6 @@
 import type {
+  DepartureBoardRequest,
+  DepartureBoardResponse,
   JourneySearchResponse,
   StationJourneySearchRequest,
   StationListResponse,
@@ -68,6 +70,11 @@ export class PlannerClient {
     return this.post(
       '/api/planner/journeys', { ...request, include_alternatives: true }, parseJourneySearchResponse, signal,
     )
+  }
+
+  /** The next departures of a station. An older service does not know the address: `request_failed`. */
+  getDepartures(request: DepartureBoardRequest, signal?: AbortSignal): Promise<DepartureBoardResponse> {
+    return this.post('/api/planner/departures', request, parseDepartureBoardResponse, signal)
   }
 
   getStations(): Promise<StationListResponse> {
@@ -351,12 +358,36 @@ function validateTransferSuggestion(value: unknown): void {
   suggestion.transfers.forEach(validateScheduledTransfer)
 }
 
+function validateBoardRow(value: unknown): void {
+  const row = requireRecord(value)
+  requireNullableString(row, 'route_short_name')
+  requireTransitMode(row, 'route_mode')
+  for (const field of ['route_color', 'headsign', 'platform_code']) requireNullableString(row, field)
+  for (const field of ['stop_id', 'stop_name']) requireString(row, field)
+  if (!Array.isArray(row.departures) || row.departures.length === 0) throw new TypeError('Expected departures')
+  row.departures.forEach((entry) => {
+    const departure = requireRecord(entry)
+    for (const field of ['service_date', 'departure_time', 'trip_id']) requireString(departure, field)
+  })
+}
+
 function parseStationListResponse(payload: unknown): StationListResponse {
   const response = requireRecord(payload)
   validateSnapshot(response.snapshot)
   if (!Array.isArray(response.stations)) throw new TypeError('Expected stations')
   response.stations.forEach(validateStation)
   return response as unknown as StationListResponse
+}
+
+function parseDepartureBoardResponse(payload: unknown): DepartureBoardResponse {
+  const response = requireRecord(payload)
+  validateSnapshot(response.snapshot)
+  requireFalse(response, 'operation_confirmed')
+  requireString(response, 'operation_message')
+  if (typeof response.within_the_hour !== 'boolean') throw new TypeError('Expected true or false')
+  if (!Array.isArray(response.rows)) throw new TypeError('Expected rows')
+  response.rows.forEach(validateBoardRow)
+  return response as unknown as DepartureBoardResponse
 }
 
 function parseJourneySearchResponse(payload: unknown): JourneySearchResponse {

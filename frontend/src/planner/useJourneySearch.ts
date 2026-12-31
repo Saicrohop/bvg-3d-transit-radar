@@ -41,7 +41,7 @@ export type SearchResult = {
 export type SearchError = { key: MessageKey; withCoverageDate: boolean; retryable: boolean }
 /** The search for later journeys or, when arriving, earlier ones; `none` once there are no more to find. */
 export type MoreState = 'idle' | 'loading' | 'none' | 'failed'
-export type PlanClient = Pick<PlannerClient, 'planStationJourneys' | 'planAlternatives'>
+export type PlanClient = Pick<PlannerClient, 'planStationJourneys' | 'planAlternatives' | 'getDepartures'>
 
 const DIRECT_LIMIT = 5
 /** After this long the search says that it may take a while and offers to cancel. */
@@ -51,7 +51,7 @@ function errorCode(error: unknown): string | null {
   return error instanceof PlannerApiError ? error.code : null
 }
 
-function searchError(error: unknown): SearchError {
+export function searchError(error: unknown): SearchError {
   switch (errorCode(error)) {
     case 'service_date_out_of_coverage':
       return { key: 'outOfCoverage', withCoverageDate: true, retryable: false }
@@ -84,14 +84,20 @@ function requestAt(
   }
 }
 
+/** What is chosen as time of a service day; "Now" is the minute of `now`. */
+export function serviceTimeOf(departure: DepartureChoice, now: Date): { serviceDate: string; time: string } {
+  return epochMsToGtfsTime(
+    departure.kind === 'now'
+      ? Math.floor(now.getTime() / 60_000) * 60_000
+      : clockToEpochMs(departure.serviceDate, departure.time),
+  )
+}
+
 /** What a search sends; "Now" is the minute of `now`, by default the moment of asking. */
 export function searchRequest(
   origin: Station, destination: Station, departure: DepartureChoice, options: SearchOptions, now = new Date(),
 ): StationJourneySearchRequest {
-  const instant = departure.kind === 'now'
-    ? Math.floor(now.getTime() / 60_000) * 60_000
-    : clockToEpochMs(departure.serviceDate, departure.time)
-  const { serviceDate, time } = epochMsToGtfsTime(instant)
+  const { serviceDate, time } = serviceTimeOf(departure, now)
   const when = departure.kind === 'arrive' ? { serviceDate, arrivalBy: time } : { serviceDate, departureAfter: time }
   return requestAt(origin, destination, when, options)
 }
@@ -107,7 +113,9 @@ function pagesAfter(passed: JourneyItem[], { departure, options }: SearchQuery):
 }
 
 /** The journey search and what it shows. The form that asks for it belongs to the caller. */
-export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof useStations>, now: Date): {
+export function useJourneySearch(
+  client: Omit<PlanClient, 'getDepartures'>, stations: ReturnType<typeof useStations>, now: Date,
+): {
   coverage: { min: string; max: string } | null
   todayOutOfCoverage: boolean
   searchable(query: SearchQuery): boolean

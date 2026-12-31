@@ -8,6 +8,7 @@ import { PlannerApiError, type PlannerClient } from './plannerClient'
 import { PlanView } from './PlanView'
 import { shortStopName } from './stopName'
 import {
+  boardFixture,
   directJourneyFixture,
   locatedJourneyFixture,
   transferWithPathFixture,
@@ -63,6 +64,7 @@ function setup({ stations = {} as Partial<Stations>, locale = 'en' as Locale } =
   const client = {
     planStationJourneys: vi.fn<Plan>().mockResolvedValue(directJourneyFixture),
     planAlternatives: vi.fn<Plan>().mockResolvedValue(directJourneyFixture),
+    getDepartures: vi.fn<PlannerClient['getDepartures']>().mockResolvedValue(boardFixture),
   }
   // The next departures of saved journeys, asked for at home, are kept apart from the person's searches.
   const automatic = vi.fn<Plan>().mockResolvedValue({ ...directJourneyFixture, direct_journeys: [] })

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { PlannerApiError, PlannerClient } from './plannerClient'
-import { directJourneyFixture, twoLegSuggestionFixture } from './testFixtures'
+import { boardFixture, boardRowFixture, directJourneyFixture, twoLegSuggestionFixture } from './testFixtures'
 import type { StationJourneySearchRequest } from './types'
 
 const STATION_REQUEST: StationJourneySearchRequest = {
@@ -377,6 +377,75 @@ describe('PlannerClient', () => {
       expect.any(String),
       expect.objectContaining({ signal: controller.signal }),
     )
+  })
+
+  describe('departures of a stop', () => {
+    const BOARD_REQUEST = {
+      station_id: 'de:11000:900056102', service_date: '2026-11-03', departure_after: '08:00:00',
+    }
+    const board = (payload: unknown) => (
+      new PlannerClient({ transport: respondWith(payload) }).getDepartures(BOARD_REQUEST)
+    )
+
+    it('posts the station and the time with the signal, and forbids redirects', async () => {
+      const transport = respondWith(boardFixture)
+      const { signal } = new AbortController()
+
+      await expect(new PlannerClient({ transport }).getDepartures(BOARD_REQUEST, signal)).resolves.toEqual(boardFixture)
+      expect(transport).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:8012/api/planner/departures', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(BOARD_REQUEST),
+        redirect: 'error',
+        signal,
+      })
+    })
+
+    it('accepts a board without rows, and a row without a name, colour, headsign or platform', async () => {
+      const empty = { ...boardFixture, within_the_hour: false, rows: [] }
+      const bare = {
+        ...boardFixture,
+        rows: [{ ...boardRowFixture, route_short_name: null, route_color: null, headsign: null, platform_code: null }],
+      }
+
+      await expect(board(empty)).resolves.toEqual(empty)
+      await expect(board(bare)).resolves.toEqual(bare)
+    })
+
+    const [departure] = boardRowFixture.departures
+    const without = (record: object, field: string) => (
+      Object.fromEntries(Object.entries(record).filter(([key]) => key !== field))
+    )
+    it.each([
+      ...Object.keys(boardFixture).map((field) => [field, without(boardFixture, field)] as const),
+      ...Object.keys(boardRowFixture).map((field) => (
+        [`rows.${field}`, { ...boardFixture, rows: [without(boardRowFixture, field)] }] as const
+      )),
+      ...Object.keys(departure).map((field) => [
+        `departures.${field}`,
+        { ...boardFixture, rows: [{ ...boardRowFixture, departures: [departure, without(departure, field)] }] },
+      ] as const),
+    ])('refuses an answer without %s', async (_, payload) => {
+      await expect(board(payload)).rejects.toMatchObject({ code: 'invalid_response', status: 502 })
+    })
+
+    it.each([
+      ['an unknown mode', { rows: [{ ...boardRowFixture, route_mode: 'tube' }] }],
+      ['a row without departures', { rows: [{ ...boardRowFixture, departures: [] }] }],
+      ['a confirmed operation', { operation_confirmed: true }],
+    ])('refuses %s', async (_, change) => {
+      await expect(board({ ...boardFixture, ...change })).rejects.toMatchObject({ code: 'invalid_response' })
+    })
+
+    it.each([
+      [404, async () => ({ detail: 'Not Found' })],
+      [405, async () => ({ detail: 'Method Not Allowed' })],
+      [404, async () => { throw new SyntaxError('no JSON') }],
+    ])('does not take the %i of an older planner for a station that is gone', async (status, json) => {
+      const client = new PlannerClient({ transport: async () => ({ ok: false, status, json }) })
+
+      await expect(client.getDepartures(BOARD_REQUEST)).rejects.toMatchObject({ code: 'request_failed', status })
+    })
   })
 
   it.each([

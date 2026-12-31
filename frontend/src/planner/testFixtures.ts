@@ -1,6 +1,8 @@
 // Test data shared by the planner tests (copied from the mobile app fixtures).
 import type { JourneyItem } from './journeyFormat'
-import type { JourneySearchResponse, PathStop, ScheduledLeg, ScheduledTransfer, TransferSuggestion } from './types'
+import type {
+  BoardRow, DepartureBoardResponse, JourneySearchResponse, PathStop, ScheduledLeg, ScheduledTransfer, TransferSuggestion,
+} from './types'
 
 export const directJourneyFixture: JourneySearchResponse = {
   snapshot: {
@@ -226,4 +228,26 @@ export function u2S25Item(
       transfers: [{ ...twoLegSuggestionFixture.transfers[0], pathway_traversal_seconds: 236, ...transfer }],
     },
   }
+}
+
+export const boardRowFixture: BoardRow = {
+  route_short_name: 'U2',
+  route_mode: 'u_bahn',
+  route_color: '#9C2D91',
+  headsign: 'S+U Pankow (Berlin)',
+  stop_id: 'de:11000:900056102::4',
+  stop_name: 'U Nollendorfplatz (Berlin)',
+  platform_code: '4',
+  departures: [
+    { service_date: '2026-11-03', departure_time: '08:02:00', trip_id: '308887037' },
+    { service_date: '2026-11-03', departure_time: '08:12:00', trip_id: '308887038' },
+  ],
+}
+
+export const boardFixture: DepartureBoardResponse = {
+  snapshot: directJourneyFixture.snapshot as DepartureBoardResponse['snapshot'],
+  operation_confirmed: false,
+  operation_message: directJourneyFixture.operation_message,
+  within_the_hour: true,
+  rows: [boardRowFixture],
 }

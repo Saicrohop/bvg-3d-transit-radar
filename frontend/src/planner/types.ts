@@ -51,6 +51,44 @@ export type StationJourneySearchRequest = {
   without_bus?: true
 } & ({ departure_after: string } | { arrival_by: string })
 
+/** The time is that of the service day. */
+export interface DepartureBoardRequest {
+  station_id: string
+  service_date: string
+  departure_after: string
+}
+
+export interface BoardDeparture {
+  /** May be the day before or after; the time may pass 24:00:00. */
+  service_date: string
+  departure_time: string
+  trip_id: string
+}
+
+/** One line to one destination from one platform, with its next departure and up to two more. */
+export interface BoardRow {
+  route_short_name: string | null
+  route_mode: TransitMode
+  route_color: string | null
+  headsign: string | null
+  stop_id: string
+  stop_name: string
+  platform_code: string | null
+  departures: BoardDeparture[]
+}
+
+export interface DepartureBoardResponse {
+  snapshot: SnapshotMetadata & {
+    calendar_min_date: string
+    calendar_max_date: string
+  }
+  operation_confirmed: false
+  operation_message: string
+  /** False when the rows are those of the next 12 hours, for want of any within the hour. */
+  within_the_hour: boolean
+  rows: BoardRow[]
+}
+
 /** How to go on from a platform whose trip has just left. */
 export interface AfterMissedConnection {
   service_date: string

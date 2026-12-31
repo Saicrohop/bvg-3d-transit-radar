@@ -1165,40 +1165,63 @@ def _earliest_first(journeys: Sequence[tuple[int, int, int]]) -> list[tuple[int,
     return kept
 
 
-def _without_waiting(journeys: Sequence[tuple[int, int, int]]) -> list[tuple[int, int, int]]:
-    """Without those that let a better train go by: the search need not know them."""
+def _unbeaten(journeys: Sequence[tuple[int, int, int]]) -> list[tuple[int, int, int]]:
+    """Without those for which another leaves no earlier, arrives no later and has no more
+    changes."""
     return [
         one
         for one in journeys
         if not any(
-            other[0] >= one[0] and other[1] < one[1] and other[2] <= one[2] for other in journeys
+            other != one and other[0] >= one[0] and other[1] <= one[1] and other[2] <= one[2]
+            for other in journeys
         )
     ]
+
+
+def _has_one_beaten(journeys: Sequence[tuple[int, int, int]]) -> bool:
+    """Whether the start of the list is another one without the rule of _unbeaten."""
+    # Of the same departure and number of changes the first to arrive, for the search does
+    # not let a train go by.
+    soonest: dict[tuple[int, int], int] = {}
+    for departure, arrival, count in journeys:
+        soonest[departure, count] = min(arrival, soonest.get((departure, count), arrival))
+    listed = _earliest_first([(key[0], arrival, key[1]) for key, arrival in soonest.items()])
+    return listed[:4] != _earliest_first(_unbeaten(journeys))[:4]
 
 
 def test_random_departures_give_the_start_of_the_full_list(tmp_path: Path) -> None:
     rng = random.Random(3)
     lines = {"N1": "AX", "N2": "XB", "N3": "AY", "N4": "YB", "N5": "XY", "N6": "YX"}
-    several, over_two_days, after_more_changes, of_many = 0, 0, 0, 0
-    for night in range(24):
+    lines |= {"N7": "AU", "N8": "UV", "N9": "VB"}
+    several, over_two_days, after_more_changes, of_many, with_beaten = 0, 0, 0, 0, 0
+
+    for night in range(36):
         # Minutes from the start of Monday: by day, in the evening or in the night.
         first = rng.choice([rng.randint(8 * 60, 14 * 60), rng.randint(22 * 60, 25 * 60)])
         rides: list[tuple[date, str, int, int]] = []
-        for _ in range(rng.randint(30, 70)):
+        for _ in range(rng.randint(30, 70) if night % 3 else 12):
             departure = first + rng.randint(-10, 240)
             day = MONDAY if departure < 24 * 60 else rng.choice([MONDAY, TUESDAY])
             # In steps of five minutes, so that many arrive at the same time.
             arrival = departure + rng.randint(1, 45)
-            rides.append((day, rng.choice(list(lines)), departure, arrival + -arrival % 5))
-        trips: list[Trip] = []
-        for day, line, departure, arrival in rides:
-            offset = (day - MONDAY).days * 24 * 60
-            start, end = lines[line]
-            calls = f"{start} {_clock(departure - offset)}, {end} {_clock(arrival - offset)}"
-            trips.append((line, _WEEKDAYS[day.weekday()], calls))
-        directory = tmp_path / str(night)
-        directory.mkdir()
-        search = _search(_planner(directory, *trips))
+            rides.append((day, f"N{rng.randint(1, 6)}", departure, arrival + -arrival % 5))
+        if night % 3 == 0:
+            # Seldom there by chance: one change, two that leave later and arrive at the same
+            # time, and two of another way that leave between them and arrive after them.
+            start = first + rng.randint(0, 60)
+            end = start + 60 + -start % 5
+            between, after = start + rng.randint(1, 20), end + rng.choice([5, 10])
+            day = MONDAY if start < 24 * 60 else rng.choice([MONDAY, TUESDAY])
+            rides += [
+                (day, "N1", start, start + 5),
+                (day, "N2", start + 8, end),
+                (day, "N1", start + 20, start + 25),
+                (day, "N5", start + 28, start + 33),
+                (day, "N4", start + 36, end),
+                (day, "N7", between, between + 5),
+                (day, "N8", between + 8, between + 13),
+                (day, "N9", between + 16, after),
+            ]
         by_day = [
             _all_journeys(
                 [
@@ -1209,6 +1232,15 @@ def test_random_departures_give_the_start_of_the_full_list(tmp_path: Path) -> No
             )
             for day in (MONDAY, TUESDAY)
         ]
+        trips: list[Trip] = []
+        for day, line, departure, arrival in rides:
+            offset = (day - MONDAY).days * 24 * 60
+            start, end = lines[line]
+            calls = f"{start} {_clock(departure - offset)}, {end} {_clock(arrival - offset)}"
+            trips.append((line, _WEEKDAYS[day.weekday()], calls))
+        directory = tmp_path / str(night)
+        directory.mkdir()
+        search = _search(_planner(directory, *trips))
 
         # Then "Later", again and again: a minute after the last departure listed.
         wanted = first
@@ -1231,19 +1263,20 @@ def test_random_departures_give_the_start_of_the_full_list(tmp_path: Path) -> No
             ]
             assert found.direct == []
             assert len(shown) <= 4
-            assert set(shown) <= {*in_time[0], *in_time[1]}
             full, *of_each_day = (
-                _earliest_first([one for of_day in days for one in _without_waiting(of_day)] + more)
-                for days, more in ((in_time, shown), (in_time[:1], []), (in_time[1:], []))
+                _earliest_first(_unbeaten(some))
+                for some in (in_time[0] + in_time[1], *in_time)
             )
             assert shown == full[: len(shown)], (night, _clock(wanted))
             assert shown or not full
             # Something is left out only where a day may go on after the four asked for, or
-            # where both have a journey with the same arrival.
-            arrivals = [{one[1] for one in of_day} for of_day in of_each_day]
-            if arrivals[0].isdisjoint(arrivals[1]) and max(map(len, arrivals)) < 4:
-                assert shown == full[:4], (night, _clock(wanted))
-            if not arrivals[1] or not arrivals[0]:
+            # where it chose a journey for which the whole list has one that leaves earlier.
+            is_known = max(map(len, of_each_day)) < 4 and all(
+                any(one[0] >= chosen[0] and one[1] <= chosen[1] for one in full)
+                for of_day in of_each_day
+                for chosen in of_day
+            )
+            if is_known or not all(of_each_day):
                 assert shown == full[:4], (night, _clock(wanted))
             if not shown:
                 break
@@ -1254,9 +1287,10 @@ def test_random_departures_give_the_start_of_the_full_list(tmp_path: Path) -> No
                 len({one[2] for one in by_day[0] + by_day[1] if one[1] == arrival}) > 1
                 for _, arrival, _ in shown
             )
+            with_beaten += _has_one_beaten(in_time[0] + in_time[1])
             wanted = shown[-1][0] + 1
     # The timetables are of the kind that this is about.
-    assert min(several, over_two_days, after_more_changes, of_many) >= 10
+    assert min(several, over_two_days, after_more_changes, of_many, with_beaten) >= 8
 
 
 def test_random_direct_arrivals_are_the_last_ones(tmp_path: Path) -> None:
@@ -1879,8 +1913,7 @@ def test_random_journeys_with_the_options_are_those_of_a_brute_force(tmp_path: P
                     # A direct one of tomorrow does not take the place of these.
                     most = min(count for *_, count in shown[:1]) if options.fewer_changes else 99
                     possible = [one for one in in_time if 1 < one[2] <= most]
-                    assert set(shown) <= set(possible), case
-                    full = _earliest_first(_without_waiting(possible) + shown)
+                    full = _earliest_first(_unbeaten(possible))
                     assert shown == full[: len(shown)], case
                     if not tomorrow:
                         assert shown == full[:4], case
@@ -2005,3 +2038,38 @@ def test_a_departure_hidden_by_a_way_with_fewer_changes_is_found(tmp_path: Path)
     found = _search(planner).departing(MONDAY, "08:00:00", direct_limit=5)
 
     assert _with_changes(found.changes) == [("08:10", "09:00", 1), ("08:29", "09:43", 3)]
+
+
+def test_a_journey_that_a_withheld_one_beats_is_left_out(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("monday", "ATB", "08:10", "09:00"),
+        # Withheld, for it changes more than the first.
+        *_way("monday", "AUVWB", "08:20", "09:00"),
+        *_way("monday", "AXYZB", "08:15", "09:05"),
+        *_way("monday", "ATB", "08:30", "09:30"),
+    )
+
+    found = _search(planner).departing(MONDAY, "08:00:00", direct_limit=5)
+
+    assert _with_changes(found.changes) == [("08:10", "09:00", 1), ("08:30", "09:30", 1)]
+
+
+def test_a_withheld_journey_of_the_other_service_day_beats_one_too(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("tuesday", "ATB", "00:00", "01:33"),
+        *_way("tuesday", "AUVWB", "00:10", "01:33"),
+        *_way("monday", "AXYZB", "24:05", "25:40"),
+        *_way("monday", "ATB", "24:04", "25:50"),
+        *_way("monday", "ATB", "24:30", "26:00"),
+    )
+    search = _search(planner)
+
+    found = search.departing(MONDAY, "23:45:00", direct_limit=5)
+
+    # Monday alone chose 24:05 and passed over 24:04, so the list ends before that...
+    assert _with_changes(found.changes) == [("00:00", "01:33", 1)]
+    # ... and nothing is lost for who goes on from there.
+    later = search.departing(TUESDAY, "00:01:00", direct_limit=5)
+    assert _with_changes(later.changes)[0] == ("00:10", "01:33", 3)

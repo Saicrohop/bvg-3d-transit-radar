@@ -1121,9 +1121,10 @@ class LocalGtfsSchedulePlanner:
 
         Each next journey departs later and arrives later than the one before
         it. Of those that arrive at the same time it is the one with the fewest
-        changes, and of these the last to leave. The first is
-        find_earliest_journey_between's; the same arrival window applies to all,
-        so there may be fewer than ``limit``.
+        changes, and of these the last to leave. None is given that another one
+        beats, even one not given: leaving no earlier, arriving no later and with
+        no more changes. The first is find_earliest_journey_between's; the same
+        arrival window applies to all, so there may be fewer than ``limit``.
         ``arrive_by``, itself included, takes the place of that window, and
         journeys with fewer than ``least_transfers`` are passed over. Those with
         more than ``most_transfers`` are not looked for. ``first_arrival``, when it
@@ -1464,7 +1465,8 @@ class LocalGtfsSchedulePlanner:
 
         A ``limit`` counts one for each arrival, the first: the next one leaves and
         arrives later than that. The others of its arrival come too, and may leave
-        after the next one. The search ends with the last one counted.
+        after the next one, which none of them beats. The search ends with the last
+        one counted.
         """
         if type(service_date) is not date:
             raise ValueError("service_date must be a date, not a datetime")
@@ -1522,6 +1524,8 @@ class LocalGtfsSchedulePlanner:
         last_departure_seconds = -1
         latest_variant_seconds = -1
         last_arrival_seconds = -1
+        # The (transfers, origin departure) of those that do not count.
+        variants: list[tuple[int, int]] = []
         arrivals_found = 0
         labels: list[_SearchLabel] = []
         best_label_by_state: dict[tuple[int, int, int], int] = {}
@@ -1585,6 +1589,13 @@ class LocalGtfsSchedulePlanner:
             # What leaves no later than a journey found before arrives later too.
             if every_departure and label.origin_departure_seconds <= last_departure_seconds:
                 continue
+            # Nor is it any better than a variant with no more changes that leaves no earlier.
+            if any(
+                transfer_count <= label.transfer_count
+                and origin_departure >= label.origin_departure_seconds
+                for transfer_count, origin_departure in variants
+            ):
+                continue
             event_index = trip_events.trip_offsets[label.trip_index] + label.position
             current_arrival = trip_events.arrival_seconds[event_index]
             current_stop_index = trip_events.stop_indexes[event_index]
@@ -1616,6 +1627,8 @@ class LocalGtfsSchedulePlanner:
                 last_arrival_seconds = current_arrival
                 if is_next_arrival or limit is None:
                     last_departure_seconds = label.origin_departure_seconds
+                else:
+                    variants.append((label.transfer_count, label.origin_departure_seconds))
                 continue
 
             next_position = label.position + 1

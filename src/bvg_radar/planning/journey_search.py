@@ -525,15 +525,12 @@ def _each_later(
     # A day with as many as asked for may go on after its last one: from there on
     # something could be missing. The earliest arrival of all is right in any case.
     known_until = [_departure(journeys[-1]) for journeys in found if len(journeys) >= limit]
-    # A day also passed over what leaves before its own choice for an arrival. When the
-    # one given for that arrival leaves earlier still, something could be missing too.
-    departure_by_arrival = {_arrival(journey): _departure(journey) for journey in kept}
-    known_until += [
-        given
-        for journey in chain(*found)
-        if (given := departure_by_arrival.get(_arrival(journey))) is not None
-        and given < _departure(journey)
-    ]
+    # A day also passed over what leaves before its own choices. Where the last one kept
+    # by then leaves earlier than such a choice, something could be missing too.
+    for journey in chain(*found):
+        last_kept = max(_departure(one) for one in kept if _arrival(one) <= _arrival(journey))
+        if last_kept < _departure(journey):
+            known_until.append(last_kept)
     if known_until:
         kept[1:] = [
             journey for journey in kept[1:] if _departure(journey) <= min(known_until)
@@ -543,15 +540,24 @@ def _each_later(
 
 def _one_for_each_arrival(journeys: Iterable[ScheduledJourney]) -> list[ScheduledJourney]:
     """By arrival, each leaving later than the one before it; of the same arrival the
-    one with the fewest changes, and of these the last to leave."""
+    one with the fewest changes, and of these the last to leave. None that another one
+    beats, even one that is not kept."""
     kept: list[ScheduledJourney] = []
+    passed_over: list[ScheduledJourney] = []
     for journey in sorted(
         journeys, key=lambda one: (_arrival(one), len(one.legs), -_departure(one).timestamp())
     ):
-        if not kept or (
+        is_later = not kept or (
             _departure(journey) > _departure(kept[-1]) and _arrival(journey) > _arrival(kept[-1])
+        )
+        # Those passed over arrive no later.
+        if is_later and not any(
+            _departure(other) >= _departure(journey) and len(other.legs) <= len(journey.legs)
+            for other in passed_over
         ):
             kept.append(journey)
+        else:
+            passed_over.append(journey)
     return kept
 
 

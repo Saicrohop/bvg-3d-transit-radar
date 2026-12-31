@@ -1,4 +1,5 @@
 import csv
+import random
 from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
@@ -2468,3 +2469,148 @@ def test_with_an_earliest_departure_the_latest_journeys_take_one_search(
         ("07:10", "07:20", ["R1-0"])
     ]
     assert starts == [parse_gtfs_time("07:05:00")]
+
+
+def _record_searches(
+    monkeypatch: pytest.MonkeyPatch, planner: LocalGtfsSchedulePlanner
+) -> list[tuple[str, str]]:
+    """The window of every search from now on, as (from, until)."""
+    windows: list[tuple[str, str]] = []
+    search = planner._search
+
+    def recorded(departures_from: dict[str, int], *args: object, **options: object) -> object:
+        start, end = min(departures_from.values()), options["arrive_by_seconds"]
+        windows.append(tuple(f"{at // 3600:02d}:{at // 60 % 60:02d}" for at in (start, end)))
+        return search(departures_from, *args, **options)
+
+    monkeypatch.setattr(planner, "_search", recorded)
+    return windows
+
+
+@pytest.mark.parametrize(
+    ("arrivals", "options", "searched_until"),
+    [
+        # Two are asked for: it goes on until both are there.
+        (("08:20", "08:59"), {}, ["09:00"]),
+        (("08:20", "09:20"), {}, ["09:00", "10:00"]),
+        (("10:20", "11:20"), {}, ["09:00", "10:00", "11:00", "12:00"]),
+        # Without them the usual window ends here, or a longer one is searched whole.
+        (("08:20", "15:20"), {}, ["09:00", "10:00", "11:00", "12:00"]),
+        (
+            ("08:20", "15:20"),
+            {"arrive_by": "16:00:00"},
+            ["09:00", "10:00", "11:00", "12:00", "16:00"],
+        ),
+        # No window for the last few minutes alone.
+        (("08:20", "09:20"), {"arrive_by": "09:59:00"}, ["09:59"]),
+        # Shorter windows than the first arrival have nothing.
+        (("10:20", "10:40"), {"first_arrival": "10:20:00"}, ["11:00"]),
+        (("10:20", "10:40"), {"first_arrival": "10:20:00", "arrive_by": "10:50:00"}, ["10:50"]),
+    ],
+)
+def test_the_window_of_the_next_journeys_grows_only_when_needed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    arrivals: tuple[str, str],
+    options: dict[str, str],
+    searched_until: list[str],
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {"R1": [[("S1", f"{time[:3]}{int(time[3:]) - 5:02d}"), ("S3", time)] for time in arrivals]},
+        [],
+    )
+    windows = _record_searches(monkeypatch, planner)
+
+    planner.find_next_journeys_between(
+        origin_stop_ids=("S1",),
+        destination_stop_ids=("S3",),
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+        limit=2,
+        **options,
+    )
+
+    assert windows == [("08:00", end) for end in searched_until]
+
+
+def test_windows_too_short_for_any_journey_are_not_searched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS", {"R1": [[("S1", "09:00"), ("S3", "11:30")]]}, []
+    )
+    windows = _record_searches(monkeypatch, planner)
+
+    assert _next_journeys(planner, limit=1) == [("09:00", "11:30", ["R1-0"])]
+    assert windows == [("08:00", "11:00"), ("08:00", "12:00")]
+
+    windows.clear()
+    assert _latest_journeys(planner, "12:00:00", limit=1) == [("09:00", "11:30", ["R1-0"])]
+    assert windows == [("09:00", "12:00")]
+
+
+def test_the_latest_journeys_skip_windows_after_a_known_last_departure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS", {"R1": [[("S1", "07:10"), ("S3", "07:20")]]}, []
+    )
+    windows = _record_searches(monkeypatch, planner)
+
+    found = _latest_journeys(planner, "10:00:00", limit=1, last_departure="07:10:00")
+
+    assert found == [("07:10", "07:20", ["R1-0"])]
+    assert windows == [("07:00", "10:00")]
+
+
+def test_random_growing_windows_give_the_journeys_of_one_long_search(tmp_path: Path) -> None:
+    rng = random.Random(6)
+    stops = ["S1", "S2", "S3", "S4"]
+    in_several_windows = 0
+    for number in range(12):
+        lines: dict[str, list[list[tuple[str, str]]]] = {}
+        for route_id in ("R1", "R2", "R3", "R4", "R5", "R6"):
+            calls = rng.sample(stops, rng.randint(2, 4))
+            lines[route_id] = []
+            for _ in range(rng.randint(2, 14)):
+                minute = rng.randint(8 * 60, 16 * 60)
+                trip = []
+                for stop_id in calls:
+                    trip.append((stop_id, f"{minute // 60:02d}:{minute % 60:02d}"))
+                    # Trips of a line overtake each other, and some take hours.
+                    minute += rng.choice([2, 5, 10, 25, 70])
+                lines[route_id].append(trip)
+        planner = _write_lines(
+            tmp_path / str(number), lines, [_transfer_row(stop, stop, 2, 120) for stop in stops]
+        )
+        for hours in (4, 8):
+            for limit in (1, 4):
+                for least_transfers in (0, 1):
+                    for most_transfers in (None, 0, 1, 2):
+                        for without in (frozenset(), frozenset({"R1", "R4"})):
+                            options = {
+                                "service_date": SERVICE_DATE,
+                                "limit": limit,
+                                "least_transfers": least_transfers,
+                                "most_transfers": most_transfers,
+                                "without_route_ids": without,
+                            }
+                            one_search = planner._search(
+                                {"S1": 8 * 3600},
+                                ("S3",),
+                                arrive_by_seconds=(8 + hours) * 3600,
+                                **options,
+                            )
+
+                            found = planner.find_next_journeys_between(
+                                origin_stop_ids=("S1",),
+                                destination_stop_ids=("S3",),
+                                departure_after="08:00:00",
+                                arrive_by=f"{8 + hours:02d}:00:00",
+                                **options,
+                            )
+
+                            assert found == one_search, (number, options)
+                            in_several_windows += bool(found) and found[-1].arrival_time > "09:00"
+    assert in_several_windows >= 100

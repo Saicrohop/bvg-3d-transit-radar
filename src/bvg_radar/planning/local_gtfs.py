@@ -468,6 +468,19 @@ def _disjoint_stop_id_sets(
     return origins, destinations
 
 
+def _growing_spans(whole_seconds: int, least_seconds: int) -> Iterator[int]:
+    """The lengths of the windows to search one after the other, the whole one last.
+
+    A short window is much faster, so it starts with an hour and adds one at a time,
+    up to four. Those shorter than ``least_seconds`` cannot hold a journey, and for
+    the last few minutes alone it is not worth stopping before the end.
+    """
+    for span_seconds in range(3600, EARLIEST_JOURNEY_MAX_HORIZON_SECONDS + 1, 3600):
+        if least_seconds <= span_seconds <= whole_seconds - 3600:
+            yield span_seconds
+    yield whole_seconds
+
+
 def _present_columns(
     stop_time_index: Mapping[str, _StopTimeColumns], stop_ids: Iterable[str]
 ) -> list[_StopTimeColumns]:
@@ -1101,6 +1114,7 @@ class LocalGtfsSchedulePlanner:
         least_transfers: int = 0,
         most_transfers: int | None = None,
         without_route_ids: frozenset[str] = frozenset(),
+        first_arrival: str | None = None,
     ) -> tuple[ScheduledJourney, ...]:
         """The earliest-arrival route and the ones worth taking after it.
 
@@ -1109,7 +1123,8 @@ class LocalGtfsSchedulePlanner:
         window applies to all, so there may be fewer than ``limit``.
         ``arrive_by``, itself included, takes the place of that window, and
         journeys with fewer than ``least_transfers`` are passed over. Those with
-        more than ``most_transfers`` are not looked for.
+        more than ``most_transfers`` are not looked for. ``first_arrival``, when it
+        is known that none arrives before it, only saves time.
         """
         if type(limit) is not int or limit < 1:
             raise ValueError("limit must be a positive integer")
@@ -1126,6 +1141,7 @@ class LocalGtfsSchedulePlanner:
             least_transfers=least_transfers,
             most_transfers=most_transfers,
             without_route_ids=without_route_ids,
+            first_arrival=first_arrival,
         )
 
     def _next_journeys_between(
@@ -1140,22 +1156,53 @@ class LocalGtfsSchedulePlanner:
         least_transfers: int = 0,
         most_transfers: int | None = None,
         without_route_ids: frozenset[str] = frozenset(),
+        first_arrival: str | None = None,
     ) -> tuple[ScheduledJourney, ...]:
         departure_after_seconds = parse_gtfs_time(departure_after)
-        return self._search(
-            # In stop_id order so equal-cost ties do not depend on caller order.
-            {stop_id: departure_after_seconds for stop_id in sorted(origin_stop_ids)},
-            destination_stop_ids,
-            service_date=service_date,
-            arrive_by_seconds=(
-                parse_gtfs_time(arrive_by)
-                if arrive_by is not None
-                else departure_after_seconds + EARLIEST_JOURNEY_MAX_HORIZON_SECONDS
-            ),
-            limit=limit,
-            least_transfers=least_transfers,
-            most_transfers=most_transfers,
-            without_route_ids=without_route_ids,
+        whole_seconds = (
+            parse_gtfs_time(arrive_by) - departure_after_seconds
+            if arrive_by is not None
+            else EARLIEST_JOURNEY_MAX_HORIZON_SECONDS
+        )
+        least_seconds = self._least_seconds_between(origin_stop_ids, destination_stop_ids)
+        if first_arrival is not None:
+            least_seconds = max(
+                least_seconds, parse_gtfs_time(first_arrival) - departure_after_seconds
+            )
+        journeys: tuple[ScheduledJourney, ...] = ()
+        # They are found by arrival, so a window has the first ones of a longer one.
+        for span_seconds in _growing_spans(whole_seconds, least_seconds):
+            journeys = self._search(
+                # In stop_id order so equal-cost ties do not depend on caller order.
+                {stop_id: departure_after_seconds for stop_id in sorted(origin_stop_ids)},
+                destination_stop_ids,
+                service_date=service_date,
+                arrive_by_seconds=departure_after_seconds + span_seconds,
+                limit=limit,
+                least_transfers=least_transfers,
+                most_transfers=most_transfers,
+                without_route_ids=without_route_ids,
+            )
+            if len(journeys) == limit:
+                break
+        return journeys
+
+    def _least_seconds_between(
+        self, origin_stop_ids: Sequence[str], destination_stop_ids: Sequence[str]
+    ) -> int:
+        """No journey between these stops takes less, however good the connections."""
+        self._ensure_stop_time_index()
+        try:
+            origins = [self._stop_index_by_id[stop_id] for stop_id in origin_stop_ids]
+            destinations = frozenset(
+                self._stop_index_by_id[stop_id] for stop_id in destination_stop_ids
+            )
+        except KeyError:
+            # The search itself refuses an unknown stop.
+            return 0
+        least_seconds = self._least_seconds_to(destinations)
+        return min(
+            least_seconds.get(origin, EARLIEST_JOURNEY_MAX_HORIZON_SECONDS) for origin in origins
         )
 
     def find_latest_journeys_between(
@@ -1169,6 +1216,7 @@ class LocalGtfsSchedulePlanner:
         depart_from: str | None = None,
         most_transfers: int | None = None,
         without_route_ids: frozenset[str] = frozenset(),
+        last_departure: str | None = None,
     ) -> tuple[ScheduledJourney, ...]:
         """Journeys that arrive by then, the latest departure first; each next one
         leaves and arrives earlier.
@@ -1176,6 +1224,7 @@ class LocalGtfsSchedulePlanner:
         An arrival at ``arrive_by`` itself still counts. None leaves before
         ``depart_from`` or more than EARLIEST_JOURNEY_MAX_HORIZON_SECONDS before
         ``arrive_by``. With fewer than ``limit``, these are all there are.
+        ``last_departure``, when it is known that none leaves after it, only saves time.
         """
         if type(limit) is not int or limit < 1:
             raise ValueError("limit must be a positive integer")
@@ -1187,14 +1236,20 @@ class LocalGtfsSchedulePlanner:
             parse_gtfs_time(depart_from) if depart_from is not None else 0,
         )
         latest: list[ScheduledJourney] = []
-        # A short window is much faster: an hour more only when it gives too few. Who
-        # gives depart_from has made it short already.
-        for window_seconds in range(
-            3600 if depart_from is None else EARLIEST_JOURNEY_MAX_HORIZON_SECONDS,
-            EARLIEST_JOURNEY_MAX_HORIZON_SECONDS + 1,
-            3600,
-        ):
-            start = max(earliest_start, arrive_by_seconds - window_seconds)
+        whole_seconds = arrive_by_seconds - earliest_start
+        least_seconds = self._least_seconds_between(origins, destinations)
+        if last_departure is not None:
+            least_seconds = max(
+                least_seconds, arrive_by_seconds - parse_gtfs_time(last_departure)
+            )
+        # One search when depart_from is given.
+        spans = (
+            _growing_spans(whole_seconds, least_seconds)
+            if depart_from is None
+            else (whole_seconds,)
+        )
+        for span_seconds in spans:
+            start = arrive_by_seconds - span_seconds
             journeys = self._search(
                 {stop_id: start for stop_id in sorted(origins)},
                 destinations,
@@ -1212,7 +1267,7 @@ class LocalGtfsSchedulePlanner:
                     latest[-1].arrival_time
                 ):
                     latest.append(journey)
-            if start == earliest_start or len(latest) >= limit:
+            if len(latest) >= limit:
                 break
         return tuple(latest[:limit])
 

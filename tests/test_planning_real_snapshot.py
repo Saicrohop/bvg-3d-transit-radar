@@ -78,6 +78,8 @@ PAIRS = {
 
 
 Json = dict[str, Any]
+# As the site asks for 09:00: to the end of the minute.
+ARRIVE_BY_NINE = "09:00:59"
 
 
 @dataclass(frozen=True)
@@ -91,14 +93,25 @@ class Kind:
     def is_arrival(self) -> bool:
         return "arrival_by" in self.fields
 
+    @property
+    def is_ordinary(self) -> bool:
+        """Without any option."""
+        return len(self.fields) == 1
+
+    @property
+    def asked_time(self) -> str:
+        if self.is_arrival:
+            return f"arriving by {self.fields['arrival_by']}"
+        return f"leaving at {self.fields['departure_after']}"
+
 
 KINDS = {
     "departing": Kind({"departure_after": "08:00:00"}, P95_BUDGET_SECONDS),
     "fewer changes": Kind({"departure_after": "08:00:00", "fewer_changes": True}),
     "without buses": Kind({"departure_after": "08:00:00", "without_bus": True}),
-    "arriving": Kind({"arrival_by": "09:00:00"}),
-    "arriving, fewer changes": Kind({"arrival_by": "09:00:00", "fewer_changes": True}),
-    "arriving, without buses": Kind({"arrival_by": "09:00:00", "without_bus": True}),
+    "arriving": Kind({"arrival_by": ARRIVE_BY_NINE}),
+    "arriving, fewer changes": Kind({"arrival_by": ARRIVE_BY_NINE, "fewer_changes": True}),
+    "arriving, without buses": Kind({"arrival_by": ARRIVE_BY_NINE, "without_bus": True}),
     "late evening": Kind({"departure_after": "23:50:00"}),
 }
 WITHOUT_BUSES = ("without buses", "arriving, without buses")
@@ -275,7 +288,10 @@ def test_first_answer_after_loading(ask: Ask) -> None:
         )
         for direct_limit in (4, 3)
     ]
-    print(f"\nfirst answer after loading: {first[1]:.2f}s, the same search again {again[1]:.2f}s")
+    print(
+        f"\nfirst answer after loading (no target), {KINDS['departing'].asked_time}: "
+        f"{first[1]:.2f}s, the same search again {again[1]:.2f}s"
+    )
     assert _journeys(first[0])
 
 
@@ -331,8 +347,8 @@ def test_station_query_p95_under_two_seconds(
     ordered = sorted(durations)
     p95 = ordered[math.ceil(0.95 * len(ordered)) - 1]
     print(
-        f"\nstation query (direct + earliest) over {len(ordered)} runs: "
-        f"p95={p95:.3f}s max={ordered[-1]:.3f}s "
+        f"\nstation query (direct + earliest), leaving from 06:00 to 22:00, {len(ordered)} runs: "
+        f"p95={p95:.3f}s (target <= {P95_BUDGET_SECONDS:.0f}s) max={ordered[-1]:.3f}s "
         f"median={ordered[len(ordered) // 2]:.3f}s "
         f"origins/destinations={len(nollendorfplatz)}/{len(alexanderplatz)} platforms "
         f"earliest_found={earliest_found} direct_routes={sorted(filter(None, direct_route_names))}"
@@ -372,7 +388,10 @@ def test_next_journeys_with_a_change_under_two_seconds(
 
     ordered = sorted(durations)
     p95 = ordered[math.ceil(0.95 * len(ordered)) - 1]
-    print(f"\nnext four with a change: p95={p95:.3f}s max={ordered[-1]:.3f}s")
+    print(
+        f"\nnext four with a change, leaving from 06:00 to 22:00: p95={p95:.3f}s "
+        f"(target <= {P95_BUDGET_SECONDS:.0f}s) max={ordered[-1]:.3f}s"
+    )
     assert p95 <= P95_BUDGET_SECONDS
 
 
@@ -453,15 +472,20 @@ def test_twenty_pairs_answer_in_time(name: str, answers: Answers) -> None:
     seconds = [answer.seconds for answer in by_pair.values()]
     alternatives = [answer.alternatives_seconds for answer in by_pair.values()]
     both = [answer.seconds + answer.alternatives_seconds for answer in by_pair.values()]
-    print(f"\n{name}, {len(by_pair)} pairs:")
-    for label, values in (("list", seconds), ("alternatives", alternatives), ("both", both)):
+    budget = KINDS[name].p95_budget_seconds
+    print(f"\n{name}, {KINDS[name].asked_time}, {len(by_pair)} pairs:")
+    for label, values in (
+        (f"list (target p95 <= {budget:.0f}s)", seconds),
+        ("alternatives (no target)", alternatives),
+        ("both (no target)", both),
+    ):
         slowest = sorted(zip(values, by_pair), reverse=True)[:3]
         print(
             f"  {label}: p95={_p95(values):.2f}s max={max(values):.2f}s "
             f"median={sorted(values)[len(values) // 2]:.2f}s; slowest: "
             + ", ".join(f"{pair} {value:.2f}s" for value, pair in slowest)
         )
-    assert _p95(seconds) <= KINDS[name].p95_budget_seconds
+    assert _p95(seconds) <= budget
 
 
 def test_the_pairs_have_answers(answers: Answers) -> None:
@@ -476,6 +500,21 @@ def test_the_pairs_have_answers(answers: Answers) -> None:
     for name in WITHOUT_BUSES:
         assert len(without_answer.pop(name)) <= len(PAIRS) // 4
     assert not any(without_answer.values()), without_answer
+
+
+def test_the_ordinary_answers_have_alternatives(answers: Answers) -> None:
+    """The checks of the alternatives would say nothing without any."""
+    counts = {
+        name: (
+            sum(len(answer.body["other_ways"]) for answer in by_pair.values()),
+            sum(len(list(_connections_after_missed(answer.body))) for answer in by_pair.values()),
+        )
+        for name, by_pair in answers.items()
+    }
+    print(f"\nother ways and connections after a missed one: {counts}")
+    for name, kind in KINDS.items():
+        if kind.is_ordinary:
+            assert min(counts[name]) >= 1, name
 
 
 @pytest.mark.parametrize("name", ["arriving", "arriving, without buses"])
@@ -535,11 +574,16 @@ def test_without_buses_no_ride_is_a_bus(answers: Answers) -> None:
     assert not any(counts[name] for name in WITHOUT_BUSES)
 
 
-def _lines_after_missed(body: Json) -> Iterator[Json]:
+def _connections_after_missed(body: Json) -> Iterator[Json]:
     for journey in (*_changes(body), *body["other_ways"]):
         for transfer in journey["transfers"]:
             if transfer["if_missed"] is not None:
-                yield from transfer["if_missed"]["lines"]
+                yield transfer["if_missed"]
+
+
+def _lines_after_missed(body: Json) -> Iterator[Json]:
+    for connection in _connections_after_missed(body):
+        yield from connection["lines"]
 
 
 @pytest.mark.parametrize(
@@ -626,7 +670,7 @@ def test_boards_of_the_big_stations_in_time(ask: Ask) -> None:
             )
             durations[name, departure_after] = seconds
             assert body["rows"]
-    print("\nboards: " + ", ".join(
+    print(f"\nboards (target for each <= {BOARD_BUDGET_SECONDS * 1000:.0f}ms): " + ", ".join(
         f"{name} {at} {seconds * 1000:.0f}ms" for (name, at), seconds in durations.items()
     ))
     assert max(durations.values()) <= BOARD_BUDGET_SECONDS

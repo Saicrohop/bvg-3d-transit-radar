@@ -1732,6 +1732,7 @@ def test_without_buses_no_part_of_the_answer_has_one(tmp_path: Path) -> None:
     planner = _planner(
         tmp_path,
         ("Bus", "monday", "A 08:01, B 08:10"),
+        ("Replacement", "monday", "A 08:02, B 08:12"),
         ("OldBus", "monday", "A 08:02, X 08:05"),
         ("Tram", "monday", "A 08:03, X 08:08"),
         ("Ferry", "monday", "X 08:12, B 08:20"),
@@ -1742,8 +1743,8 @@ def test_without_buses_no_part_of_the_answer_has_one(tmp_path: Path) -> None:
         ("Bus", "monday", "Y 08:10, B 08:21"),
         ("Train", "monday", "Y 08:11, B 08:25"),
         route_types={
-            "Bus": "700", "OldBus": "3", "Tram": "900", "Tram2": "900", "Ferry": "1000",
-            "Train": "109", "Unknown": "",
+            "Bus": "700", "Replacement": "714", "OldBus": "3", "Tram": "900", "Tram2": "900",
+            "Ferry": "1000", "Train": "109", "Unknown": "",
         },
     )
 

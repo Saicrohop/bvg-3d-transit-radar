@@ -10,7 +10,13 @@ from bvg_radar.planning.modes import route_mode
         (109, "s_bahn"),
         (900, "tram"),
         (3, "bus"),
+        (699, "other"),
         (700, "bus"),
+        (701, "bus"),
+        # Rail replacement.
+        (714, "bus"),
+        (799, "bus"),
+        (800, "other"),
         (2, "regional"),
         (100, "regional"),
         (106, "regional"),

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from itertools import chain
@@ -91,21 +91,26 @@ class JourneySearch:
         next_date = service_date + timedelta(days=1)
         if is_evening and self._covers(next_date):
             # The group shown is the one of tonight: with only changes left, a direct
-            # journey of the morning does not take their place. Nothing of the next day
-            # leaves before it starts, so it is asked unless enough journeys do.
+            # journey of the morning does not take their place. The next day is asked
+            # unless enough of tonight comes before all of it: direct journeys that leave
+            # before it starts, or changes that arrive before then, which it cannot beat.
             next_day_start = service_day_start(next_date)
             if not direct and not changes:
                 direct = self._direct_on([next_date], wanted, direct_limit, until)
                 changes = self._next_on([next_date], wanted, until, _changes_limit(direct))
-            elif direct and _count_before(next_day_start, direct) < direct_limit:
+            elif direct and _count_before(next_day_start, map(_departure, direct)) < direct_limit:
                 direct = _by_departure(
                     direct + self._direct_on([next_date], wanted, direct_limit, until)
                 )[:direct_limit]
-            elif not direct and _count_before(next_day_start, changes) < _TRANSFER_JOURNEY_LIMIT:
+            elif (
+                not direct
+                and _count_before(next_day_start, map(_arrival, changes))
+                < _TRANSFER_JOURNEY_LIMIT
+            ):
                 tomorrow = self._next_on(
                     [next_date], wanted, until, _TRANSFER_JOURNEY_LIMIT, least_transfers=1
                 )
-                changes = _each_later(changes, tomorrow)[:_TRANSFER_JOURNEY_LIMIT]
+                changes = _each_later([changes, tomorrow], _TRANSFER_JOURNEY_LIMIT)
         return FoundJourneys(direct, changes, wanted, until)
 
     def _direct_on(
@@ -137,7 +142,7 @@ class JourneySearch:
     ) -> list[ScheduledJourney]:
         """The earliest arrival of these service days and what follows it."""
         return _each_later(
-            *(
+            [
                 self._planner.find_next_journeys_between(
                     origin_stop_ids=self._origin,
                     destination_stop_ids=self._destination,
@@ -148,8 +153,9 @@ class JourneySearch:
                     least_transfers=least_transfers,
                 )
                 for day in days
-            )
-        )[:limit]
+            ],
+            limit,
+        )
 
     def other_ways(self, found: FoundJourneys) -> list[ScheduledJourney]:
         """Journeys with a change by other lines than those already found."""
@@ -204,7 +210,7 @@ class JourneySearch:
         ]
         return min(
             candidates,
-            key=lambda after: _absolute_time(after.service_date, after.arrival_time),
+            key=_arrival,
             default=None,
         )
 
@@ -218,47 +224,52 @@ def _line_names(journey: ScheduledJourney) -> tuple[str | None, ...]:
     return tuple(leg.route_short_name for leg in journey.legs)
 
 
+def _departure(journey: DirectScheduledJourney | ScheduledJourney) -> datetime:
+    return _absolute_time(journey.service_date, journey.departure_time)
+
+
+def _arrival(journey: DirectScheduledJourney | ScheduledJourney) -> datetime:
+    return _absolute_time(journey.service_date, journey.arrival_time)
+
+
 def _by_departure(journeys: list[DirectScheduledJourney]) -> list[DirectScheduledJourney]:
-    return sorted(
-        journeys,
-        key=lambda journey: _absolute_time(journey.service_date, journey.departure_time),
-    )
+    return sorted(journeys, key=_departure)
 
 
-def _count_before(
-    instant: datetime, journeys: Sequence[DirectScheduledJourney | ScheduledJourney]
-) -> int:
-    """How many of the journeys leave before this instant."""
-    return sum(
-        _absolute_time(journey.service_date, journey.departure_time) < instant
-        for journey in journeys
-    )
+def _count_before(instant: datetime, times: Iterable[datetime]) -> int:
+    return sum(time < instant for time in times)
 
 
 def _changes_limit(direct: list[DirectScheduledJourney]) -> int:
     return 1 if direct else _TRANSFER_JOURNEY_LIMIT
 
 
-def _each_later(*days: Sequence[ScheduledJourney]) -> list[ScheduledJourney]:
-    """The journeys of the service days by arrival, each leaving and arriving later."""
+def _each_later(
+    days: Sequence[Sequence[ScheduledJourney]], limit: int
+) -> list[ScheduledJourney]:
+    """The journeys of the service days by arrival, each leaving and arriving later.
+
+    Each day was searched for ``limit`` journeys. There may be fewer than that here,
+    but never one after a gap.
+    """
     found = [journeys for journeys in days if journeys]
     if len(found) < 2:
-        # Those of one day already are.
+        # Those of one day already are in order.
         return list(found[0]) if found else []
-
-    def instants(journey: ScheduledJourney) -> tuple[datetime, datetime]:
-        return (
-            _absolute_time(journey.service_date, journey.arrival_time),
-            _absolute_time(journey.service_date, journey.departure_time),
-        )
-
     # Of those that arrive at the same time the last to leave stays, so it goes first.
-    by_departure = sorted(chain(*found), key=lambda journey: instants(journey)[1], reverse=True)
+    by_departure = sorted(chain(*found), key=_departure, reverse=True)
     kept: list[ScheduledJourney] = []
-    for journey in sorted(by_departure, key=lambda journey: instants(journey)[0]):
-        if not kept or instants(journey)[1] > instants(kept[-1])[1]:
+    for journey in sorted(by_departure, key=_arrival):
+        if not kept or _departure(journey) > _departure(kept[-1]):
             kept.append(journey)
-    return kept
+    # A day with as many as asked for may go on after its last one: from there on
+    # something could be missing. The earliest arrival of all is right in any case.
+    known_until = [_departure(journeys[-1]) for journeys in found if len(journeys) >= limit]
+    if known_until:
+        kept[1:] = [
+            journey for journey in kept[1:] if _departure(journey) <= min(known_until)
+        ]
+    return kept[:limit]
 
 
 def _time_on(service_date: date, instant: datetime) -> str:

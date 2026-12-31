@@ -1,4 +1,5 @@
 import csv
+import random
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
@@ -324,6 +325,176 @@ def test_full_direct_journeys_past_midnight_do_not_hide_those_of_the_next_day(
     found = _search(planner).departing(MONDAY, "23:50:00", direct_limit=2)
 
     assert _times(found.direct) == [(TUESDAY, "00:10", "00:30"), (MONDAY, "24:30", "24:50")]
+
+
+@pytest.mark.parametrize(
+    ("service_date", "departure_after", "monday", "tuesday", "expected"),
+    [
+        # Monday goes on after its fourth one, with 28:00 -> 28:30: Tuesday's 05:00 has to wait.
+        (
+            MONDAY,
+            "23:50:00",
+            [
+                ("24:10", "26:00"),
+                ("24:20", "26:10"),
+                ("26:30", "27:00"),
+                ("27:10", "27:40"),
+                ("28:00", "28:30"),
+            ],
+            [("00:30", "01:30"), ("05:00", "05:30")],
+            [
+                (TUESDAY, "00:30", "01:30"),
+                (MONDAY, "26:30", "27:00"),
+                (MONDAY, "27:10", "27:40"),
+            ],
+        ),
+        # The other way round: Tuesday goes on with 02:00 -> 02:30.
+        (
+            MONDAY,
+            "23:50:00",
+            [("24:10", "24:40"), ("27:00", "27:30")],
+            [
+                ("00:01", "00:50"),
+                ("00:05", "00:55"),
+                ("01:00", "01:30"),
+                ("01:30", "02:00"),
+                ("02:00", "02:30"),
+            ],
+            [
+                (MONDAY, "24:10", "24:40"),
+                (TUESDAY, "01:00", "01:30"),
+                (TUESDAY, "01:30", "02:00"),
+            ],
+        ),
+        # Before 06:00 too: Tuesday goes on with 03:40 -> 03:55.
+        (
+            TUESDAY,
+            "00:05:00",
+            [("24:30", "25:30"), ("27:50", "28:00")],
+            [
+                ("00:10", "02:00"),
+                ("00:20", "02:10"),
+                ("02:30", "03:00"),
+                ("03:10", "03:40"),
+                ("03:40", "03:55"),
+            ],
+            [
+                (MONDAY, "24:30", "25:30"),
+                (TUESDAY, "02:30", "03:00"),
+                (TUESDAY, "03:10", "03:40"),
+            ],
+        ),
+        # Four leave before midnight, but Tuesday's 00:20 -> 00:40 beats the last one.
+        (
+            MONDAY,
+            "20:00:00",
+            [("20:10", "20:40"), ("21:10", "21:40"), ("22:10", "22:40"), ("23:30", "25:05")],
+            [("00:20", "00:40")],
+            [
+                (MONDAY, "20:10", "20:40"),
+                (MONDAY, "21:10", "21:40"),
+                (MONDAY, "22:10", "22:40"),
+            ],
+        ),
+        # The earliest arrival is given even when it leaves after what is known of Tuesday.
+        (
+            TUESDAY,
+            "00:05:00",
+            [("24:50", "25:00")],
+            [("00:10", "02:00"), ("00:20", "02:10"), ("00:30", "02:20"), ("00:40", "02:30")],
+            [(MONDAY, "24:50", "25:00")],
+        ),
+    ],
+)
+def test_no_journey_is_skipped_when_two_days_are_merged(
+    tmp_path: Path,
+    service_date: date,
+    departure_after: str,
+    monday: list[tuple[str, str]],
+    tuesday: list[tuple[str, str]],
+    expected: list[tuple[date, str, str]],
+) -> None:
+    planner = _planner(
+        tmp_path,
+        *(trip for times in monday for trip in _change("monday", *times)),
+        *(trip for times in tuesday for trip in _change("tuesday", *times)),
+    )
+
+    found = _search(planner).departing(service_date, departure_after, direct_limit=5)
+
+    assert _times(found.changes) == expected
+
+
+def _minutes(gtfs_time: str) -> int:
+    hours, minutes = map(int, gtfs_time.split(":")[:2])
+    return hours * 60 + minutes
+
+
+def _clock(minutes: int) -> str:
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def _from_monday(journeys: Sequence[ScheduledJourney]) -> list[tuple[int, int]]:
+    """Departure and arrival in minutes from the start of Monday."""
+    return [
+        (_minutes(journey.departure_time) + day, _minutes(journey.arrival_time) + day)
+        for journey in journeys
+        for day in [(journey.service_date - MONDAY).days * 24 * 60]
+    ]
+
+
+def test_random_nights_give_the_start_of_the_full_merge(tmp_path: Path) -> None:
+    rng = random.Random(20261102)
+    for night in range(40):
+        trips: list[Trip] = []
+        for day, earliest, latest in (("monday", 20 * 60, 30 * 60), ("tuesday", 0, 7 * 60)):
+            for _ in range(rng.randint(0, 9)):
+                departure = rng.randint(earliest, latest)
+                arrival = departure + rng.randint(15, 120)
+                trips += _change(day, _clock(departure), _clock(arrival))
+        if not trips:
+            continue
+        directory = tmp_path / str(night)
+        directory.mkdir()
+        planner = _planner(directory, *trips)
+        for _ in range(4):
+            wanted = rng.randint(20 * 60, 30 * 60 - 1)
+            # From midnight on it is a search of Tuesday morning.
+            service_date, window = (TUESDAY, 4) if wanted >= 24 * 60 else (MONDAY, 8)
+            everything = [
+                times
+                for day, start in ((MONDAY, 0), (TUESDAY, 24 * 60))
+                for times in _from_monday(
+                    planner.find_next_journeys_between(
+                        origin_stop_ids=("A",),
+                        destination_stop_ids=("B",),
+                        service_date=day,
+                        departure_after=f"{_clock(max(0, wanted - start))}:00",
+                        arrive_by=f"{_clock(wanted + window * 60 - start)}:00",
+                        limit=1000,
+                    )
+                )
+            ]
+            full = sorted(
+                {
+                    (departure, arrival)
+                    for departure, arrival in everything
+                    if not any(
+                        other != (departure, arrival)
+                        and other[0] >= departure
+                        and other[1] <= arrival
+                        for other in everything
+                    )
+                }
+            )
+
+            found = _search(planner).departing(
+                service_date, f"{_clock(wanted % (24 * 60))}:00", direct_limit=5
+            )
+
+            shown = _from_monday(found.changes)
+            assert shown == full[: len(shown)], (night, _clock(wanted))
+            assert shown or not full
 
 
 def test_four_changes_before_midnight_need_no_next_day(

@@ -151,10 +151,15 @@ function shortDate(date: string, locale: Locale): string {
     .format(new Date(`${date}T12:00:00Z`))
 }
 
-/** A time of a running trip, with its date unless that is today: "19:57", "19:57 (Fri 11 Dec)". */
-export function tripTime(time: string, serviceDate: string, now: Date, locale: Locale): string {
+/** A time with its date, unless that is the day the reader knows: "19:57", "19:57 (Fri 11 Dec)". */
+export function timeBeside(knownDay: string, time: string, serviceDate: string, locale: Locale): string {
   const { date, clock } = clockOf(time, serviceDate)
-  return date === berlinNow(now).serviceDate ? clock : `${clock} (${shortDate(date, locale)})`
+  return date === knownDay ? clock : `${clock} (${shortDate(date, locale)})`
+}
+
+/** A time of a running trip, with its date unless that is today. */
+export function tripTime(time: string, serviceDate: string, now: Date, locale: Locale): string {
+  return timeBeside(berlinNow(now).serviceDate, time, serviceDate, locale)
 }
 
 /** The day and the time apart, for the headline of a step that is far ahead. */
@@ -167,11 +172,13 @@ export function tripDay(time: string, serviceDate: string, now: Date, t: Transla
 
 /**
  * What a row of the departure board says. `stop` is where it leaves, when that is not the main
- * stop of the station.
+ * stop of the station, and `boardDay` the day that the board is for, which the rows do not repeat.
  */
-export function boardRowText(row: BoardRow, stop: string | null, now: Date, t: Translator, locale: Locale) {
+export function boardRowText(
+  row: BoardRow, stop: string | null, boardDay: string, now: Date, t: Translator, locale: Locale,
+) {
   /** The day that was named last: it holds for the times after it. */
-  let named = berlinNow(now).serviceDate
+  let named = boardDay
   const departures = row.departures.map(({ service_date, departure_time }) => {
     const countdown = departureCountdown(now, service_date, departure_time)
     if (countdown.kind === 'minutes') return { countdown, day: null, time: t('leavesInShort', { minutes: countdown.minutes }) }
@@ -192,7 +199,7 @@ export function boardRowText(row: BoardRow, stop: string | null, now: Date, t: T
   return {
     line,
     headsign,
-    /** The next departure; its day only when it is not today. */
+    /** The next departure; its day only when it is not that of the board. */
     next: next.time,
     day: next.day,
     /** The ones after it, each with its day when that is another one. */

@@ -112,6 +112,35 @@ describe('planner.css', () => {
     expect(departure.getPropertyValue('flex')).toBe('1 1 100%')
   })
 
+  // Below the whole row it would be under "Find journeys", far from its button.
+  it('opens it in the flow and as wide as the column on the home of a phone, and only there', () => {
+    const home = (name: string) => oneColumn().get(`.planner-view[data-screen='home'] ${name}`)
+    expect(home('.planner-departure')?.getPropertyValue('flex')).toBe('1 1 100%')
+    expect(home('.planner-departure')?.getPropertyValue('flex-wrap')).toBe('wrap')
+    expect(home('.planner-when')?.getPropertyValue('flex')).toBe('1 1 100%')
+    expect(home('.planner-when-choice')?.getPropertyValue('position')).toBe('static')
+    expect(home('.planner-when-choice')?.getPropertyValue('width')).toBe('100%')
+    expect(allRules().filter((rule) => rule.style.getPropertyValue('position') === 'static' && rule.selectorText.includes('when')))
+      .toHaveLength(1)
+    expect(declarations('.planner-when-choice').getPropertyValue('position')).toBe('absolute')
+  })
+
+  // "Find journeys" is the one filled button of the form.
+  it('gives a pressed option a tint and a ring, and the same size as before', () => {
+    const pressed = declarations(".planner-toggles .planner-choice[aria-pressed='true']")
+    expect(pressed.getPropertyValue('background')).toBe('var(--action-soft)')
+    expect(pressed.getPropertyValue('color')).toBe('var(--ink)')
+    expect(pressed.getPropertyValue('box-shadow')).toBe('inset 0 0 0 2px var(--action)')
+    for (const name of ['border', 'padding', 'min-height', 'font-size']) expect(pressed.getPropertyValue(name), name).toBe('')
+    // The bold text is always there, unseen in the same cell.
+    const both = declarations('.planner-toggles .planner-choice > span,\n.planner-toggles .planner-choice::after')
+    expect(both.getPropertyValue('grid-area')).toMatch(/^1 \/ 1/)
+    expect(css).toContain('.planner-toggles .planner-choice::after { content: attr(data-label); font-weight: 700; visibility: hidden; }')
+    // As strong as the rule for forced colours, which wins because it comes later.
+    expect(css.indexOf(".planner-toggles .planner-choice[aria-pressed='true']"))
+      .toBeLessThan(css.indexOf('@media (forced-colors: active)'))
+  })
+
   it('gives "Now", "Leave at" and "Arrive by" equal parts and cuts none of their words', () => {
     const kinds = declarations('.planner-kinds')
     expect(kinds.getPropertyValue('grid-auto-flow')).toBe('column')

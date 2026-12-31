@@ -36,7 +36,12 @@ function Harness({ initial = { kind: 'now' }, now = EVENING, coverage = COVERAGE
 }
 
 const at = (serviceDate: string, time: string): DepartureChoice => ({ kind: 'at', serviceDate, time })
-const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
+/** Any button but the one that opens the choice, which may say "Now" too. */
+const button = (name: string) => {
+  const found = screen.getAllByRole<HTMLButtonElement>('button', { name }).filter((one) => one !== toggle())
+  expect(found, name).toHaveLength(1)
+  return found[0]
+}
 const days = () => within(screen.getByRole('radiogroup', { name: 'Day' })).getAllByRole<HTMLButtonElement>('radio')
 const checked = () => days().filter((day) => day.getAttribute('aria-checked') === 'true')
 const tabStops = () => days().filter((day) => day.tabIndex === 0)
@@ -56,7 +61,7 @@ afterEach(cleanup)
 describe('DepartureChooser', () => {
   it('is one button that says when, and opens the choice below it', () => {
     render(<Harness />)
-    expect(toggle().textContent).toBe('Leave now')
+    expect(toggle().textContent).toBe('Now')
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
     expect(toggle().hasAttribute('aria-controls')).toBe(false)
     expect(screen.getAllByRole('button')).toEqual([toggle()])

@@ -112,6 +112,9 @@ async function open(answers: (DepartureBoardResponse | Error | Promise<Departure
 
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 const click = (name: string | RegExp) => fireEvent.click(button(name))
+/** The button that says for when the board is, and opens the choice. */
+const time = () => document.querySelector<HTMLButtonElement>('.planner-when')!
+const openTime = () => fireEvent.click(time())
 const title = () => screen.getByRole('heading', { level: 2 })
 const rows = () => screen.queryAllByRole('listitem')
 /** What a screen reader says of each row. */
@@ -213,6 +216,39 @@ describe('a row', () => {
     expect(spoken()[1]).toBe('U2, Zoo, Platform 4, Tomorrow, 04:12, 04:32, Thu 5 Nov, 04:52')
   })
 
+  /** A board for tomorrow at 08:00. */
+  async function openTomorrow(answer: DepartureBoardResponse) {
+    await open([board([]), answer])
+    openTime()
+    click('Other time')
+    fireEvent.click(screen.getByRole('radio', { name: 'Tomorrow' }))
+    await wait(500)
+    expect(time().textContent).toBe('Tomorrow, 08:00')
+  }
+
+  it('does not repeat the day that was chosen, and names each other one', async () => {
+    await openTomorrow(board([
+      row([['08:04', '2026-11-04'], ['08:14', '2026-11-04'], ['24:10', '2026-11-04']]),
+      row([['25:10', '2026-11-04']], { headsign: 'Zoo' }),
+    ]))
+
+    expect([part('next'), ...later()]).toEqual(['08:04', '08:14', 'Thu 5 Nov, 00:10'])
+    expect([part('day'), part('day', 1)]).toEqual([undefined, 'Thu 5 Nov'])
+    expect(spoken()).toEqual([
+      'U2, Pankow, Platform 4, 08:04, 08:14, Thu 5 Nov, 00:10', 'U2, Zoo, Platform 4, Thu 5 Nov, 01:10',
+    ])
+    expect(status()).toBe(spoken()[0])
+  })
+
+  it.each([
+    ['11:12', 'The next departure is at 11:12.'],
+    ['24:12', 'The next departure is at 00:12 (Thu 5 Nov).'],
+  ])('names the day of the next one at %s only when it is not the chosen one', async (departure, text) => {
+    await openTomorrow(board([row([[departure, '2026-11-04']])], { within_the_hour: false }))
+    expect(status()).toBe(text)
+    expect(screen.getAllByText(text)).toHaveLength(2)
+  })
+
   it('gives equal lines to equal places from two platforms a row each', async () => {
     const errors = vi.spyOn(console, 'error')
     await open([board([row(['08:02']), row(['08:02'], { stop_id: 'de:alex::2', platform_code: '5' })])])
@@ -249,7 +285,9 @@ describe('the head of the board', () => {
 
   it('offers "Now" and "Other time", and asks for the chosen one', async () => {
     const { ask } = await open([board([row(['08:02'])]), board([row(['08:05', '09:30'])])])
-    click('Leave now')
+    // Nothing is chosen here to leave at, so it does not say "Leave now" as the search does.
+    expect(time().textContent).toBe('Now')
+    openTime()
     expect(screen.queryByRole('button', { name: 'Arrive by' })).toBeNull()
 
     click('Other time')
@@ -264,7 +302,7 @@ describe('the head of the board', () => {
 
   it('hides nothing of a chosen time, and says what has left', async () => {
     await open([board([row(['08:02'])]), board([row(['07:30', '08:10'], { headsign: 'Pankow' })])])
-    click('Leave now')
+    openTime()
     click('Other time')
     await wait(500)
 
@@ -276,7 +314,7 @@ describe('the head of the board', () => {
 
   it('returns to "Now" when a reloaded schedule no longer covers the chosen day', async () => {
     const { update, ask, props } = await open([board([row(['08:02'])])])
-    click('Leave now')
+    openTime()
     click('Other time')
     fireEvent.click(screen.getByRole('radio', { name: 'Tomorrow' }))
     await wait(500)
@@ -285,7 +323,7 @@ describe('the head of the board', () => {
     await update({ coverage: { min: '2026-10-15', max: '2026-11-03' }, stations: { ...props.stations, list: list() } })
     await wait(500)
 
-    expect(button('Leave now')).toBeTruthy()
+    expect(time().textContent).toBe('Now')
     expect(bodies(ask).map((body) => body.service_date)).toEqual(['2026-11-03', '2026-11-04', '2026-11-03'])
   })
 })
@@ -310,7 +348,7 @@ describe('waiting', () => {
     click('Show Alexanderplatz first in the list')
     expect(props.onHome).toHaveBeenCalledOnce()
     expect(props.onToggleStar).toHaveBeenCalledOnce()
-    click('Leave now')
+    openTime()
     expect(button('Other time').disabled).toBe(false)
 
     await act(async () => slow.resolve(board([row(['08:05'])])))
@@ -321,7 +359,7 @@ describe('waiting', () => {
   it('counts the 5 seconds anew for another time', async () => {
     await open([new Promise(() => {})])
     await wait(4_000)
-    click('Leave now')
+    openTime()
     click('Other time')
     await wait(4_000)
     expect(status()).toBe('Searching…')
@@ -437,7 +475,7 @@ describe('the filter', () => {
   it('keeps the mode for another time that has it too', async () => {
     await open([board(mixed)])
     click('Bus')
-    click('Leave now')
+    openTime()
     click('Other time')
     await wait(500)
     expect(headsigns()).toEqual(['A', 'C'])

@@ -3157,7 +3157,7 @@ describe('PlanView: the date and days of the way back', () => {
 describe('PlanView: arriving and options', () => {
   const LAST = 'After this one, no other arrives by 09:00 according to the timetable.'
   const ALL_LEFT = 'The journeys that arrive in time have already left, by the timetable.'
-  const NO_BUS = 'No journey without buses.'
+  const NO_BUS = 'No journeys without buses found.'
 
   const [journey] = locatedJourneyFixture.direct_journeys
   const ride = (departure_time: string, arrival_time: string) =>
@@ -3699,7 +3699,7 @@ describe('PlanView: the departures of a stop', () => {
     click('Alexanderplatz')
     await settle()
 
-    expect(when().textContent).toBe('Leave now')
+    expect(when().textContent).toBe('Now')
     expect(client.getDepartures.mock.lastCall![0].departure_after).toBe('08:00:00')
   })
 

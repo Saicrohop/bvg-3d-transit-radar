@@ -223,7 +223,13 @@
 /* A long day takes another line in a narrow window. */
 .planner-when { min-height: 48px; padding: 4px 14px; font-size: 1rem; line-height: 1.3; }
 .planner-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
-.planner-toggles .planner-choice { padding: 0 12px; }
+/* Its label is there twice in one cell, once unseen in bold: a press changes neither width nor lines. */
+.planner-toggles .planner-choice { display: inline-grid; padding: 0 12px; }
+.planner-toggles .planner-choice > span,
+.planner-toggles .planner-choice::after { grid-area: 1 / 1; }
+.planner-toggles .planner-choice::after { content: attr(data-label); font-weight: 700; visibility: hidden; }
+/* Quiet, because the filled button below is the one to press. */
+.planner-toggles .planner-choice[aria-pressed='true'] { background: var(--action-soft); color: var(--ink); box-shadow: inset 0 0 0 2px var(--action); }
 /* Placed against the row: as wide as it may be, and below all its buttons also when they wrap. */
 .planner-when-choice {
   position: absolute;
@@ -584,4 +590,9 @@
 
   .planner-departure { display: flex; }
   :is(.planner-departure, .planner-when, .planner-toggles, .planner-toggles .planner-choice, .planner-submit, .planner-board-search) { flex: 1 1 auto; }
+
+  /* On the home the time has a row of its own, and its choice opens there: what follows moves down. */
+  .planner-view[data-screen='home'] .planner-departure { flex: 1 1 100%; flex-wrap: wrap; gap: 8px; }
+  .planner-view[data-screen='home'] .planner-when { flex: 1 1 100%; }
+  .planner-view[data-screen='home'] .planner-when-choice { position: static; z-index: auto; width: 100%; box-shadow: 0 0 0 1px var(--rule); }
 }

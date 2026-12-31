@@ -21,6 +21,8 @@ it.each([
   expect(buttons.map((one) => one.textContent)).toEqual(labels)
   // In the form, a button of another type would search.
   expect(buttons.map((one) => one.type)).toEqual(['button', 'button'])
+  // Drawn unseen in bold, so that a press does not change the width.
+  expect(buttons.map((one) => one.dataset.label)).toEqual(labels)
 })
 
 it('turns each one on and off without the other', () => {

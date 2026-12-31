@@ -85,6 +85,15 @@ describe('theme colours', () => {
   })
 })
 
+describe('a pressed option of the search', () => {
+  it.each(Object.entries(SCHEMES))('has a ring of 3:1 against its tint and what is around it in the %s scheme', (_scheme, values) => {
+    for (const around of ['--action-soft', '--ground', '--panel']) {
+      const ratio = contrastRatio(values.getPropertyValue('--action').trim(), values.getPropertyValue(around).trim())
+      expect(ratio, around).toBeGreaterThanOrEqual(3)
+    }
+  })
+})
+
 describe('more contrast', () => {
   const media = (condition: string) => {
     const rule = theme.find((one): one is CSSMediaRule =>

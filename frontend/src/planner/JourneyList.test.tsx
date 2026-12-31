@@ -558,10 +558,10 @@ describe('JourneyList without buses', () => {
   const options = { fewerChanges: false, withoutBus: true }
 
   it.each([
-    ['en', 'at', 'No journey without buses.', 'Allow buses'],
-    ['en', 'arrive', 'No journey without buses.', 'Allow buses'],
-    ['de', 'at', 'Keine Fahrt ohne Bus.', 'Bus erlauben'],
-    ['pt', 'arrive', 'Nenhuma viagem sem ônibus.', 'Permitir ônibus'],
+    ['en', 'at', 'No journeys without buses found.', 'Allow buses'],
+    ['en', 'arrive', 'No journeys without buses found.', 'Allow buses'],
+    ['de', 'at', 'Keine Verbindung ohne Bus gefunden.', 'Bus erlauben'],
+    ['pt', 'arrive', 'Nenhuma viagem sem ônibus encontrada.', 'Permitir ônibus'],
   ] as const)('names the option as the reason and offers to turn it off (%s, %s)', (locale, kind, text, name) => {
     const { container, onAllowBus } = renderList(response({ direct_journeys: [] }), { locale, kind, options })
 

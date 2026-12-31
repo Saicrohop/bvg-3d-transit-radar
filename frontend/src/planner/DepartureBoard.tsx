@@ -3,10 +3,11 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { NotSaved } from '../favorites/NotSaved'
 import { useI18n } from '../i18n'
 import { Icon } from '../ui/Icon'
+import { berlinNow } from './berlinTime'
 import { currentRows, departureKey, rowModes } from './boardRows'
 import { DepartureChooser } from './DepartureChooser'
 import { dayOutOfCoverage, type DepartureChoice } from './departureText'
-import { boardRowText, lineLabel, tripTime } from './journeyText'
+import { boardRowText, lineLabel, timeBeside } from './journeyText'
 import { LineChip } from './LineChip'
 import './planner.css'
 import { findStation, otherStopName } from './searchStations'
@@ -28,17 +29,19 @@ const rowKey = ({ route_short_name, route_mode, headsign, stop_id }: BoardRow) =
   JSON.stringify([route_short_name, route_mode, headsign, stop_id])
 
 /** Drawn for the eye, said in one sentence to a screen reader. */
-function Row({ ref, focusable, row, stop, now }: {
+function Row({ ref, focusable, row, stop, day: boardDay, now }: {
   ref: Ref<HTMLLIElement>
   /** Only for the row that gets the focus: any other would take it with a press. */
   focusable: boolean
   row: BoardRow
   /** Where it leaves, when that is not the main stop of the station. */
   stop: string | null
+  /** The day that the board is for. */
+  day: string
   now: Date
 }) {
   const { t, locale } = useI18n()
-  const { line, headsign, next, day, later, facts, label } = boardRowText(row, stop, now, t, locale)
+  const { line, headsign, next, day, later, facts, label } = boardRowText(row, stop, boardDay, now, t, locale)
 
   return (
     <li ref={ref} className="planner-board-row" tabIndex={focusable ? -1 : undefined}>
@@ -135,12 +138,14 @@ export function DepartureBoard({
   }, [waiting, departure])
   const waitText = t(slow ? 'slowSearch' : 'searching')
 
+  /** The day that the time button says: today with "Now". */
+  const dayAt = (at: Date) => (departure.kind === 'now' ? berlinNow(at).serviceDate : departure.serviceDate)
   const summary = (first: BoardRow | undefined, withinTheHour: boolean, at: Date) => {
     if (!first) return t('noDepartures')
     const [{ departure_time, service_date }] = first.departures
     return withinTheHour
-      ? boardRowText(first, otherStopName(station, first.stop_id, first.stop_name), at, t, locale).label
-      : t('nextDepartureAt', { time: tripTime(departure_time, service_date, at, locale) })
+      ? boardRowText(first, otherStopName(station, first.stop_id, first.stop_name), dayAt(at), at, t, locale).label
+      : t('nextDepartureAt', { time: timeBeside(dayAt(at), departure_time, service_date, locale) })
   }
   /** What a wait led to, while it is announced: a refresh afterwards is not. */
   const [result, setResult] = useState<{ first: BoardRow | undefined; withinTheHour: boolean; at: Date } | null>(null)
@@ -270,6 +275,7 @@ export function DepartureBoard({
                   focusable={rowKey(row) === firstAdded}
                   row={row}
                   stop={otherStopName(station, row.stop_id, row.stop_name)}
+                  day={dayAt(now)}
                   now={now}
                 />
               ))}

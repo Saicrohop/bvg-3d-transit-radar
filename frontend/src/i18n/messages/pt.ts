@@ -89,7 +89,7 @@ export const pt: Record<MessageKey, string> = {
     'Nenhuma viagem direta após {time} e nenhuma sugestão com troca que chegue em até 4 horas. Isso não significa que não exista rota nem que haja cancelamento.',
   noJourneysBy: 'Nenhuma viagem chega até {time}.',
   allLeft: 'As viagens que chegam a tempo já partiram, pelo horário programado.',
-  noneWithoutBus: 'Nenhuma viagem sem ônibus.',
+  noneWithoutBus: 'Nenhuma viagem sem ônibus encontrada.',
   allowBus: 'Permitir ônibus',
 
   // Departures of a stop

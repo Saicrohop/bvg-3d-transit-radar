@@ -2,7 +2,7 @@ import { useI18n } from '../i18n'
 import './planner.css'
 import type { SearchOptions } from './useJourneySearch'
 
-/** The options of a search, each on or off, also both at once. */
+/** The options of a search, each on or off, also both at once. The CSS keeps room for a label in bold. */
 export function SearchOptionsRow({ value, onChange }: {
   value: SearchOptions
   onChange(value: SearchOptions): void
@@ -16,17 +16,19 @@ export function SearchOptionsRow({ value, onChange }: {
         type="button"
         className="planner-choice"
         aria-pressed={fewerChanges}
+        data-label={t('fewerChanges')}
         onClick={() => onChange({ ...value, fewerChanges: !fewerChanges })}
       >
-        {t('fewerChanges')}
+        <span>{t('fewerChanges')}</span>
       </button>
       <button
         type="button"
         className="planner-choice"
         aria-pressed={withoutBus}
+        data-label={t('withoutBuses')}
         onClick={() => onChange({ ...value, withoutBus: !withoutBus })}
       >
-        {t('withoutBuses')}
+        <span>{t('withoutBuses')}</span>
       </button>
     </div>
   )

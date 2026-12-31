@@ -89,7 +89,7 @@ export const de: Record<MessageKey, string> = {
     'Keine direkte Verbindung nach {time} und kein Vorschlag mit Umstieg, der innerhalb von 4 Stunden ankommt. Das bedeutet weder, dass es keine Verbindung gibt, noch, dass eine Fahrt ausfällt.',
   noJourneysBy: 'Keine Fahrt kommt bis {time} an.',
   allLeft: 'Die Fahrten, die rechtzeitig ankommen, sind laut Fahrplan schon weg.',
-  noneWithoutBus: 'Keine Fahrt ohne Bus.',
+  noneWithoutBus: 'Keine Verbindung ohne Bus gefunden.',
   allowBus: 'Bus erlauben',
 
   // Departures of a stop

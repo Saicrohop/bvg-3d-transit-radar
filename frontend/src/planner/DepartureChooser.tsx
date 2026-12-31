@@ -156,7 +156,8 @@ export function DepartureChooser({ coverage, arrival = false, value, onChange, n
         onClick={() => setOpen(!open)}
       >
         <Icon name="clock" />
-        <span>{departureText(value, now, locale, t)}</span>
+        {/* Without "Arrive by" it is not a journey that is planned, so nobody leaves. */}
+        <span>{value.kind === 'now' && !arrival ? t('now') : departureText(value, now, locale, t)}</span>
         <Icon name="down" />
       </button>
       {open && (

@@ -88,7 +88,7 @@ export const en = {
     'No direct journey after {time}, and no transfer suggestion arriving within 4 hours. This does not mean there is no route or that a service is cancelled.',
   noJourneysBy: 'No journey arrives by {time}.',
   allLeft: 'The journeys that arrive in time have already left, by the timetable.',
-  noneWithoutBus: 'No journey without buses.',
+  noneWithoutBus: 'No journeys without buses found.',
   allowBus: 'Allow buses',
 
   // Departures of a stop

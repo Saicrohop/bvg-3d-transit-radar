@@ -118,9 +118,9 @@ class JourneySearch:
         # is left of tonight comes before the next day.
         # For fewer changes only the fastest matters here.
         fewer_changes = self._options.fewer_changes
-        changes = self._next_on(
-            days, wanted, None if direct else until, 1 if fewer_changes else _changes_limit(direct)
-        )
+        limit = 1 if fewer_changes else _changes_limit(direct)
+        found = self._next_on(days, wanted, None if direct else until, limit)
+        changes = _each_later(found, limit)
 
         next_date: date | None = service_date + timedelta(days=1)
         if not (is_evening and self._covers(next_date)):
@@ -134,16 +134,14 @@ class JourneySearch:
             if not direct and not changes:
                 days, next_date = [next_date], None
                 direct = self._direct_on(days, wanted, direct_limit, until)
-                changes = self._next_on(
-                    days, wanted, until, 1 if fewer_changes else _changes_limit(direct)
-                )
+                limit = 1 if fewer_changes else _changes_limit(direct)
+                changes = _each_later(self._next_on(days, wanted, until, limit), limit)
             elif direct and _count_before(next_day_start, map(_departure, direct)) < direct_limit:
                 direct = _by_departure(
                     direct + self._direct_on([next_date], wanted, direct_limit, until)
                 )[:direct_limit]
             elif not direct:
-                limit = 1 if fewer_changes else _TRANSFER_JOURNEY_LIMIT
-                changes = self._go_on_with(next_date, changes, wanted, until, limit)
+                changes = self._go_on_with(next_date, found, wanted, until, limit)
         if fewer_changes:
             return self._departing_with_fewer_changes(
                 direct=direct,
@@ -159,13 +157,14 @@ class JourneySearch:
     def _go_on_with(
         self,
         next_date: date,
-        changes: list[ScheduledJourney],
+        found: list[Sequence[ScheduledJourney]],
         wanted: datetime,
         until: datetime,
         limit: int,
         most_transfers: int | None = None,
     ) -> list[ScheduledJourney]:
-        """The changes of tonight, completed with those of the next service day."""
+        """The changes found for tonight, completed with those of the next service day."""
+        changes = _each_later(found, limit)
         if _count_before(service_day_start(next_date), map(_arrival, changes)) >= limit:
             return changes
         if limit == 1 and changes:
@@ -174,7 +173,7 @@ class JourneySearch:
         tomorrow = self._next_on(
             [next_date], wanted, until, limit, least_transfers=1, most_transfers=most_transfers
         )
-        return _each_later([changes, tomorrow], limit)
+        return _each_later([*found, *tomorrow], limit)
 
     def _departing_with_fewer_changes(
         self,
@@ -207,20 +206,25 @@ class JourneySearch:
         # A direct journey that the list does not reach is not seen, not even when it is
         # the fastest: from here on only journeys with a change count.
         if not earliest[0].transfers:
-            earliest = self._next_on(near_days, wanted, soon, 1, least_transfers=1)
+            earliest = _each_later(
+                self._next_on(near_days, wanted, soon, 1, least_transfers=1), 1
+            )
             if not earliest:
                 return FoundJourneys(direct, [], wanted, until)
         [first] = earliest
         first_arrival, most_transfers = _arrival(first), len(first.transfers)
         for transfers in range(1, most_transfers):
-            fewer = self._next_on(
-                near_days,
-                wanted,
-                soon,
+            fewer = _each_later(
+                self._next_on(
+                    near_days,
+                    wanted,
+                    soon,
+                    1,
+                    least_transfers=1,
+                    most_transfers=transfers,
+                    first_arrival=first_arrival,
+                ),
                 1,
-                least_transfers=1,
-                most_transfers=transfers,
-                first_arrival=first_arrival,
             )
             if fewer:
                 [first], most_transfers = fewer, transfers
@@ -229,18 +233,12 @@ class JourneySearch:
         until = max(until, _arrival(first))
         if direct:
             return FoundJourneys(direct, [first], wanted, until)
-        changes = self._next_on(
-            days,
-            wanted,
-            until,
-            _TRANSFER_JOURNEY_LIMIT,
-            most_transfers=most_transfers,
-            first_arrival=_arrival(first),
-        )
-        if next_date is not None:
-            changes = self._go_on_with(
-                next_date, changes, wanted, until, _TRANSFER_JOURNEY_LIMIT, most_transfers
-            )
+        limit = _TRANSFER_JOURNEY_LIMIT
+        found = self._next_on(days, wanted, until, limit, most_transfers=most_transfers)
+        if next_date is None:
+            changes = _each_later(found, limit)
+        else:
+            changes = self._go_on_with(next_date, found, wanted, until, limit, most_transfers)
         return FoundJourneys([], changes, wanted, until)
 
     def arriving(
@@ -350,8 +348,8 @@ class JourneySearch:
         least_transfers: int = 0,
         most_transfers: int | None = None,
         first_arrival: datetime | None = None,
-    ) -> list[ScheduledJourney]:
-        """The earliest arrival of these service days and what follows it.
+    ) -> list[Sequence[ScheduledJourney]]:
+        """The earliest arrival of each service day and what follows it, for _each_later.
 
         ``first_arrival`` is known when none arrives before it.
         """
@@ -368,12 +366,13 @@ class JourneySearch:
                 most_transfers=most_transfers,
                 without_route_ids=self._without_route_ids,
                 first_arrival=_time_on(day, first_arrival) if first_arrival is not None else None,
+                with_variants=True,
             )
             found.append(journeys)
             if limit == 1 and journeys:
                 # On another day only an earlier arrival can take its place.
                 until = _arrival(journeys[0])
-        return _each_later(found, limit)
+        return found
 
     def _latest_on(
         self,
@@ -516,27 +515,44 @@ def _each_later(
 ) -> list[ScheduledJourney]:
     """The journeys of the service days by arrival, each leaving and arriving later.
 
-    Each day was searched for ``limit`` journeys. There may be fewer than that here,
-    but never one after a gap.
+    Each day was searched for ``limit`` journeys, with their variants. There may be
+    fewer than that here, but never one after a gap.
     """
-    found = [journeys for journeys in days if journeys]
+    found = [_one_for_each_arrival(journeys) for journeys in days if journeys]
     if len(found) < 2:
-        # Those of one day already are in order.
-        return list(found[0]) if found else []
-    # Of those that arrive at the same time the last to leave stays, so it goes first.
-    by_departure = sorted(chain(*found), key=_departure, reverse=True)
-    kept: list[ScheduledJourney] = []
-    for journey in sorted(by_departure, key=_arrival):
-        if not kept or _departure(journey) > _departure(kept[-1]):
-            kept.append(journey)
+        return found[0][:limit] if found else []
+    kept = _one_for_each_arrival(chain(*days))
     # A day with as many as asked for may go on after its last one: from there on
     # something could be missing. The earliest arrival of all is right in any case.
     known_until = [_departure(journeys[-1]) for journeys in found if len(journeys) >= limit]
+    # A day also passed over what leaves before its own choice for an arrival. When the
+    # one given for that arrival leaves earlier still, something could be missing too.
+    departure_by_arrival = {_arrival(journey): _departure(journey) for journey in kept}
+    known_until += [
+        given
+        for journey in chain(*found)
+        if (given := departure_by_arrival.get(_arrival(journey))) is not None
+        and given < _departure(journey)
+    ]
     if known_until:
         kept[1:] = [
             journey for journey in kept[1:] if _departure(journey) <= min(known_until)
         ]
     return kept[:limit]
+
+
+def _one_for_each_arrival(journeys: Iterable[ScheduledJourney]) -> list[ScheduledJourney]:
+    """By arrival, each leaving later than the one before it; of the same arrival the
+    one with the fewest changes, and of these the last to leave."""
+    kept: list[ScheduledJourney] = []
+    for journey in sorted(
+        journeys, key=lambda one: (_arrival(one), len(one.legs), -_departure(one).timestamp())
+    ):
+        if not kept or (
+            _departure(journey) > _departure(kept[-1]) and _arrival(journey) > _arrival(kept[-1])
+        ):
+            kept.append(journey)
+    return kept
 
 
 def _each_earlier(

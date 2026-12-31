@@ -2488,36 +2488,32 @@ def _record_searches(
 
 
 @pytest.mark.parametrize(
-    ("arrivals", "options", "searched_until"),
+    ("arrival", "options", "searched_until"),
     [
-        # Two are asked for: it goes on until both are there.
-        (("08:20", "08:59"), {}, ["09:00"]),
-        (("08:20", "09:20"), {}, ["09:00", "10:00"]),
-        (("10:20", "11:20"), {}, ["09:00", "10:00", "11:00", "12:00"]),
-        # Without them the usual window ends here, or a longer one is searched whole.
-        (("08:20", "15:20"), {}, ["09:00", "10:00", "11:00", "12:00"]),
-        (
-            ("08:20", "15:20"),
-            {"arrive_by": "16:00:00"},
-            ["09:00", "10:00", "11:00", "12:00", "16:00"],
-        ),
+        ("08:59", {}, ["09:00"]),
+        ("09:20", {}, ["09:00", "10:00"]),
+        # Without one the usual window ends here, or a longer one is searched whole.
+        ("15:20", {}, ["09:00", "10:00", "11:00", "12:00"]),
+        ("15:20", {"arrive_by": "16:00:00"}, ["09:00", "10:00", "11:00", "12:00", "16:00"]),
         # No window for the last few minutes alone.
-        (("08:20", "09:20"), {"arrive_by": "09:59:00"}, ["09:59"]),
+        ("09:20", {"arrive_by": "09:59:00"}, ["09:59"]),
         # Shorter windows than the first arrival have nothing.
-        (("10:20", "10:40"), {"first_arrival": "10:20:00"}, ["11:00"]),
-        (("10:20", "10:40"), {"first_arrival": "10:20:00", "arrive_by": "10:50:00"}, ["10:50"]),
+        ("10:20", {"first_arrival": "10:20:00"}, ["11:00"]),
+        ("10:20", {"first_arrival": "10:20:00", "arrive_by": "10:50:00"}, ["10:50"]),
+        # Several are found in one search.
+        ("08:20", {"limit": 2}, ["12:00"]),
     ],
 )
-def test_the_window_of_the_next_journeys_grows_only_when_needed(
+def test_the_window_of_a_single_next_journey_grows_only_when_needed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    arrivals: tuple[str, str],
-    options: dict[str, str],
+    arrival: str,
+    options: dict[str, object],
     searched_until: list[str],
 ) -> None:
     planner = _write_lines(
         tmp_path / "GTFS",
-        {"R1": [[("S1", f"{time[:3]}{int(time[3:]) - 5:02d}"), ("S3", time)] for time in arrivals]},
+        {"R1": [[("S1", f"{arrival[:3]}{int(arrival[3:]) - 5:02d}"), ("S3", arrival)]]},
         [],
     )
     windows = _record_searches(monkeypatch, planner)
@@ -2527,8 +2523,7 @@ def test_the_window_of_the_next_journeys_grows_only_when_needed(
         destination_stop_ids=("S3",),
         service_date=SERVICE_DATE,
         departure_after="08:00:00",
-        limit=2,
-        **options,
+        **{"limit": 1, **options},
     )
 
     assert windows == [("08:00", end) for end in searched_until]
@@ -2564,7 +2559,7 @@ def test_the_latest_journeys_skip_windows_after_a_known_last_departure(
     assert windows == [("07:00", "10:00")]
 
 
-def test_random_growing_windows_give_the_journeys_of_one_long_search(tmp_path: Path) -> None:
+def test_random_growing_windows_give_the_journey_of_one_long_search(tmp_path: Path) -> None:
     rng = random.Random(6)
     stops = ["S1", "S2", "S3", "S4"]
     in_several_windows = 0
@@ -2585,32 +2580,83 @@ def test_random_growing_windows_give_the_journeys_of_one_long_search(tmp_path: P
             tmp_path / str(number), lines, [_transfer_row(stop, stop, 2, 120) for stop in stops]
         )
         for hours in (4, 8):
-            for limit in (1, 4):
-                for least_transfers in (0, 1):
-                    for most_transfers in (None, 0, 1, 2):
-                        for without in (frozenset(), frozenset({"R1", "R4"})):
-                            options = {
-                                "service_date": SERVICE_DATE,
-                                "limit": limit,
-                                "least_transfers": least_transfers,
-                                "most_transfers": most_transfers,
-                                "without_route_ids": without,
-                            }
-                            one_search = planner._search(
-                                {"S1": 8 * 3600},
-                                ("S3",),
-                                arrive_by_seconds=(8 + hours) * 3600,
-                                **options,
-                            )
+            for least_transfers in (0, 1):
+                for most_transfers in (None, 0, 1, 2):
+                    for without in (frozenset(), frozenset({"R1", "R4"})):
+                        options = {
+                            "service_date": SERVICE_DATE,
+                            "limit": 1,
+                            "least_transfers": least_transfers,
+                            "most_transfers": most_transfers,
+                            "without_route_ids": without,
+                        }
+                        one_search = planner._search(
+                            {"S1": 8 * 3600},
+                            ("S3",),
+                            arrive_by_seconds=(8 + hours) * 3600,
+                            **options,
+                        )
 
-                            found = planner.find_next_journeys_between(
-                                origin_stop_ids=("S1",),
-                                destination_stop_ids=("S3",),
-                                departure_after="08:00:00",
-                                arrive_by=f"{8 + hours:02d}:00:00",
-                                **options,
-                            )
+                        found = planner.find_next_journeys_between(
+                            origin_stop_ids=("S1",),
+                            destination_stop_ids=("S3",),
+                            departure_after="08:00:00",
+                            arrive_by=f"{8 + hours:02d}:00:00",
+                            **options,
+                        )
 
-                            assert found == one_search, (number, options)
-                            in_several_windows += bool(found) and found[-1].arrival_time > "09:00"
-    assert in_several_windows >= 100
+                        assert found == one_search, (number, options)
+                        in_several_windows += bool(found) and found[0].arrival_time > "09:00"
+    assert in_several_windows >= 50
+
+
+def test_variants_of_the_same_arrival_come_only_when_asked_for(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:05"), ("S3", "09:00")], [("S1", "08:20"), ("S3", "09:10")]],
+            "R2": [[("S1", "08:10"), ("S2", "08:15")]],
+            "R3": [[("S2", "08:20"), ("S3", "09:00")]],
+        },
+        [_transfer_row("S2", "S2", 2, 120)],
+    )
+
+    def departures(**options: object) -> list[str]:
+        journeys = planner.find_next_journeys_between(
+            origin_stop_ids=("S1",),
+            destination_stop_ids=("S3",),
+            service_date=SERVICE_DATE,
+            departure_after="08:00:00",
+            **options,
+        )
+        return [journey.departure_time[:5] for journey in journeys]
+
+    assert departures(limit=2) == ["08:05", "08:20"]
+    assert departures(limit=2, with_variants=True) == ["08:05", "08:10", "08:20"]
+    # The search ends with the last one asked for.
+    assert departures(limit=1, with_variants=True) == ["08:05"]
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_a_direct_ride_that_is_passed_over_hides_no_change_to_the_same_train(
+    tmp_path: Path, limit: int
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:10"), ("S2", "08:20"), ("S4", "08:40"), ("S3", "09:00")]],
+            "R2": [[("S1", "08:00"), ("S2", "08:10")]],
+        },
+        [_transfer_row("S2", "S2", 2, 120)],
+    )
+
+    journeys = planner.find_next_journeys_between(
+        origin_stop_ids=("S1",),
+        destination_stop_ids=("S3",),
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+        limit=limit,
+        least_transfers=1,
+    )
+
+    assert [journey.departure_time for journey in journeys] == ["08:00:00"]

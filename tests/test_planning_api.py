@@ -1254,31 +1254,35 @@ def test_both_options_off_give_the_answer_of_a_request_without_them(
 
 def test_each_option_has_a_search_of_its_own(tmp_path: Path) -> None:
     gtfs = _write_change_snapshot(tmp_path / "snapshot", ["08:05"], ["08:20", "08:35"])
-    # From S5 to S4 the first ride is on R1 and the second on R2, from here on a bus.
+    # A direct bus, slower by 20 minutes than the change between R1 and R2.
     (gtfs / "routes.txt").write_text(
-        "route_id,route_short_name,route_type\nR1,U1,400\nR2,U2,700\n", encoding="utf-8"
+        "route_id,route_short_name,route_type\nR1,U1,400\nR2,U2,400\nR3,100,700\n",
+        encoding="utf-8",
     )
-    # A direct one, slower by 20 minutes.
     trips = (gtfs / "trips.txt").read_text(encoding="utf-8").splitlines()
-    like = next(row for row in trips if "transfer-first-0" in row)
+    slow = next(row for row in trips if "transfer-first-0" in row).split(",")
+    columns = trips[0].split(",")
+    slow[columns.index("trip_id")] = "slow"
+    slow[columns.index("route_id")] = "R3"
     with (gtfs / "trips.txt").open("a", encoding="utf-8") as stream:
-        stream.write(like.replace("transfer-first-0", "slow") + "\n")
+        stream.write(",".join(slow) + "\n")
     with (gtfs / "stop_times.txt").open("a", encoding="utf-8") as stream:
         stream.write("slow,S5,1,08:06:00,08:06:00,0,0\nslow,S4,2,08:50:00,08:50:00,0,0\n")
     app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
 
-    def answer(**options: bool) -> tuple[list[str], bool, list[object]]:
+    def answer(**options: bool) -> tuple[list[str], bool]:
         body = _post(app, "/api/planner/journeys", json={**WITH_ALTERNATIVES, **options}).json()
         return (
             [journey["trip_id"] for journey in body["direct_journeys"]],
             body["transfer_suggestion"] is not None,
-            body["other_ways"],
         )
 
+    # The second time the kept searches answer.
     for _ in range(2):
-        assert answer() == (["slow"], True, [])
-        assert answer(fewer_changes=True) == (["slow"], False, [])
-        assert answer(without_bus=True) == (["slow"], False, [])
+        assert answer() == (["slow"], True)
+        assert answer(fewer_changes=True) == (["slow"], False)
+        assert answer(without_bus=True) == ([], True)
+        assert answer(fewer_changes=True, without_bus=True) == ([], True)
 
 
 def test_next_to_direct_journeys_no_later_changes_are_given() -> None:

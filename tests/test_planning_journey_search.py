@@ -1386,36 +1386,94 @@ def test_a_direct_journey_that_leaves_up_to_half_an_hour_earlier_stands_alone(
         assert search.other_ways(found) == []
 
 
-def test_a_direct_journey_that_the_list_does_not_reach_leaves_no_change_either(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("unlisted", "expected"),
+    [
+        (("08:50", "09:00"), [("08:05", "08:50", 1)]),
+        # The unlisted one is the fastest of all, and the half hour counts from it.
+        (("08:10", "08:20"), [("08:05", "08:50", 1)]),
+        (("08:09", "08:19"), [("08:06", "08:49", 2)]),
+        (("08:08", "08:18"), []),
+    ],
+)
+def test_a_direct_journey_that_is_not_listed_does_not_take_the_place_of_a_change(
+    tmp_path: Path, unlisted: tuple[str, str], expected: list[tuple[str, str, int]]
 ) -> None:
     planner = _planner(
         tmp_path,
-        *_way("monday", "AXB", "08:05", "08:40"),
+        *_way("monday", "AUVB", "08:06", "08:49"),
+        *_way("monday", "AXB", "08:05", "08:50"),
         ("D", "monday", "A 08:01, B 09:30"),
         ("D", "monday", "A 08:02, B 09:31"),
-        ("E", "monday", "A 08:50, B 09:00"),
+        ("E", "monday", f"A {unlisted[0]}, B {unlisted[1]}"),
     )
 
     found = _search(planner, options=FEWER_CHANGES).departing(MONDAY, "08:00:00", direct_limit=2)
 
     # "Later" leads to it; nothing between the ones given is left out.
     assert _times(found.direct) == [(MONDAY, "08:01", "09:30"), (MONDAY, "08:02", "09:31")]
-    assert found.changes == []
+    assert _with_changes(found.changes) == expected
 
 
-def test_fewer_changes_stay_inside_the_window_of_the_search(tmp_path: Path) -> None:
+def test_fewer_changes_may_arrive_after_the_window_that_has_the_fastest(tmp_path: Path) -> None:
     planner = _planner(
         tmp_path,
         *_way("monday", "AXYB", "11:00", "11:50"),
-        *_way("monday", "AZB", "11:01", "12:01"),
+        *_way("monday", "AZB", "11:01", "12:20"),
+        *_way("monday", "AZB", "11:10", "12:21"),
     )
+
+    found = _search(planner, options=FEWER_CHANGES).departing(MONDAY, "08:00:00", direct_limit=5)
+
+    # A direct journey counts up to there too.
+    assert _with_changes(found.changes) == [("11:01", "12:20", 1)]
+
+
+def _hourly_with_one_change_and_often_with_three(first_hour: int, last_hour: int) -> list[Trip]:
+    return [
+        trip
+        for start in range(first_hour * 60, last_hour * 60, 10)
+        for trip in (
+            *_way("monday", "AXYZB", _clock(start), _clock(start + 44)),
+            *(_way("monday", "AUB", _clock(start + 5), _clock(start + 64)) if start % 60 == 0 else []),
+        )
+    ]
+
+
+def test_later_with_fewer_changes_goes_on_with_as_few(tmp_path: Path) -> None:
+    planner = _planner(tmp_path, *_hourly_with_one_change_and_often_with_three(7, 16))
     search = _search(planner, options=FEWER_CHANGES)
 
-    found = search.departing(MONDAY, "08:00:00", direct_limit=5)
-    assert _with_changes(found.changes) == [("11:00", "11:50", 2)]
-    found = search.departing(MONDAY, "08:01:00", direct_limit=5)
-    assert _with_changes(found.changes) == [("11:01", "12:01", 1)]
+    first_page = _with_changes(search.departing(MONDAY, "08:00:00", direct_limit=5).changes)
+    last_departure = first_page[-1][0]
+    second_page = _with_changes(
+        search.departing(MONDAY, f"{last_departure}:00", direct_limit=5).changes
+    )
+
+    assert first_page == [("08:05", "09:04", 1), ("09:05", "10:04", 1), ("10:05", "11:04", 1)]
+    # Asked with the last one itself, which comes again. A minute later, the next with one
+    # change would arrive too long after the fastest.
+    assert second_page == [
+        ("10:05", "11:04", 1), ("11:05", "12:04", 1), ("12:05", "13:04", 1), ("13:05", "14:04", 1)
+    ]
+
+
+def test_earlier_with_fewer_changes_goes_on_with_as_few(tmp_path: Path) -> None:
+    planner = _planner(tmp_path, *_hourly_with_one_change_and_often_with_three(1, 9))
+    search = _search(planner, options=FEWER_CHANGES)
+
+    first_page = _with_changes(search.arriving(MONDAY, "09:05:00", direct_limit=5).changes)
+    last_arrival = first_page[-1][1]
+    second_page = _with_changes(
+        search.arriving(MONDAY, f"{last_arrival}:00", direct_limit=5).changes
+    )
+
+    assert first_page == [
+        ("08:05", "09:04", 1), ("07:05", "08:04", 1), ("06:05", "07:04", 1), ("05:05", "06:04", 1)
+    ]
+    assert second_page == [
+        ("05:05", "06:04", 1), ("04:05", "05:04", 1), ("03:05", "04:04", 1), ("02:05", "03:04", 1)
+    ]
 
 
 def test_fewer_changes_can_be_those_of_the_next_service_day(tmp_path: Path) -> None:
@@ -1603,16 +1661,20 @@ def test_random_journeys_with_the_options_are_those_of_a_brute_force(tmp_path: P
         for kind in ("", "bus")
     }
     chosen: list[tuple[int, int]] = []
-    with_direct_beside = 0
+    with_direct_beside, unlisted = 0, 0
     for night in range(28):
         # Minutes from the start of Monday, the search in the middle of them.
         middle = rng.choice([rng.randint(9 * 60, 15 * 60), rng.randint(23 * 60, 25 * 60)])
+        # With one listed, a quick direct journey after a slow one is not shown.
+        direct_limit = 1 if middle < 20 * 60 and rng.random() < 0.5 else 50
         rides: list[tuple[date, str, int, int]] = []
 
         def ride(line: str, departure: int, arrival: int) -> None:
             day = rng.choice([MONDAY, TUESDAY]) if departure >= 24 * 60 else MONDAY
             rides.append((day, line + rng.choice(["", "", "bus"]), departure, arrival))
 
+        if direct_limit == 1:
+            ride("D", middle - 60, middle + 75)
         for _ in range(rng.randint(1, 3)):
             # A quick way with two changes, and around half an hour after its arrival or before
             # its departure slower ones with one change and with none.
@@ -1664,7 +1726,9 @@ def test_random_journeys_with_the_options_are_those_of_a_brute_force(tmp_path: P
             for is_arrival in (False, True):
                 wanted = middle + (60 if is_arrival else -60)
                 if is_arrival:
-                    found = search.arriving(MONDAY, f"{_clock(wanted)}:00", direct_limit=50)
+                    found = search.arriving(
+                        MONDAY, f"{_clock(wanted)}:00", direct_limit=direct_limit
+                    )
                     # Turned round in time, both directions are the same.
                     in_time = [
                         (-arrival, -departure, count)
@@ -1672,7 +1736,9 @@ def test_random_journeys_with_the_options_are_those_of_a_brute_force(tmp_path: P
                         if arrival <= wanted and departure >= wanted - 4 * 60
                     ]
                 else:
-                    found = search.departing(MONDAY, f"{_clock(wanted)}:00", direct_limit=50)
+                    found = search.departing(
+                        MONDAY, f"{_clock(wanted)}:00", direct_limit=direct_limit
+                    )
                     window = 8 * 60 if wanted >= 20 * 60 else 4 * 60
                     in_time = [
                         one for one in journeys if one[0] >= wanted and one[1] <= wanted + window
@@ -1710,14 +1776,30 @@ def test_random_journeys_with_the_options_are_those_of_a_brute_force(tmp_path: P
                         assert shown[0][1] == fastest, case
                     continue
                 near = [one for one in in_time if one[1] <= fastest + 30]
-                rides_taken = min(count for *_, count in near)
-                chosen.append((rides_taken, min(one[2] for one in asked if one[1] == fastest)))
+                is_direct_near = any(count == 1 for *_, count in near)
+                is_direct_listed = any(
+                    (-departure if is_arrival else arrival) <= fastest + 30
+                    for departure, arrival in _from_monday(found.direct)
+                )
+                if is_arrival or direct_limit > 1:
+                    assert is_direct_listed == is_direct_near, case
+                unlisted += is_direct_near and not is_direct_listed
+                rides_taken = min((count for *_, count in near if count > 1), default=1)
+                if is_direct_listed:
+                    rides_taken = 1
+                rides_of_fastest = min(one[2] for one in asked if one[1] == fastest)
+                chosen.append((rides_taken, rides_of_fastest))
                 if rides_taken == 1:
                     assert found.direct and not shown, case
                     continue
                 # The first of those with the fewest, and of the same arrival the last to leave.
+                # With as many as the fastest, that one stays: what was not asked is not better.
                 assert shown[0] == min(
-                    (one for one in near if one[2] == rides_taken),
+                    (
+                        one
+                        for one in (asked if rides_taken == rides_of_fastest else near)
+                        if one[2] == rides_taken
+                    ),
                     key=lambda one: (one[1], -one[0]),
                 ), case
                 assert all(count <= rides_taken for *_, count in shown), case
@@ -1729,4 +1811,4 @@ def test_random_journeys_with_the_options_are_those_of_a_brute_force(tmp_path: P
     assert sum(1 < fewest < of_fastest for fewest, of_fastest in chosen) >= 5
     assert sum(fewest == 1 < of_fastest for fewest, of_fastest in chosen) >= 5
     assert sum(1 < fewest == of_fastest for fewest, of_fastest in chosen) >= 5
-    assert with_direct_beside >= 3
+    assert min(with_direct_beside, unlisted) >= 3

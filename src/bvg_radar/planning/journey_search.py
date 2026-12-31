@@ -145,8 +145,14 @@ class JourneySearch:
                 limit = 1 if fewer_changes else _TRANSFER_JOURNEY_LIMIT
                 changes = self._go_on_with(next_date, changes, wanted, until, limit)
         if fewer_changes:
-            direct, changes = self._departing_with_fewer_changes(
-                direct, changes, days, next_date, wanted, until, direct_limit
+            return self._departing_with_fewer_changes(
+                direct=direct,
+                earliest=changes,
+                days=days,
+                next_date=next_date,
+                wanted=wanted,
+                until=until,
+                direct_limit=direct_limit,
             )
         return FoundJourneys(direct, changes, wanted, until)
 
@@ -172,6 +178,7 @@ class JourneySearch:
 
     def _departing_with_fewer_changes(
         self,
+        *,
         direct: list[DirectScheduledJourney],
         earliest: list[ScheduledJourney],
         days: list[date],
@@ -179,53 +186,62 @@ class JourneySearch:
         wanted: datetime,
         until: datetime,
         direct_limit: int,
-    ) -> tuple[list[DirectScheduledJourney], list[ScheduledJourney]]:
-        """The direct journeys alone when one arrives soon after the fastest journey.
+    ) -> FoundJourneys:
+        """The direct journeys alone when one listed arrives soon after the fastest.
 
         Otherwise the smallest number of changes that does is the most that any
         journey given has. ``next_date`` is the service day that may complete the list.
         """
         if not direct and not earliest:
-            return [], []
+            return FoundJourneys([], [], wanted, until)
         soon = min(map(_arrival, chain(direct, earliest))) + _FEWER_CHANGES_MARGIN
-        if any(_arrival(journey) <= soon for journey in direct):
-            return direct, []
-        # From here on the fastest is not one of the direct journeys listed.
-        [fastest] = earliest
         near_days = days
         if next_date is not None and soon >= service_day_start(next_date):
             near_days = [*days, next_date]
-        first, most_transfers = [fastest], len(fastest.transfers)
-        for transfers in range(most_transfers):
+            if not direct:
+                tomorrow = self._direct_on([next_date], wanted, direct_limit, max(until, soon))
+                if any(_arrival(journey) <= soon for journey in tomorrow):
+                    direct = tomorrow
+        if any(_arrival(journey) <= soon for journey in direct):
+            return FoundJourneys(direct, [], wanted, until)
+        # A direct journey that the list does not reach is not seen, not even when it is
+        # the fastest: from here on only journeys with a change count.
+        if not earliest[0].transfers:
+            earliest = self._next_on(near_days, wanted, soon, 1, least_transfers=1)
+            if not earliest:
+                return FoundJourneys(direct, [], wanted, until)
+        [first] = earliest
+        first_arrival, most_transfers = _arrival(first), len(first.transfers)
+        for transfers in range(1, most_transfers):
             fewer = self._next_on(
                 near_days,
                 wanted,
-                min(soon, until),
+                soon,
                 1,
+                least_transfers=1,
                 most_transfers=transfers,
-                first_arrival=_arrival(fastest),
+                first_arrival=first_arrival,
             )
             if fewer:
-                first, most_transfers = fewer, transfers
+                [first], most_transfers = fewer, transfers
                 break
-        if most_transfers == 0:
-            # Later than the direct journeys listed, or of the next service day.
-            return direct or self._direct_on(near_days, wanted, direct_limit, until), []
+        # It may arrive a little after the window.
+        until = max(until, _arrival(first))
         if direct:
-            return direct, first
+            return FoundJourneys(direct, [first], wanted, until)
         changes = self._next_on(
             days,
             wanted,
             until,
             _TRANSFER_JOURNEY_LIMIT,
             most_transfers=most_transfers,
-            first_arrival=_arrival(first[0]),
+            first_arrival=_arrival(first),
         )
         if next_date is not None:
             changes = self._go_on_with(
                 next_date, changes, wanted, until, _TRANSFER_JOURNEY_LIMIT, most_transfers
             )
-        return [], changes
+        return FoundJourneys([], changes, wanted, until)
 
     def arriving(
         self, service_date: date, arrival_by: str, *, direct_limit: int

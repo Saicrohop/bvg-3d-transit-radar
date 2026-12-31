@@ -70,14 +70,14 @@ Sem dependência nova. As partidas usam a busca por parada que o planejador já 
 - Os grupos são os de hoje, espelhados: até 5 diretas e uma sugestão com troca, se ela sair depois da
   última direta; ou até 4 com troca quando não há direta.
 - O botão no fim diz **Mais cedo** e acrescenta viagens que chegam antes da última listada.
-- No cartão de saída mais tardia, sem nenhuma opção do §4.3 ligada, o lugar de "se perder esta viagem" diz "Depois desta,
-  nenhuma outra chega até 09:00 pelo horário programado." Nos outros cartões, só são sugeridas
+- No cartão de saída mais tardia, sem nenhuma opção do §4.3 ligada, o lugar de "se perder esta viagem" diz "Esta é a
+  saída mais tarde que encontramos com chegada até 09:00." Nos outros cartões, só são sugeridas
   viagens que ainda chegam a tempo.
 - "Se perder a conexão" continua igual e pode chegar depois da hora pedida; o horário fica à vista.
 - Se todas as viagens listadas já saíram, um aviso acima delas diz "As viagens que chegam a tempo já
   partiram, pelo horário programado."
 - Só entram viagens que saem no máximo 4 horas antes da hora pedida. Sem nenhuma: "Nenhuma viagem
-  chega até 09:00."
+  encontrada que chegue até 09:00."
 
 ### 4.3 Opções
 Dois botões de ligar e desligar abaixo do horário: **Menos trocas** e **Sem ônibus**. Podem ser usados
@@ -184,8 +184,10 @@ Tudo é acréscimo; os pedidos e campos de hoje continuam válidos, e o app do c
 | Arrive by {time} | Ankunft bis {time} | Chegar até {time} |
 | Earlier | Früher | Mais cedo |
 | No earlier journeys found. | Keine früheren Fahrten gefunden. | Nenhuma viagem mais cedo encontrada. |
-| No journey arrives by {time}. | Keine Fahrt kommt bis {time} an. | Nenhuma viagem chega até {time}. |
-| After this one, no other arrives by {time} according to the timetable. | Danach kommt laut Fahrplan keine andere bis {time} an. | Depois desta, nenhuma outra chega até {time} pelo horário programado. |
+| No earlier journeys without buses found. | Keine früheren Fahrten ohne Bus gefunden. | Nenhuma viagem mais cedo sem ônibus encontrada. |
+| No later journeys without buses found. | Keine späteren Fahrten ohne Bus gefunden. | Nenhuma viagem mais tarde sem ônibus encontrada. |
+| No journey found that arrives by {time}. | Keine Fahrt gefunden, die bis {time} ankommt. | Nenhuma viagem encontrada que chegue até {time}. |
+| This is the latest departure we found that arrives by {time}. | Das ist die späteste Abfahrt, die wir mit Ankunft bis {time} gefunden haben. | Esta é a saída mais tarde que encontramos com chegada até {time}. |
 | The journeys that arrive in time have already left, by the timetable. | Die Fahrten, die rechtzeitig ankommen, sind laut Fahrplan schon weg. | As viagens que chegam a tempo já partiram, pelo horário programado. |
 | Fewer changes | Weniger Umstiege | Menos trocas |
 | Without buses | Ohne Bus | Sem ônibus |

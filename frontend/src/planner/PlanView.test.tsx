@@ -3155,7 +3155,7 @@ describe('PlanView: the date and days of the way back', () => {
 })
 
 describe('PlanView: arriving and options', () => {
-  const LAST = 'After this one, no other arrives by 09:00 according to the timetable.'
+  const LAST = 'This is the latest departure we found that arrives by 09:00.'
   const ALL_LEFT = 'The journeys that arrive in time have already left, by the timetable.'
   const NO_BUS = 'No journeys without buses found.'
 
@@ -3349,7 +3349,7 @@ describe('PlanView: arriving and options', () => {
     await searched({})
     fireEvent.click(cards()[1])
 
-    expect(screen.queryByText(/^After this one/)).toBeNull()
+    expect(screen.queryByText(/^This is the latest departure/)).toBeNull()
   })
 
   it('says that all have left once the last one has, and counts down no further', async () => {

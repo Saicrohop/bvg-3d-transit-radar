@@ -17,8 +17,10 @@ import type { JourneySearchResponse, TransferSuggestion } from './types'
 import type { MoreState, SearchResult } from './useJourneySearch'
 
 /** The button for later journeys, or when arriving for earlier ones, and what it led to. */
-function MoreJourneys({ earlier, count, state, onLoad }: {
+function MoreJourneys({ earlier, withoutBus, count, state, onLoad }: {
   earlier: boolean
+  /** The option may be why there are no more, so the message then names it. */
+  withoutBus: boolean
   count: number
   state: MoreState
   onLoad(): void
@@ -37,9 +39,12 @@ function MoreJourneys({ earlier, count, state, onLoad }: {
     if (state === 'none' && hadFocus.current) messageRef.current?.focus({ preventScroll: true })
   }, [state])
 
+  const none = withoutBus
+    ? earlier ? 'noEarlierWithoutBus' : 'noLaterWithoutBus'
+    : earlier ? 'noEarlier' : 'noLater'
   const added = before === null ? 0 : count - before
   const message = state === 'loading' ? t('searching')
-    : state === 'none' ? t(earlier ? 'noEarlier' : 'noLater')
+    : state === 'none' ? t(none)
       : added > 0 ? countText(t, locale, 'tripsFound', added) : ''
 
   return (
@@ -150,7 +155,15 @@ export function JourneyList({ result, alternatives = null, more, now, selected, 
       {allLeft && <p className="planner-message">{t('allLeft')}</p>}
       <h2 className="planner-heading">{t(title)}</h2>
       {cards(main)}
-      {more && <MoreJourneys earlier={arriving} count={added.length} state={more.state} onLoad={more.load} />}
+      {more && (
+        <MoreJourneys
+          earlier={arriving}
+          withoutBus={query.options.withoutBus}
+          count={added.length}
+          state={more.state}
+          onLoad={more.load}
+        />
+      )}
       {/* Without a multi-leg suggestion nothing is said: a null suggestion only covers 4 hours. */}
       {suggestion && (
         <>

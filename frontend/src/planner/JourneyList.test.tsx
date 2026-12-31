@@ -510,10 +510,10 @@ describe('JourneyList when arriving', () => {
   })
 
   it.each([
-    ['en', 'No journey arrives by 09:00.'],
-    ['de', 'Keine Fahrt kommt bis 09:00 an.'],
-    ['pt', 'Nenhuma viagem chega até 09:00.'],
-  ] as const)('says that none arrives in time (%s)', (locale, text) => {
+    ['en', 'No journey found that arrives by 09:00.'],
+    ['de', 'Keine Fahrt gefunden, die bis 09:00 ankommt.'],
+    ['pt', 'Nenhuma viagem encontrada que chegue até 09:00.'],
+  ] as const)('says that none was found that arrives in time (%s)', (locale, text) => {
     renderList(response({ direct_journeys: [] }), {
       kind: 'arrive', time: '09:00', locale, options: { fewerChanges: true, withoutBus: false }, more: loaded('idle'),
     })
@@ -569,6 +569,26 @@ describe('JourneyList without buses', () => {
     expect(container.querySelectorAll('.planner-message')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name }))
     expect(onAllowBus).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['en', 'at', 'No later journeys without buses found.'],
+    ['en', 'arrive', 'No earlier journeys without buses found.'],
+    ['de', 'at', 'Keine späteren Fahrten ohne Bus gefunden.'],
+    ['de', 'arrive', 'Keine früheren Fahrten ohne Bus gefunden.'],
+    ['pt', 'at', 'Nenhuma viagem mais tarde sem ônibus encontrada.'],
+    ['pt', 'arrive', 'Nenhuma viagem mais cedo sem ônibus encontrada.'],
+  ] as const)('names the option also when there are no more (%s, %s)', (locale, kind, text) => {
+    renderList(response(), { locale, kind, options, more: { items: [], state: 'none', load: vi.fn() } })
+
+    expect(screen.getByText(text).getAttribute('role')).toBe('status')
+  })
+
+  it('does not name it when only fewer changes are asked for', () => {
+    renderList(response(), {
+      options: { fewerChanges: true, withoutBus: false }, more: { items: [], state: 'none', load: vi.fn() },
+    })
+    expect(screen.getByText('No later journeys found.')).toBeTruthy()
   })
 
   it('offers nothing of that beside journeys', () => {

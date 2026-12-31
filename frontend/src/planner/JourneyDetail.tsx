@@ -13,7 +13,7 @@ export function JourneyDetail({ item, next = null, lastInTime = null, alternativ
   item: JourneyItem
   /** What to take if `item` is missed, when the search found something. */
   next?: JourneyItem | null
-  /** The time to arrive by, when nothing that leaves after `item` does. */
+  /** The time to arrive by, when nothing was found that leaves after `item` and does. */
   lastInTime?: string | null
   /** The searches with what to take after a missed connection, which come later. */
   alternatives?: JourneySearchResponse[]

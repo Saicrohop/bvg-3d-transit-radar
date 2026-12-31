@@ -46,10 +46,10 @@ describe('JourneyDetail', () => {
   })
 
   it.each([
-    ['en', 'After this one, no other arrives by 09:00 according to the timetable.'],
-    ['de', 'Danach kommt laut Fahrplan keine andere bis 09:00 an.'],
-    ['pt', 'Depois desta, nenhuma outra chega até 09:00 pelo horário programado.'],
-  ] as const)('says that it is the last one in time, where the next one would be (%s)', (locale, text) => {
+    ['en', 'This is the latest departure we found that arrives by 09:00.'],
+    ['de', 'Das ist die späteste Abfahrt, die wir mit Ankunft bis 09:00 gefunden haben.'],
+    ['pt', 'Esta é a saída mais tarde que encontramos com chegada até 09:00.'],
+  ] as const)('says that it is the last one found in time, where the next one would be (%s)', (locale, text) => {
     const { container } = render(
       <I18nProvider locale={locale}><JourneyDetail item={first} lastInTime="09:00" /></I18nProvider>,
     )

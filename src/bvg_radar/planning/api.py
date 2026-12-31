@@ -21,7 +21,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from bvg_radar.planning.catalog import StopCatalog
-from bvg_radar.planning.journey_search import FoundJourneys, JourneySearch
+from bvg_radar.planning.journey_search import FoundJourneys, JourneySearch, SearchOptions
 from bvg_radar.planning.local_gtfs import (
     DirectScheduledJourney,
     LocalGtfsDataError,
@@ -136,6 +136,8 @@ class _JourneyRequest(BaseModel):
     arrival_by: str | None = Field(default=None, pattern=_GTFS_TIME_PATTERN, strict=True)
     direct_limit: int = Field(default=5, ge=1, le=20, strict=True)
     include_alternatives: bool = Field(default=False, strict=True)
+    fewer_changes: bool = Field(default=False, strict=True)
+    without_bus: bool = Field(default=False, strict=True)
 
     @field_validator(
         "origin_stop_id",
@@ -459,7 +461,13 @@ def create_planner_app(
         try:
             schedule_planner = get_planner(metadata.schedule_hash)
             search = JourneySearch(
-                schedule_planner, metadata, origin=origin, destination=destination
+                schedule_planner,
+                metadata,
+                origin=origin,
+                destination=destination,
+                options=SearchOptions(
+                    fewer_changes=payload.fewer_changes, without_bus=payload.without_bus
+                ),
             )
             search_key = (
                 metadata.schedule_hash,

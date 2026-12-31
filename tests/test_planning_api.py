@@ -1227,6 +1227,60 @@ def test_the_alternatives_of_an_arrival_reuse_its_search(
     assert departing["transfer_suggestion"] is None
 
 
+@pytest.mark.parametrize("field", ["fewer_changes", "without_bus"])
+@pytest.mark.parametrize("value", ["true", 1, None])
+def test_journey_request_takes_the_options_only_as_booleans(field: str, value: object) -> None:
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+
+    response = _post(app, "/api/planner/journeys", json={**JOURNEY_REQUEST, field: value})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_request"
+
+
+@pytest.mark.parametrize("request_body", [JOURNEY_REQUEST, WITH_ALTERNATIVES, ARRIVAL_REQUEST])
+def test_both_options_off_give_the_answer_of_a_request_without_them(
+    request_body: dict[str, object],
+) -> None:
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+    options_off = {**request_body, "fewer_changes": False, "without_bus": False}
+
+    plain = _post(app, "/api/planner/journeys", json=request_body)
+    off = _post(app, "/api/planner/journeys", json=options_off)
+
+    assert plain.status_code == off.status_code == 200
+    assert off.json() == plain.json()
+
+
+def test_each_option_has_a_search_of_its_own(tmp_path: Path) -> None:
+    gtfs = _write_change_snapshot(tmp_path / "snapshot", ["08:05"], ["08:20", "08:35"])
+    # From S5 to S4 the first ride is on R1 and the second on R2, from here on a bus.
+    (gtfs / "routes.txt").write_text(
+        "route_id,route_short_name,route_type\nR1,U1,400\nR2,U2,700\n", encoding="utf-8"
+    )
+    # A direct one, slower by 20 minutes.
+    trips = (gtfs / "trips.txt").read_text(encoding="utf-8").splitlines()
+    like = next(row for row in trips if "transfer-first-0" in row)
+    with (gtfs / "trips.txt").open("a", encoding="utf-8") as stream:
+        stream.write(like.replace("transfer-first-0", "slow") + "\n")
+    with (gtfs / "stop_times.txt").open("a", encoding="utf-8") as stream:
+        stream.write("slow,S5,1,08:06:00,08:06:00,0,0\nslow,S4,2,08:50:00,08:50:00,0,0\n")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    def answer(**options: bool) -> tuple[list[str], bool, list[object]]:
+        body = _post(app, "/api/planner/journeys", json={**WITH_ALTERNATIVES, **options}).json()
+        return (
+            [journey["trip_id"] for journey in body["direct_journeys"]],
+            body["transfer_suggestion"] is not None,
+            body["other_ways"],
+        )
+
+    for _ in range(2):
+        assert answer() == (["slow"], True, [])
+        assert answer(fewer_changes=True) == (["slow"], False, [])
+        assert answer(without_bus=True) == (["slow"], False, [])
+
+
 def test_next_to_direct_journeys_no_later_changes_are_given() -> None:
     app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
 

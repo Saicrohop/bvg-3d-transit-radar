@@ -573,6 +573,9 @@ class LocalGtfsSchedulePlanner:
             raise ValueError(f"Unknown GTFS route_id: {route_id}")
         return details
 
+    def route_ids(self) -> tuple[str, ...]:
+        return tuple(self._routes)
+
     def stop_records(self) -> tuple[StopRecord, ...]:
         return tuple(
             StopRecord(
@@ -867,6 +870,7 @@ class LocalGtfsSchedulePlanner:
         arrive_by: str | None = None,
         limit: int = 5,
         latest_first: bool = False,
+        without_route_ids: frozenset[str] = frozenset(),
     ) -> tuple[DirectScheduledJourney, ...]:
         """Direct journeys from any origin platform to any destination platform.
 
@@ -886,6 +890,7 @@ class LocalGtfsSchedulePlanner:
             arrive_by=arrive_by,
             limit=limit,
             latest_first=latest_first,
+            without_route_ids=without_route_ids,
         )
 
     def _direct_journeys_between(
@@ -898,6 +903,7 @@ class LocalGtfsSchedulePlanner:
         arrive_by: str | None = None,
         limit: int,
         latest_first: bool = False,
+        without_route_ids: frozenset[str] = frozenset(),
     ) -> tuple[DirectScheduledJourney, ...]:
         if type(service_date) is not date:
             raise ValueError("service_date must be a date, not a datetime")
@@ -915,7 +921,7 @@ class LocalGtfsSchedulePlanner:
         if not set(origin_stop_ids).isdisjoint(destination_stop_ids):
             return ()
 
-        active_trip_indexes = self._active_trips(service_date)
+        active_trip_indexes = self._active_trips_without(service_date, without_route_ids)
         if not active_trip_indexes:
             return ()
 
@@ -1093,6 +1099,8 @@ class LocalGtfsSchedulePlanner:
         arrive_by: str | None = None,
         limit: int,
         least_transfers: int = 0,
+        most_transfers: int | None = None,
+        without_route_ids: frozenset[str] = frozenset(),
     ) -> tuple[ScheduledJourney, ...]:
         """The earliest-arrival route and the ones worth taking after it.
 
@@ -1100,7 +1108,8 @@ class LocalGtfsSchedulePlanner:
         it. The first is find_earliest_journey_between's; the same arrival
         window applies to all, so there may be fewer than ``limit``.
         ``arrive_by``, itself included, takes the place of that window, and
-        journeys with fewer than ``least_transfers`` are passed over.
+        journeys with fewer than ``least_transfers`` are passed over. Those with
+        more than ``most_transfers`` are not looked for.
         """
         if type(limit) is not int or limit < 1:
             raise ValueError("limit must be a positive integer")
@@ -1115,6 +1124,8 @@ class LocalGtfsSchedulePlanner:
             arrive_by=arrive_by,
             limit=limit,
             least_transfers=least_transfers,
+            most_transfers=most_transfers,
+            without_route_ids=without_route_ids,
         )
 
     def _next_journeys_between(
@@ -1127,6 +1138,8 @@ class LocalGtfsSchedulePlanner:
         arrive_by: str | None = None,
         limit: int,
         least_transfers: int = 0,
+        most_transfers: int | None = None,
+        without_route_ids: frozenset[str] = frozenset(),
     ) -> tuple[ScheduledJourney, ...]:
         departure_after_seconds = parse_gtfs_time(departure_after)
         return self._search(
@@ -1141,6 +1154,8 @@ class LocalGtfsSchedulePlanner:
             ),
             limit=limit,
             least_transfers=least_transfers,
+            most_transfers=most_transfers,
+            without_route_ids=without_route_ids,
         )
 
     def find_latest_journeys_between(
@@ -1172,8 +1187,13 @@ class LocalGtfsSchedulePlanner:
             parse_gtfs_time(depart_from) if depart_from is not None else 0,
         )
         latest: list[ScheduledJourney] = []
-        # A short window is much faster: an hour more only when it gives too few.
-        for window_seconds in range(3600, EARLIEST_JOURNEY_MAX_HORIZON_SECONDS + 1, 3600):
+        # A short window is much faster: an hour more only when it gives too few. Who
+        # gives depart_from has made it short already.
+        for window_seconds in range(
+            3600 if depart_from is None else EARLIEST_JOURNEY_MAX_HORIZON_SECONDS,
+            EARLIEST_JOURNEY_MAX_HORIZON_SECONDS + 1,
+            3600,
+        ):
             start = max(earliest_start, arrive_by_seconds - window_seconds)
             journeys = self._search(
                 {stop_id: start for stop_id in sorted(origins)},
@@ -1204,6 +1224,7 @@ class LocalGtfsSchedulePlanner:
         destination_stop_ids: Sequence[str],
         service_date: date,
         most_legs: int,
+        without_route_ids: frozenset[str] = frozenset(),
     ) -> ScheduledJourney | None:
         """The earliest arrival for someone at a platform whose trip has just left.
 
@@ -1235,6 +1256,7 @@ class LocalGtfsSchedulePlanner:
             arrive_by_seconds=missed_seconds + EARLIEST_JOURNEY_MAX_HORIZON_SECONDS,
             limit=1,
             most_transfers=most_legs - 1,
+            without_route_ids=without_route_ids,
             # They are there already: leaving later is no advantage.
             prefer_later_departure=False,
         )
@@ -1250,13 +1272,16 @@ class LocalGtfsSchedulePlanner:
         window_end: str | None = None,
         arrive_by: str | None = None,
         best: ScheduledJourney,
+        most_transfers: int | None = None,
+        without_route_ids: frozenset[str] = frozenset(),
     ) -> tuple[ScheduledJourney, ...]:
         """Journeys that do a part of ``best`` differently, by arrival.
 
         For each of its two longest rides, the earliest arrival without any line
         that covers the same two stations, unless it arrives much later than ``best`` or
-        takes more than one ride more. None arrives after ``window_end``, the usual
-        window from ``departure_after`` when not given.
+        takes more than one ride more, or more than ``most_transfers`` changes. None
+        arrives after ``window_end``, the usual window from ``departure_after`` when
+        not given.
 
         With ``arrive_by``, given in place of ``window_end``, it is the latest departure
         that arrives by then, unless it leaves much earlier than ``best``, and the
@@ -1277,6 +1302,8 @@ class LocalGtfsSchedulePlanner:
                 if window_end is not None
                 else departure_after_seconds + EARLIEST_JOURNEY_MAX_HORIZON_SECONDS,
             )
+        if most_transfers is None or most_transfers > len(best.legs):
+            most_transfers = len(best.legs)
         ways: list[ScheduledJourney] = []
         longest = sorted(best.legs, key=lambda leg: leg.duration_seconds, reverse=True)[:2]
         for leg in longest:
@@ -1287,10 +1314,9 @@ class LocalGtfsSchedulePlanner:
                 service_date=service_date,
                 arrive_by_seconds=arrive_by_seconds,
                 limit=1 if arrive_by is None else None,
-                most_transfers=len(best.legs),
-                without_route_ids=self._route_ids_linking(
-                    leg.from_stop_id, leg.to_stop_id, service_date
-                ),
+                most_transfers=most_transfers,
+                without_route_ids=without_route_ids
+                | self._route_ids_linking(leg.from_stop_id, leg.to_stop_id, service_date),
                 every_departure=arrive_by is not None,
             )[-1:]:
                 if journey not in ways:
@@ -1338,6 +1364,18 @@ class LocalGtfsSchedulePlanner:
             if trip.service_id in active_services
         )
 
+    def _active_trips_without(
+        self, service_date: date, without_route_ids: frozenset[str]
+    ) -> frozenset[int]:
+        active_trip_indexes = self._active_trips(service_date)
+        if not without_route_ids:
+            return active_trip_indexes
+        return frozenset(
+            index
+            for index in active_trip_indexes
+            if self._trips_by_index[index].route_id not in without_route_ids
+        )
+
     def _search(
         self,
         departures_from: Mapping[str, int],
@@ -1372,13 +1410,7 @@ class LocalGtfsSchedulePlanner:
         if not set(origin_stop_ids).isdisjoint(destination_stop_ids):
             return ()
 
-        active_trip_indexes = self._active_trips(service_date)
-        if without_route_ids:
-            active_trip_indexes = frozenset(
-                index
-                for index in active_trip_indexes
-                if self._trips_by_index[index].route_id not in without_route_ids
-            )
+        active_trip_indexes = self._active_trips_without(service_date, without_route_ids)
         if not active_trip_indexes:
             return ()
 

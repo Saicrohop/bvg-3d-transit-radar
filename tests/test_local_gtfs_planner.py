@@ -1,4 +1,5 @@
 import csv
+from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from bvg_radar.planning.local_gtfs import (
     OPERATION_UNCONFIRMED_MESSAGE,
     LocalGtfsSchedulePlanner,
     RouteDetails,
+    ScheduledJourney,
     StopRecord,
     UnsupportedStopLocation,
     UnsupportedFrequencyService,
@@ -2388,3 +2390,81 @@ def test_other_ways_that_leave_much_earlier_are_left_out(tmp_path: Path) -> None
     # 15 minutes before 08:30 is the earliest for a journey of 20 minutes.
     assert departures("08:15") == ["08:15"]
     assert departures("08:14") == []
+
+
+def test_every_search_can_leave_out_lines_and_limit_the_changes(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:00"), ("S2", "08:05")]],
+            "R2": [[("S2", "08:10"), ("S3", "08:20")]],
+            "R3": [[("S1", "08:01"), ("S3", "08:30")], [("S2", "08:12"), ("S3", "08:22")]],
+            "R4": [[("S1", "08:02"), ("S4", "08:10")]],
+            "R5": [[("S4", "08:15"), ("S3", "08:25")]],
+        },
+        [_transfer_row("S2", "S2", 2, 120), _transfer_row("S4", "S4", 2, 120)],
+    )
+    sides = {
+        "origin_stop_ids": ("S1",),
+        "destination_stop_ids": ("S3",),
+        "service_date": SERVICE_DATE,
+        "departure_after": "08:00:00",
+    }
+
+    def lines(journeys: Iterable[ScheduledJourney]) -> list[list[str]]:
+        return [[leg.route_id for leg in journey.legs] for journey in journeys]
+
+    assert planner.route_ids() == ("R1", "R2", "R3", "R4", "R5", "R6")
+    assert len(planner.find_direct_journeys_between(**sides)) == 1
+    assert planner.find_direct_journeys_between(**sides, without_route_ids=frozenset({"R3"})) == ()
+
+    def following(**options: object) -> list[list[str]]:
+        return lines(planner.find_next_journeys_between(**sides, limit=1, **options))
+
+    assert following() == [["R1", "R2"]]
+    assert following(without_route_ids=frozenset({"R2", "R3"})) == [["R4", "R5"]]
+    assert following(most_transfers=0) == [["R3"]]
+    assert following(most_transfers=0, without_route_ids=frozenset({"R3"})) == []
+
+    [best] = planner.find_next_journeys_between(**sides, limit=1)
+
+    def others(**options: object) -> list[list[str]]:
+        return lines(planner.find_other_ways_between(**sides, best=best, **options))
+
+    assert others() == [["R4", "R5"]]
+    assert others(without_route_ids=frozenset({"R5"})) == [["R3"]]
+    assert others(most_transfers=0) == [["R3"]]
+
+    def missed(**options: object) -> ScheduledJourney | None:
+        return planner.find_journey_after_missed_connection(
+            stop_id="S2",
+            missed_departure_time="08:10:00",
+            destination_stop_ids=("S3",),
+            service_date=SERVICE_DATE,
+            most_legs=2,
+            **options,
+        )
+
+    assert missed() is not None
+    assert missed(without_route_ids=frozenset({"R3"})) is None
+
+
+def test_with_an_earliest_departure_the_latest_journeys_take_one_search(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS", {"R1": [[("S1", "07:10"), ("S3", "07:20")]]}, []
+    )
+    starts: list[int] = []
+    search = planner._search
+
+    def recorded(departures_from: dict[str, int], *args: object, **options: object) -> object:
+        starts.append(departures_from["S1"])
+        return search(departures_from, *args, **options)
+
+    monkeypatch.setattr(planner, "_search", recorded)
+
+    assert _latest_journeys(planner, "10:00:00", depart_from="07:05:00") == [
+        ("07:10", "07:20", ["R1-0"])
+    ]
+    assert starts == [parse_gtfs_time("07:05:00")]

@@ -1,12 +1,12 @@
 import csv
 import random
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
 
 import pytest
 
-from bvg_radar.planning.journey_search import FoundJourneys, JourneySearch
+from bvg_radar.planning.journey_search import FoundJourneys, JourneySearch, SearchOptions
 from bvg_radar.planning.local_gtfs import (
     DirectScheduledJourney,
     LocalGtfsSchedulePlanner,
@@ -21,7 +21,7 @@ AUTUMN_SATURDAY, AUTUMN_SUNDAY = date(2026, 10, 24), date(2026, 10, 25)
 SPRING_SATURDAY, SPRING_SUNDAY = date(2027, 3, 27), date(2027, 3, 28)
 _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
-# Line, weekday, and the calls as "stop HH:MM". A and B are the two sides, X and Y a change.
+# Line, weekday, and the calls as "stop HH:MM". A and B are the two sides, U to Z a change.
 Trip = tuple[str, str, str]
 
 
@@ -30,7 +30,10 @@ def _write_rows(path: Path, columns: Sequence[str], rows: Sequence[Sequence[str]
         csv.writer(stream).writerows([columns, *rows])
 
 
-def _planner(directory: Path, *trips: Trip) -> LocalGtfsSchedulePlanner:
+def _planner(
+    directory: Path, *trips: Trip, route_types: Mapping[str, str] | None = None
+) -> LocalGtfsSchedulePlanner:
+    """The lines are buses unless ``route_types`` says otherwise."""
     _write_rows(
         directory / "calendar.txt",
         ["service_id", *_WEEKDAYS, "start_date", "end_date"],
@@ -43,17 +46,20 @@ def _planner(directory: Path, *trips: Trip) -> LocalGtfsSchedulePlanner:
     _write_rows(
         directory / "routes.txt",
         ["route_id", "route_short_name", "route_type"],
-        [[line, line, "700"] for line in sorted({line for line, _, _ in trips})],
+        [
+            [line, line, (route_types or {}).get(line, "700")]
+            for line in sorted({line for line, _, _ in trips})
+        ],
     )
     _write_rows(
         directory / "stops.txt",
         ["stop_id", "stop_name", "location_type", "parent_station", "platform_code"],
-        [[stop_id, stop_id, "0", "", ""] for stop_id in "ABXY"],
+        [[stop_id, stop_id, "0", "", ""] for stop_id in "ABUVWXYZ"],
     )
     _write_rows(
         directory / "transfers.txt",
         ["from_stop_id", "to_stop_id", "transfer_type", "min_transfer_time"],
-        [["X", "X", "2", "120"], ["Y", "Y", "2", "120"]],
+        [[stop_id, stop_id, "2", "120"] for stop_id in "UVWXYZ"],
     )
     _write_rows(
         directory / "trips.txt",
@@ -82,9 +88,10 @@ def _search(
     *,
     first_day: date = date(2026, 10, 1),
     last_day: date = date(2027, 4, 30),
+    options: SearchOptions = SearchOptions(),
 ) -> JourneySearch:
     metadata = SnapshotMetadata("0" * 64, "2026-10-01T00:00:00Z", first_day, last_day)
-    return JourneySearch(planner, metadata, origin=("A",), destination=("B",))
+    return JourneySearch(planner, metadata, origin=("A",), destination=("B",), options=options)
 
 
 def _times(
@@ -1225,3 +1232,501 @@ def test_the_same_station_on_both_sides_has_no_arrival(tmp_path: Path) -> None:
 
     assert (found.direct, found.changes) == ([], [])
     assert search.other_ways(found) == []
+
+
+FEWER_CHANGES = SearchOptions(fewer_changes=True)
+WITHOUT_BUS = SearchOptions(without_bus=True)
+
+
+def _way(day: str, stops: str, departure: str, arrival: str) -> list[Trip]:
+    """A journey along these stops with a line of its own for each part.
+
+    Each ride takes two minutes and each change two more; the last ride takes the rest.
+    """
+    start = _minutes(departure)
+    last = len(stops) - 2
+    return [
+        (
+            f"{stops}{index}",
+            day,
+            f"{stops[index]} {_clock(start + 4 * index)}, {stops[index + 1]} "
+            + (arrival if index == last else _clock(start + 4 * index + 2)),
+        )
+        for index in range(last + 1)
+    ]
+
+
+def _with_changes(journeys: Sequence[ScheduledJourney]) -> list[tuple[str, str, int]]:
+    return [
+        (journey.departure_time[:5], journey.arrival_time[:5], len(journey.transfers))
+        for journey in journeys
+    ]
+
+
+@pytest.mark.parametrize(
+    ("one_change", "two_changes", "expected"),
+    [
+        ("09:06", "09:00", ("08:02", "09:06", 1)),
+        ("09:15", "09:10", ("08:02", "09:15", 1)),
+        ("09:16", "09:10", ("08:01", "09:10", 2)),
+        ("09:16", "09:16", ("08:03", "08:45", 3)),
+    ],
+)
+def test_the_fewest_changes_that_arrive_up_to_half_an_hour_later_are_given(
+    tmp_path: Path, one_change: str, two_changes: str, expected: tuple[str, str, int]
+) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("monday", "AXYZB", "08:03", "08:45"),
+        *_way("monday", "AVWB", "08:01", two_changes),
+        *_way("monday", "AUB", "08:02", one_change),
+    )
+
+    found = _search(planner, options=FEWER_CHANGES).departing(MONDAY, "08:00:00", direct_limit=5)
+
+    assert found.direct == []
+    assert _with_changes(found.changes)[0] == expected
+    assert _with_changes(_search(planner).departing(MONDAY, "08:00:00", direct_limit=5).changes)[
+        0
+    ] == ("08:03", "08:45", 3)
+
+
+@pytest.mark.parametrize(
+    ("one_change", "two_changes", "expected"),
+    [
+        ("08:09", "08:15", ("08:09", "08:50", 1)),
+        ("08:00", "08:05", ("08:00", "08:50", 1)),
+        ("07:59", "08:05", ("08:05", "08:51", 2)),
+        ("07:59", "07:59", ("08:30", "08:52", 3)),
+    ],
+)
+def test_the_fewest_changes_that_leave_up_to_half_an_hour_earlier_are_given(
+    tmp_path: Path, one_change: str, two_changes: str, expected: tuple[str, str, int]
+) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("monday", "AXYZB", "08:30", "08:52"),
+        *_way("monday", "AVWB", two_changes, "08:51"),
+        *_way("monday", "AUB", one_change, "08:50"),
+    )
+
+    found = _search(planner, options=FEWER_CHANGES).arriving(MONDAY, "09:00:00", direct_limit=5)
+
+    assert found.direct == []
+    assert _with_changes(found.changes)[0] == expected
+    assert _with_changes(_search(planner).arriving(MONDAY, "09:00:00", direct_limit=5).changes)[
+        0
+    ] == ("08:30", "08:52", 3)
+
+
+def test_the_journeys_that_follow_have_no_more_changes_than_the_first(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        *(
+            trip
+            for hour in ("08", "09", "10")
+            for trip in (
+                *_way("monday", "AXYB", f"{hour}:05", f"{hour}:30"),
+                *_way("monday", "AZB", f"{hour}:10", f"{hour}:50"),
+            )
+        ),
+    )
+    search = _search(planner, options=FEWER_CHANGES)
+
+    departing = search.departing(MONDAY, "08:00:00", direct_limit=5)
+    arriving = search.arriving(MONDAY, "10:55:00", direct_limit=5)
+
+    expected = [("08:10", "08:50", 1), ("09:10", "09:50", 1), ("10:10", "10:50", 1)]
+    assert _with_changes(departing.changes) == expected
+    assert _with_changes(arriving.changes) == expected[::-1]
+
+
+@pytest.mark.parametrize(("arrival", "changes"), [("09:00", 0), ("09:10", 0), ("09:11", 1), ("09:20", 1)])
+def test_a_direct_journey_up_to_half_an_hour_slower_stands_alone(
+    tmp_path: Path, arrival: str, changes: int
+) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("monday", "AXYB", "08:05", "08:40"),
+        *_way("monday", "AZB", "08:04", "08:45"),
+        ("D", "monday", f"A 08:02, B {arrival}"),
+        ("D", "monday", "A 08:30, B 09:40"),
+    )
+    search = _search(planner, options=FEWER_CHANGES)
+
+    found = search.departing(MONDAY, "08:00:00", direct_limit=5)
+
+    assert _times(found.direct) == [(MONDAY, "08:02", arrival), (MONDAY, "08:30", "09:40")]
+    # Beside slower ones only the first with the fewest changes is given.
+    assert _with_changes(found.changes) == [("08:04", "08:45", 1)] * changes
+    if not changes:
+        assert search.other_ways(found) == []
+
+
+@pytest.mark.parametrize(
+    ("departure", "changes"), [("08:20", 0), ("08:10", 0), ("08:09", 1), ("08:00", 1)]
+)
+def test_a_direct_journey_that_leaves_up_to_half_an_hour_earlier_stands_alone(
+    tmp_path: Path, departure: str, changes: int
+) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("monday", "AXYB", "08:40", "08:55"),
+        *_way("monday", "AZB", "08:35", "08:56"),
+        ("D", "monday", f"A {departure}, B 08:50"),
+        ("D", "monday", "A 07:30, B 08:30"),
+    )
+    search = _search(planner, options=FEWER_CHANGES)
+
+    found = search.arriving(MONDAY, "09:00:00", direct_limit=5)
+
+    assert _times(found.direct) == [(MONDAY, departure, "08:50"), (MONDAY, "07:30", "08:30")]
+    assert _with_changes(found.changes) == [("08:35", "08:56", 1)] * changes
+    if not changes:
+        assert search.other_ways(found) == []
+
+
+def test_a_direct_journey_that_the_list_does_not_reach_leaves_no_change_either(
+    tmp_path: Path,
+) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("monday", "AXB", "08:05", "08:40"),
+        ("D", "monday", "A 08:01, B 09:30"),
+        ("D", "monday", "A 08:02, B 09:31"),
+        ("E", "monday", "A 08:50, B 09:00"),
+    )
+
+    found = _search(planner, options=FEWER_CHANGES).departing(MONDAY, "08:00:00", direct_limit=2)
+
+    # "Later" leads to it; nothing between the ones given is left out.
+    assert _times(found.direct) == [(MONDAY, "08:01", "09:30"), (MONDAY, "08:02", "09:31")]
+    assert found.changes == []
+
+
+def test_fewer_changes_stay_inside_the_window_of_the_search(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("monday", "AXYB", "11:00", "11:50"),
+        *_way("monday", "AZB", "11:01", "12:01"),
+    )
+    search = _search(planner, options=FEWER_CHANGES)
+
+    found = search.departing(MONDAY, "08:00:00", direct_limit=5)
+    assert _with_changes(found.changes) == [("11:00", "11:50", 2)]
+    found = search.departing(MONDAY, "08:01:00", direct_limit=5)
+    assert _with_changes(found.changes) == [("11:01", "12:01", 1)]
+
+
+def test_fewer_changes_can_be_those_of_the_next_service_day(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("monday", "AXYB", "23:55", "24:20"),
+        *_way("tuesday", "AZB", "00:10", "00:50"),
+        *_way("tuesday", "AXYB", "01:00", "01:20"),
+        *_way("tuesday", "AZB", "01:10", "01:50"),
+        # Not within half an hour, so it does not take the place of the changes.
+        ("D", "tuesday", "A 02:00, B 02:20"),
+    )
+
+    found = _search(planner, options=FEWER_CHANGES).departing(MONDAY, "23:50:00", direct_limit=5)
+
+    assert found.direct == []
+    assert _times(found.changes) == [(TUESDAY, "00:10", "00:50"), (TUESDAY, "01:10", "01:50")]
+
+
+def test_a_direct_journey_of_the_next_service_day_within_half_an_hour_stands_alone(
+    tmp_path: Path,
+) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("monday", "AXB", "23:55", "24:20"),
+        ("D", "tuesday", "A 00:30, B 00:50"),
+        ("D", "tuesday", "A 01:30, B 01:50"),
+    )
+
+    found = _search(planner, options=FEWER_CHANGES).departing(MONDAY, "23:50:00", direct_limit=5)
+
+    assert _times(found.direct) == [(TUESDAY, "00:30", "00:50"), (TUESDAY, "01:30", "01:50")]
+    assert found.changes == []
+
+
+def test_when_nothing_is_left_tonight_the_next_service_day_has_fewer_changes_too(
+    tmp_path: Path,
+) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("tuesday", "AXYB", "04:30", "05:00"),
+        *_way("tuesday", "AZB", "04:31", "05:30"),
+        ("D", "tuesday", "A 04:20, B 05:31"),
+    )
+
+    found = _search(planner, options=FEWER_CHANGES).departing(MONDAY, "23:50:00", direct_limit=5)
+
+    assert _times(found.direct) == [(TUESDAY, "04:20", "05:31")]
+    assert _with_changes(found.changes) == [("04:31", "05:30", 1)]
+
+
+def test_a_night_arrival_with_fewer_changes_joins_both_service_days(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("tuesday", "AXYB", "00:40", "00:55"),
+        *_way("monday", "AZB", "24:10", "24:50"),
+        *_way("monday", "AZB", "23:10", "23:50"),
+    )
+
+    found = _search(planner, options=FEWER_CHANGES).arriving(TUESDAY, "01:00:00", direct_limit=5)
+
+    assert _times(found.changes) == [(MONDAY, "24:10", "24:50"), (MONDAY, "23:10", "23:50")]
+
+
+def test_nothing_found_with_the_options_is_an_empty_answer(tmp_path: Path) -> None:
+    planner = _planner(tmp_path, ("D", "monday", "A 08:00, B 08:20"))
+    search = _search(planner, options=SearchOptions(fewer_changes=True, without_bus=True))
+
+    for found in (
+        search.departing(MONDAY, "08:00:00", direct_limit=5),
+        search.departing(MONDAY, "23:50:00", direct_limit=5),
+        search.arriving(MONDAY, "09:00:00", direct_limit=5),
+    ):
+        assert (found.direct, found.changes) == ([], [])
+        assert search.other_ways(found) == []
+
+
+def test_other_ways_have_no_more_changes_than_the_journey_itself(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("monday", "AXB", "08:10", "08:40"),
+        *_way("monday", "AYZB", "08:08", "08:42"),
+        *_way("monday", "AUB", "08:07", "08:44"),
+    )
+
+    def ways(options: SearchOptions, *, is_arrival: bool) -> list[tuple[str, str, int]]:
+        search = _search(planner, options=options)
+        found = (
+            search.arriving(MONDAY, "08:50:00", direct_limit=5)
+            if is_arrival
+            else search.departing(MONDAY, "08:00:00", direct_limit=5)
+        )
+        return _with_changes(search.other_ways(found))
+
+    assert ways(SearchOptions(), is_arrival=False) == [("08:08", "08:42", 2)]
+    assert ways(FEWER_CHANGES, is_arrival=False) == [("08:07", "08:44", 1)]
+    assert ways(FEWER_CHANGES, is_arrival=True) == [("08:07", "08:44", 1)]
+
+
+def test_after_a_missed_connection_fewer_changes_do_not_count(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("monday", "AXB", "08:00", "08:20"),
+        *_way("monday", "XYZB", "08:06", "08:25"),
+        ("D", "monday", "X 08:10, B 08:30"),
+    )
+    search = _search(planner, options=FEWER_CHANGES)
+
+    [journey] = search.departing(MONDAY, "08:00:00", direct_limit=5).changes
+    after = search.after_missed(journey, 1)
+
+    assert after is not None
+    assert _with_changes([after]) == [("08:06", "08:25", 2)]
+
+
+def test_without_buses_no_part_of_the_answer_has_one(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        ("Bus", "monday", "A 08:01, B 08:10"),
+        ("OldBus", "monday", "A 08:02, X 08:05"),
+        ("Tram", "monday", "A 08:03, X 08:08"),
+        ("Ferry", "monday", "X 08:12, B 08:20"),
+        ("OldBus", "monday", "X 08:14, B 08:21"),
+        ("Unknown", "monday", "X 08:20, B 08:30"),
+        # Another way, once by bus and once not.
+        ("Tram2", "monday", "A 08:03, Y 08:08"),
+        ("Bus", "monday", "Y 08:10, B 08:21"),
+        ("Train", "monday", "Y 08:11, B 08:25"),
+        route_types={
+            "Bus": "700", "OldBus": "3", "Tram": "900", "Tram2": "900", "Ferry": "1000",
+            "Train": "109", "Unknown": "",
+        },
+    )
+
+    def lines(journey: ScheduledJourney | None) -> list[str]:
+        assert journey is not None
+        return [leg.route_id for leg in journey.legs]
+
+    assert _search(planner).departing(MONDAY, "08:00:00", direct_limit=5).direct != []
+    search = _search(planner, options=WITHOUT_BUS)
+    for found in (
+        search.departing(MONDAY, "08:00:00", direct_limit=5),
+        search.arriving(MONDAY, "08:24:00", direct_limit=5),
+    ):
+        assert found.direct == []
+        assert [lines(journey) for journey in found.changes] == [["Tram", "Ferry"]]
+        assert lines(search.after_missed(found.changes[0], 1)) == ["Unknown"]
+    found = search.departing(MONDAY, "08:00:00", direct_limit=5)
+    assert [lines(way) for way in search.other_ways(found)] == [["Tram2", "Train"]]
+    found = search.arriving(MONDAY, "08:25:00", direct_limit=5)
+    assert ["Tram2", "Train"] in [
+        lines(journey) for journey in [*found.changes, *search.other_ways(found)]
+    ]
+
+
+def test_both_options_count_together(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        ("Bus", "monday", "A 08:05, B 08:40"),
+        *_way("monday", "AXYB", "08:05", "08:40"),
+        *_way("monday", "AZB", "08:06", "09:05"),
+        ("Bus", "monday", "A 08:07, X 08:10"),
+        ("Bus", "monday", "X 08:15, B 08:20"),
+        route_types={f"{stops}{index}": "900" for stops in ("AXYB", "AZB") for index in range(3)},
+    )
+
+    def found(options: SearchOptions) -> list[tuple[str, str, int]]:
+        search = _search(planner, options=options)
+        return _with_changes(search.departing(MONDAY, "08:00:00", direct_limit=5).changes)
+
+    assert found(WITHOUT_BUS) == [("08:05", "08:40", 2), ("08:06", "09:05", 1)]
+    both = SearchOptions(fewer_changes=True, without_bus=True)
+    assert found(both) == [("08:06", "09:05", 1)]
+    # A direct bus within the limit would stand alone.
+    assert found(FEWER_CHANGES) == []
+
+
+def test_random_journeys_with_the_options_are_those_of_a_brute_force(tmp_path: Path) -> None:
+    rng = random.Random(5)
+    lines = {
+        line + kind: stops
+        for line, stops in {
+            "D": "AB", "N1": "AX", "N2": "XB", "N3": "AY", "N4": "YB", "N5": "XY", "N6": "YX",
+        }.items()
+        for kind in ("", "bus")
+    }
+    chosen: list[tuple[int, int]] = []
+    with_direct_beside = 0
+    for night in range(28):
+        # Minutes from the start of Monday, the search in the middle of them.
+        middle = rng.choice([rng.randint(9 * 60, 15 * 60), rng.randint(23 * 60, 25 * 60)])
+        rides: list[tuple[date, str, int, int]] = []
+
+        def ride(line: str, departure: int, arrival: int) -> None:
+            day = rng.choice([MONDAY, TUESDAY]) if departure >= 24 * 60 else MONDAY
+            rides.append((day, line + rng.choice(["", "", "bus"]), departure, arrival))
+
+        for _ in range(rng.randint(1, 3)):
+            # A quick way with two changes, and around half an hour after its arrival or before
+            # its departure slower ones with one change and with none.
+            start = middle + rng.randint(-70, 40)
+            for line, begins in (("N1", 0), ("N5", 7), ("N4", 14)):
+                ride(line, start + begins, start + begins + 5)
+            if rng.random() < 0.7:
+                leaves, arrives = rng.choice([(0, rng.randint(47, 51)), (rng.randint(-32, -28), 18)])
+                ride("N3", start + leaves, start + leaves + 6)
+                ride("N4", start + leaves + 8, start + arrives)
+            if rng.random() < 0.4:
+                leaves, arrives = rng.choice([(0, rng.randint(47, 51)), (rng.randint(-32, -28), 18)])
+                ride("D", start + leaves, start + arrives)
+        for _ in range(rng.randint(0, 15)):
+            departure = middle + rng.randint(-100, 100)
+            ride(rng.choice(["N1", "N2", "N3", "N4", "N5", "N6"]), departure, departure + rng.randint(3, 40))
+        trips: list[Trip] = []
+        for day, line, departure, arrival in rides:
+            offset = (day - MONDAY).days * 24 * 60
+            start, end = lines[line]
+            calls = f"{start} {_clock(departure - offset)}, {end} {_clock(arrival - offset)}"
+            trips.append((line, _WEEKDAYS[day.weekday()], calls))
+        directory = tmp_path / str(night)
+        directory.mkdir()
+        planner = _planner(
+            directory,
+            *trips,
+            route_types={line: "3" if line.endswith("bus") else "900" for line in lines},
+        )
+        for options in (
+            FEWER_CHANGES,
+            WITHOUT_BUS,
+            SearchOptions(fewer_changes=True, without_bus=True),
+        ):
+            # A journey does not change from one service day to the other.
+            tonight, tomorrow = (
+                _all_journeys(
+                    [
+                        (lines[line][0], departure, lines[line][1], arrival)
+                        for ride_day, line, departure, arrival in rides
+                        if ride_day == day
+                        and not (options.without_bus and line.endswith("bus"))
+                    ]
+                )
+                for day in (MONDAY, TUESDAY)
+            )
+            journeys = tonight + tomorrow
+            search = _search(planner, options=options)
+            for is_arrival in (False, True):
+                wanted = middle + (60 if is_arrival else -60)
+                if is_arrival:
+                    found = search.arriving(MONDAY, f"{_clock(wanted)}:00", direct_limit=50)
+                    # Turned round in time, both directions are the same.
+                    in_time = [
+                        (-arrival, -departure, count)
+                        for departure, arrival, count in journeys
+                        if arrival <= wanted and departure >= wanted - 4 * 60
+                    ]
+                else:
+                    found = search.departing(MONDAY, f"{_clock(wanted)}:00", direct_limit=50)
+                    window = 8 * 60 if wanted >= 20 * 60 else 4 * 60
+                    in_time = [
+                        one for one in journeys if one[0] >= wanted and one[1] <= wanted + window
+                    ]
+                # Next to a direct journey of tonight, only direct ones are asked of tomorrow.
+                asked = in_time
+                if not is_arrival and any(
+                    departure >= wanted and count == 1 for departure, _, count in tonight
+                ):
+                    asked = [one for one in in_time if one in tonight or one[2] == 1]
+                shown = [
+                    (*((-end, -start) if is_arrival else (start, end)), len(journey.legs))
+                    for (start, end), journey in zip(_from_monday(found.changes), found.changes)
+                ]
+                case = (night, options, is_arrival)
+                other_ways = search.other_ways(found)
+                answer = [*found.changes, *other_ways]
+                answer += [
+                    after
+                    for journey in found.changes
+                    for index in range(1, len(journey.legs))
+                    if (after := search.after_missed(journey, index)) is not None
+                ]
+                used = {leg.route_id for journey in answer for leg in journey.legs}
+                used |= {journey.route_id for journey in found.direct}
+                if options.without_bus:
+                    assert not any(line.endswith("bus") for line in used), case
+                if not in_time:
+                    assert not shown and not found.direct, case
+                    continue
+                fastest = min(arrival for _, arrival, _ in asked)
+                if not options.fewer_changes:
+                    # The fastest may be a direct one of tomorrow.
+                    if min(one[2] for one in asked if one[1] == fastest) > 1:
+                        assert shown[0][1] == fastest, case
+                    continue
+                near = [one for one in in_time if one[1] <= fastest + 30]
+                rides_taken = min(count for *_, count in near)
+                chosen.append((rides_taken, min(one[2] for one in asked if one[1] == fastest)))
+                if rides_taken == 1:
+                    assert found.direct and not shown, case
+                    continue
+                # The first of those with the fewest, and of the same arrival the last to leave.
+                assert shown[0] == min(
+                    (one for one in near if one[2] == rides_taken),
+                    key=lambda one: (one[1], -one[0]),
+                ), case
+                assert all(count <= rides_taken for *_, count in shown), case
+                with_direct_beside += bool(found.direct)
+                if found.direct:
+                    assert len(shown) == 1, case
+                assert all(len(journey.legs) <= rides_taken for journey in other_ways), case
+    # The timetables are of the kind that this is about.
+    assert sum(1 < fewest < of_fastest for fewest, of_fastest in chosen) >= 5
+    assert sum(fewest == 1 < of_fastest for fewest, of_fastest in chosen) >= 5
+    assert sum(1 < fewest == of_fastest for fewest, of_fastest in chosen) >= 5
+    assert with_direct_beside >= 3

@@ -1076,6 +1076,29 @@ def test_after_a_connection_missed_near_midnight_both_service_days_count(
     assert (after["service_date"], after["departure_time"]) == (service_date, departure_time)
 
 
+def test_at_night_the_changes_go_on_with_the_next_service_day(tmp_path: Path) -> None:
+    gtfs = _write_change_snapshot(
+        tmp_path / "snapshot", ["23:55", "03:30"], ["24:10", "03:45"]
+    )
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(
+        app,
+        "/api/planner/journeys",
+        json={**WITH_ALTERNATIVES, "departure_after": "23:50:00"},
+    )
+
+    body = response.json()
+    tonight = body["transfer_suggestion"]
+    [tomorrow] = body["later_transfer_suggestions"]
+    assert [
+        (suggestion["service_date"], suggestion["departure_time"], suggestion["arrival_time"])
+        for suggestion in (tonight, tomorrow)
+    ] == [("2026-11-03", "23:55:00", "24:20:00"), ("2026-11-04", "03:30:00", "03:55:00")]
+    after = tonight["transfers"][0]["if_missed"]
+    assert (after["service_date"], after["departure_time"]) == ("2026-11-04", "03:45:00")
+
+
 def test_other_ways_are_the_ones_by_other_lines(monkeypatch: pytest.MonkeyPatch) -> None:
     app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
 

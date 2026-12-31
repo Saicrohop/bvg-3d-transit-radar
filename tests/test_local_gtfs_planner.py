@@ -1651,6 +1651,26 @@ def test_between_merges_platforms_sorted_by_departure(tmp_path: Path) -> None:
     assert limited == journeys[:2]
 
 
+def test_direct_journeys_can_be_bound_by_their_arrival(tmp_path: Path) -> None:
+    planner = LocalGtfsSchedulePlanner(_write_multi_platform_gtfs(tmp_path / "GTFS"))
+
+    def trip_ids(arrive_by: str) -> list[str]:
+        return [
+            journey.trip_id
+            for journey in planner.find_direct_journeys_between(
+                origin_stop_ids=("S1", "S5"),
+                destination_stop_ids=("S3", "S4"),
+                service_date=SERVICE_DATE,
+                departure_after="08:00:00",
+                arrive_by=arrive_by,
+            )
+        ]
+
+    # The two arrive at 09:05 and 09:10; the bound itself counts.
+    assert trip_ids("09:10:00") == ["s1-to-s3", "s1-s5-s4"]
+    assert trip_ids("09:09:59") == ["s1-to-s3"]
+
+
 @pytest.mark.parametrize("search_method", ["direct", "earliest"])
 @pytest.mark.parametrize(
     ("origins", "destinations", "error"),
@@ -1896,6 +1916,34 @@ def test_next_journeys_each_depart_and_arrive_later(tmp_path: Path) -> None:
     assert _next_journeys(planner, limit=1) == expected[:1]
     with pytest.raises(ValueError):
         _next_journeys(planner, limit=0)
+
+
+def test_next_journeys_with_a_change_do_not_count_the_direct_ones(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "13:00"), ("S2", "13:10")], [("S1", "13:20"), ("S2", "13:30")]],
+            "R2": [[("S2", "13:15"), ("S3", "13:25")], [("S2", "13:35"), ("S3", "13:45")]],
+            "R3": [[("S1", "13:01"), ("S3", "13:05")], [("S1", "13:21"), ("S3", "13:40")]],
+        },
+        [_transfer_row("S2", "S2", 2, 120)],
+    )
+
+    journeys = planner.find_next_journeys_between(
+        origin_stop_ids=("S1",),
+        destination_stop_ids=("S3",),
+        service_date=SERVICE_DATE,
+        departure_after="08:00:00",
+        # Beyond the usual window of four hours, and this second counts.
+        arrive_by="13:45:00",
+        limit=2,
+        least_transfers=1,
+    )
+
+    assert [[leg.trip_id for leg in journey.legs] for journey in journeys] == [
+        ["R1-0", "R2-0"],
+        ["R1-1", "R2-1"],
+    ]
 
 
 def test_a_later_trip_that_overtakes_is_not_missed(tmp_path: Path) -> None:

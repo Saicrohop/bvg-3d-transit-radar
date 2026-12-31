@@ -15,14 +15,16 @@ type Props = {
   initial?: DepartureChoice
   now?: Date
   coverage?: { min: string; max: string }
+  arrival?: boolean
   onChange?: (value: DepartureChoice) => void
 }
 
-function Harness({ initial = { kind: 'now' }, now = EVENING, coverage = COVERAGE, onChange = () => {} }: Props) {
+function Harness({ initial = { kind: 'now' }, now = EVENING, coverage = COVERAGE, arrival, onChange = () => {} }: Props) {
   const [value, setValue] = useState<DepartureChoice>(initial)
   return (
     <DepartureChooser
       coverage={coverage}
+      arrival={arrival}
       value={value}
       now={now}
       onChange={(next) => {
@@ -392,5 +394,106 @@ describe('DepartureChooser', () => {
     renderOpen(<Harness coverage={{ min: '2026-12-01', max: '2026-12-27' }} />)
 
     expect(button('Other time').disabled).toBe(true)
+  })
+
+  describe('with arriving', () => {
+    const arrive = (serviceDate: string, time: string): DepartureChoice => ({ kind: 'arrive', serviceDate, time })
+    const kinds = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.planner-kinds button'))
+    const pressed = () => kinds().filter((kind) => kind.getAttribute('aria-pressed') === 'true').map((kind) => kind.textContent)
+
+    it('offers it as the third kind, and only where it is asked for', () => {
+      const { unmount } = renderOpen(<Harness arrival />)
+      expect(kinds().map((kind) => kind.textContent)).toEqual(['Now', 'Leave at', 'Arrive by'])
+      expect(pressed()).toEqual(['Now'])
+      unmount()
+
+      renderOpen(<Harness />)
+      expect(kinds().map((kind) => kind.textContent)).toEqual(['Now', 'Other time'])
+    })
+
+    it.each([
+      ['de', ['Jetzt', 'Abfahrt um', 'Ankunft bis'], 'Ankunft bis morgen, 09:00', 'Ankunft bis Sa., 2. Jan., 09:00'],
+      ['pt', ['Agora', 'Sair às', 'Chegar até'], 'Chegar até amanhã, 09:00', 'Chegar até sáb., 2 de jan., 09:00'],
+    ] as const)('speaks %s', (locale, names, tomorrow, later) => {
+      renderOpen(<I18nProvider locale={locale}><Harness arrival initial={arrive('2026-12-29', '09:00')} /></I18nProvider>)
+      expect(kinds().map((kind) => kind.textContent)).toEqual(names)
+      expect(toggle().textContent).toBe(tomorrow)
+
+      fireEvent.click(screen.getAllByRole('radio')[5])
+      expect(toggle().textContent).toBe(later)
+    })
+
+    it('keeps the day and the time between leaving and arriving', () => {
+      const onChange = vi.fn()
+      renderOpen(<Harness arrival initial={at('2026-12-30', '06:10')} onChange={onChange} />)
+
+      fireEvent.click(button('Arrive by'))
+      expect(onChange).toHaveBeenLastCalledWith(arrive('2026-12-30', '06:10'))
+      expect(pressed()).toEqual(['Arrive by'])
+      expect(checked()).toEqual([days()[2]])
+      expect([select('Hour').value, select('Minute').value]).toEqual(['06', '10'])
+
+      fireEvent.click(button('Leave at'))
+      expect(onChange).toHaveBeenLastCalledWith(at('2026-12-30', '06:10'))
+      expect(onChange).toHaveBeenCalledTimes(2)
+    })
+
+    it.each<[string, string, { min: string; max: string }, DepartureChoice]>([
+      ['21:42', '2026-12-28T20:42:00Z', COVERAGE, arrive('2026-12-28', '22:45')],
+      ['21:45', '2026-12-28T20:45:30Z', COVERAGE, arrive('2026-12-28', '22:45')],
+      ['22:56, over midnight', '2026-12-28T21:56:00Z', COVERAGE, arrive('2026-12-29', '00:00')],
+      ['23:58, over midnight', '2026-12-28T22:58:00Z', COVERAGE, arrive('2026-12-29', '01:00')],
+      ['22:50 on the last day', '2026-12-28T21:50:00Z', { min: '2026-12-01', max: '2026-12-28' }, arrive('2026-12-28', '23:50')],
+      ['23:20 on the last day', '2026-12-28T22:20:00Z', { min: '2026-12-01', max: '2026-12-28' }, arrive('2026-12-28', '23:55')],
+      ['23:20 on the day before the first', '2026-12-31T22:20:00Z', { min: '2027-01-01', max: '2027-01-03' }, arrive('2027-01-01', '00:20')],
+      ['21:42 days before the first', '2026-12-28T20:42:00Z', { min: '2027-01-01', max: '2027-01-03' }, arrive('2027-01-01', '22:45')],
+      ['01:30 when the clock goes on by an hour', '2027-03-28T00:30:00Z', { min: '2027-03-01', max: '2027-04-01' }, arrive('2027-03-28', '03:30')],
+    ])('from "Now" at %s proposes an hour later', (_, now, coverage, proposed) => {
+      const onChange = vi.fn()
+      renderOpen(<Harness arrival now={new Date(now)} coverage={coverage} onChange={onChange} />)
+      fireEvent.click(button('Arrive by'))
+
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(proposed)
+      expect(checked()).toHaveLength(1)
+    })
+
+    it('changes nothing when the chosen kind is pressed again', () => {
+      const onChange = vi.fn()
+      renderOpen(<Harness arrival initial={arrive('2026-12-29', '09:00')} onChange={onChange} />)
+
+      fireEvent.click(button('Arrive by'))
+
+      expect(onChange).not.toHaveBeenCalled()
+      expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    })
+
+    it.each([['at', at], ['arrive', arrive]])('moves through the days with the arrow keys and keeps the kind: %s', (_, choice) => {
+      const onChange = vi.fn()
+      renderOpen(<Harness arrival initial={choice('2026-12-28', '21:45')} onChange={onChange} />)
+
+      fireEvent.keyDown(days()[0], { key: 'ArrowRight' })
+      expect(document.activeElement).toBe(days()[1])
+      fireEvent.keyDown(days()[1], { key: 'End' })
+      fireEvent.change(select('Hour'), { target: { value: '06' } })
+
+      expect(onChange.mock.calls).toEqual([
+        [choice('2026-12-29', '21:45')], [choice('2027-01-03', '21:45')], [choice('2027-01-03', '06:45')],
+      ])
+    })
+
+    it('keeps a chosen day to arrive visible after midnight passes it', () => {
+      const props = { arrival: true, coverage: COVERAGE, value: arrive('2026-12-28', '23:55'), onChange: () => {} }
+      const { rerender } = renderOpen(<DepartureChooser {...props} now={EVENING} />)
+      rerender(<DepartureChooser {...props} now={new Date('2026-12-28T23:30:00Z')} />)
+
+      expect(checked()).toEqual([days()[0]])
+      expect(days()[1].textContent).toBe('Today')
+    })
+
+    it('offers neither once the schedule has ended', () => {
+      renderOpen(<Harness arrival coverage={{ min: '2026-12-01', max: '2026-12-27' }} />)
+
+      expect(kinds().map((kind) => kind.disabled)).toEqual([false, true, true])
+    })
   })
 })

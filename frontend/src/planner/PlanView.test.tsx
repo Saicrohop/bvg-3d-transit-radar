@@ -14,7 +14,6 @@ import {
   twoLegSuggestionFixture,
 } from './testFixtures'
 import type { JourneySearchResponse, Station, StationListResponse } from './types'
-import type { SearchQuery } from './useJourneySearch'
 import type { useStations } from './useStations'
 
 // The map itself is covered by JourneyMap.test.tsx; no renderer is loaded here.
@@ -26,18 +25,6 @@ vi.mock('../map/JourneyMap', () => ({
     return <div data-testid="journey-map" />
   },
 }))
-
-// The real form, and its callback for what it has no control for yet: arriving, and the options.
-const form = vi.hoisted(() => ({ change: (_: Partial<SearchQuery>): void => {} }))
-vi.mock('./SearchForm', async (importOriginal) => {
-  const { SearchForm } = await importOriginal<typeof import('./SearchForm')>()
-  return {
-    SearchForm: (props: Parameters<typeof SearchForm>[0]) => {
-      form.change = props.onChange
-      return <SearchForm {...props} />
-    },
-  }
-})
 
 // 08:00 in Berlin (CET) on a day inside the fixture coverage 2026-10-15..2026-12-12.
 const IN_COVERAGE_NOW = new Date('2026-11-03T07:00:00Z')
@@ -135,7 +122,23 @@ function openWhen() {
 }
 function chooseOtherTime() {
   openWhen()
-  click('Other time')
+  click('Leave at')
+}
+/** On `day` as it is shown. */
+function arriveBy(time: string, day = 'Today') {
+  openWhen()
+  click('Arrive by')
+  fireEvent.click(screen.getByRole('radio', { name: day }))
+  for (const [index, name] of ['Hour', 'Minute'].entries()) {
+    fireEvent.change(screen.getByRole('combobox', { name }), { target: { value: time.split(':')[index] } })
+  }
+}
+type Option = 'Fewer changes' | 'Without buses'
+const isOn = (name: Option) => button(name).getAttribute('aria-pressed') === 'true'
+/** Turns it on, or off again. */
+function toggle(name: Option) {
+  openForm()
+  click(name)
 }
 const screenName = () => document.querySelector('.planner-view')?.getAttribute('data-screen')
 const detail = () => screen.queryByRole('region', { name: 'Journey details' })
@@ -202,7 +205,7 @@ describe('PlanView', () => {
     expect(card()).toBeTruthy()
   })
 
-  it('sends the chosen day and time for "Other time"', async () => {
+  it('sends the chosen day and time for "Leave at"', async () => {
     const { client } = setup()
     chooseRoute()
     chooseOtherTime()
@@ -2358,6 +2361,23 @@ describe('PlanView: saving a journey', () => {
     expect(nameField().value).toBe('Trabalho → Casa')
   })
 
+  it('stays in the return when an option changes, and searches it again after half a second', async () => {
+    const { client } = await chosen()
+    await saveWithReturn('Casa → Trabalho')
+
+    toggle('Fewer changes')
+    expect(statuses()).toContain(HINT)
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
+    await wait(500)
+
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(3)
+    expect(client.planStationJourneys.mock.lastCall![0])
+      .toMatchObject({ origin_station_id: ALEX.station_id, departure_after: '17:00:00', fewer_changes: true })
+    expect(statuses()).toContain(HINT)
+    click('Save journey')
+    expect(nameField().value).toBe('Trabalho → Casa')
+  })
+
   it.each([
     ['the origin', () => pick('From', ZOO)],
     ['the destination', () => pick('To', ZOO)],
@@ -3105,9 +3125,6 @@ describe('PlanView: arriving and options', () => {
   const LAST = 'After this one, no other arrives by 09:00 according to the timetable.'
   const ALL_LEFT = 'The journeys that arrive in time have already left, by the timetable.'
   const NO_BUS = 'No journey without buses.'
-  const FEWER = { fewerChanges: true, withoutBus: false }
-  const WITHOUT_BUS = { fewerChanges: false, withoutBus: true }
-  const NINE: SearchQuery['departure'] = { kind: 'arrive', serviceDate: '2026-11-03', time: '09:00' }
 
   const [journey] = locatedJourneyFixture.direct_journeys
   const ride = (departure_time: string, arrival_time: string) =>
@@ -3119,23 +3136,23 @@ describe('PlanView: arriving and options', () => {
   const cards = () => screen.getAllByRole('button', { name: /^U2/ })
   const statuses = () => screen.getAllByRole('status').map((status) => status.textContent)
 
-  async function searched(change: Partial<SearchQuery>, response = FOUND) {
+  type Choice = { by?: Parameters<typeof arriveBy>; options?: Option[] }
+  const NINE: Choice = { by: ['09:00'] }
+  async function searched({ by, options = [] }: Choice, response = FOUND) {
     const rendered = setup()
     rendered.client.planStationJourneys.mockResolvedValue(response)
     rendered.client.planAlternatives.mockResolvedValue(response)
     chooseRoute()
-    act(() => form.change(change))
+    if (by) arriveBy(...by)
+    options.forEach(toggle)
     await search()
     return rendered
   }
 
-  it('shows no control for them, and sends none of the new fields', async () => {
+  it('starts with none of them, and then sends none of the new fields', async () => {
     const { client } = setup()
+    expect([isOn('Fewer changes'), isOn('Without buses')]).toEqual([false, false])
     chooseRoute()
-    openWhen()
-    for (const name of [/arrive/i, /fewer/i, /without bus/i]) {
-      expect(screen.queryByRole('button', { name })).toBeNull()
-    }
     await search()
 
     expect(Object.keys(client.planStationJourneys.mock.calls[0][0]).sort()).toEqual([
@@ -3143,8 +3160,64 @@ describe('PlanView: arriving and options', () => {
     ])
   })
 
+  it('searches again half a second after the last change, with the focus on the pressed button', async () => {
+    const { client } = await searched({})
+    openForm()
+    button('Fewer changes').focus()
+    click('Fewer changes')
+    expect(cardOrNull()).toBeNull()
+    expect(within(outcome()!).getByText('Searching…')).toBeTruthy()
+    await wait(400)
+    click('Without buses')
+    button('Without buses').focus()
+    await wait(499)
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+    await wait(1)
+
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
+    expect(client.planStationJourneys.mock.calls[1][0])
+      .toMatchObject({ departure_after: '08:00:00', fewer_changes: true, without_bus: true })
+    expect(cards()).toHaveLength(2)
+    expect(line()).toBeNull()
+    expect(document.activeElement).toBe(button('Without buses'))
+    expect([isOn('Fewer changes'), isOn('Without buses')]).toEqual([true, true])
+  })
+
+  it('searches once for a change of the time and of an option', async () => {
+    const { client } = await searched({})
+    arriveBy('09:30', 'Tomorrow')
+    await wait(400)
+    toggle('Without buses')
+    await wait(2_000)
+
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
+    expect(client.planStationJourneys.mock.calls[1][0])
+      .toMatchObject({ service_date: '2026-11-04', arrival_by: '09:30:00', without_bus: true })
+  })
+
+  it('says the arrival and the options in the one line of the form and in its name', async () => {
+    await searched({ by: ['09:00', 'Tomorrow'], options: ['Fewer changes', 'Without buses'] })
+    const said = 'Arrive by tomorrow, 09:00, fewer changes, without buses'
+
+    expect(line()!.textContent).toBe(`Nollendorfplatz → Alexanderplatz${said}`)
+    expect(line()!.getAttribute('aria-label')).toBe(`Change search: Nollendorfplatz to Alexanderplatz, ${said}`)
+    // The options are in sight below the time, which therefore does not repeat them.
+    openForm()
+    expect(when().textContent).toBe('Arrive by tomorrow, 09:00')
+  })
+
+  it('forgets the options with the page and stores nothing about them', async () => {
+    const { unmount } = await searched({ ...NINE, options: ['Fewer changes', 'Without buses'] })
+    expect(items.size).toBe(0)
+    unmount()
+    setup()
+
+    expect([isOn('Fewer changes'), isOn('Without buses')]).toEqual([false, false])
+    expect(when().textContent).toBe('Leave now')
+  })
+
   it('opens the latest departure, says that it is the last one, and what comes after the others', async () => {
-    const { client } = await searched({ departure: NINE })
+    const { client } = await searched(NINE)
 
     expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ arrival_by: '09:00:00' })
     expect(cards()[0].getAttribute('aria-label')).toContain('08:40 – 08:56')
@@ -3159,7 +3232,7 @@ describe('PlanView: arriving and options', () => {
   })
 
   it('says it of the suggestion with a change when that one leaves last', async () => {
-    await searched({ departure: NINE }, {
+    await searched(NINE, {
       ...FOUND, transfer_suggestion: { ...twoLegSuggestionFixture, departure_time: '08:42:00', arrival_time: '08:59:00' },
     })
     expect(screen.queryByText(LAST)).toBeNull()
@@ -3169,8 +3242,8 @@ describe('PlanView: arriving and options', () => {
     expect(screen.getByText(LAST)).toBeTruthy()
   })
 
-  it.each([FEWER, WITHOUT_BUS])('does not claim it while an option leaves journeys out: %o', async (options) => {
-    await searched({ departure: NINE, options })
+  it.each<Option>(['Fewer changes', 'Without buses'])('does not claim it while an option leaves journeys out: %s', async (option) => {
+    await searched({ ...NINE, options: [option] })
 
     expect(cards()).toHaveLength(2)
     expect(screen.queryByText(LAST)).toBeNull()
@@ -3184,7 +3257,7 @@ describe('PlanView: arriving and options', () => {
   })
 
   it('says that all have left once the last one has, and counts down no further', async () => {
-    await searched({ departure: NINE })
+    await searched(NINE)
     expect(screen.queryByText(ALL_LEFT)).toBeNull()
 
     await wait(41 * 60_000)
@@ -3195,7 +3268,7 @@ describe('PlanView: arriving and options', () => {
   })
 
   it('adds earlier ones below, tells how many, and then that there are no more', async () => {
-    const { client } = await searched({ departure: NINE })
+    const { client } = await searched(NINE)
     client.planStationJourneys.mockResolvedValueOnce(
       { ...FOUND, direct_journeys: [ride('08:30:00', '08:46:00'), ride('08:20:00', '08:36:00')] },
     )
@@ -3214,9 +3287,9 @@ describe('PlanView: arriving and options', () => {
     expect(document.activeElement?.textContent).toBe('No earlier journeys found.')
   })
 
-  it.each<[string, Partial<SearchQuery>]>([
-    ['leaving', { options: WITHOUT_BUS }],
-    ['arriving', { departure: NINE, options: { fewerChanges: true, withoutBus: true } }],
+  it.each<[string, Choice]>([
+    ['leaving', { options: ['Without buses'] }],
+    ['arriving', { ...NINE, options: ['Fewer changes', 'Without buses'] }],
   ])('allows buses again from the empty result, %s, and searches at once', async (_, change) => {
     const { client } = await searched(change, NONE)
     expect(screen.getByText(NO_BUS)).toBeTruthy()
@@ -3237,6 +3310,8 @@ describe('PlanView: arriving and options', () => {
     expect(cards()).toHaveLength(2)
     expect(document.activeElement).toBe(outcome())
     // It stays off for the next search.
+    openForm()
+    expect(isOn('Without buses')).toBe(false)
     await search()
     expect(client.planStationJourneys.mock.lastCall![0]).not.toHaveProperty('without_bus')
   })
@@ -3256,11 +3331,12 @@ describe('PlanView: arriving and options', () => {
         days: [1],
       }],
     }))
-    const { client, automatic } = await searched({ departure: NINE, options: WITHOUT_BUS })
+    const { client, automatic } = await searched({ ...NINE, options: ['Without buses'] })
     automatic.mockClear()
 
     click('Home')
     await settle()
+    expect(isOn('Without buses')).toBe(true)
     // The request of before, without the option, was asked for at 08:00 as well.
     expect(automatic.mock.calls.every(([body]) => 'without_bus' in body)).toBe(true)
 
@@ -3269,10 +3345,11 @@ describe('PlanView: arriving and options', () => {
     const opened = client.planStationJourneys.mock.lastCall![0]
     expect(opened).toMatchObject({ origin_station_id: ZOO.station_id, departure_after: '08:00:00', without_bus: true })
     expect(opened).not.toHaveProperty('arrival_by')
+    expect(line()!.textContent).toBe('Zoologischer Garten → AlexanderplatzLeave now, without buses')
   })
 
   it('saves a journey found by arrival as any other, and keeps the options for its way back', async () => {
-    const { client } = await searched({ departure: NINE, options: FEWER })
+    const { client } = await searched({ ...NINE, options: ['Fewer changes'] })
     click('Save journey')
     click('Save and create the return')
     await settle()
@@ -3305,7 +3382,7 @@ describe('PlanView: arriving and options', () => {
   }
 
   it('copies, adds to the calendar and follows a journey found by arrival', () => exporting(async (writeText, files) => {
-    await searched({ departure: NINE })
+    await searched(NINE)
 
     await act(async () => click('Copy'))
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('08:40 – 08:56'))
@@ -3322,7 +3399,7 @@ describe('PlanView: arriving and options', () => {
   it('copies, adds to the calendar and saves by its own day a journey that leaves the evening before', () => exporting(async (writeText, files) => {
     // It leaves on Saturday 7 November for an arrival on Sunday, the day that is asked for.
     const { client } = await searched(
-      { departure: { kind: 'arrive', serviceDate: '2026-11-08', time: '00:30' } },
+      { by: ['00:30', 'Sun 8 Nov'] },
       { ...FOUND, direct_journeys: [{ ...ride('23:50:00', '24:06:00'), service_date: '2026-11-07' }] },
     )
     expect(client.planStationJourneys.mock.calls[0][0]).toMatchObject({ service_date: '2026-11-08', arrival_by: '00:30:00' })
@@ -3344,23 +3421,25 @@ describe('PlanView: arriving and options', () => {
     const { client } = setup()
     client.planStationJourneys.mockRejectedValueOnce(new PlannerApiError('request_failed', 'no', 422))
     chooseRoute()
-    act(() => form.change({ options: FEWER }))
+    toggle('Fewer changes')
     await search()
     expect(screen.getByRole('alert').textContent).toBe(FAILED)
     expect(button('Try again')).toBeTruthy()
 
-    act(() => form.change({ options: { fewerChanges: false, withoutBus: false } }))
-    await settle()
+    toggle('Fewer changes')
+    await wait(500)
 
     expect(screen.queryByRole('alert')).toBeNull()
     expect(card()).toBeTruthy()
   })
 
   it('returns to "Now" when a reloaded schedule no longer covers the day to arrive', async () => {
-    const { client, update } = await searched({ departure: { ...NINE, serviceDate: '2026-12-10' } })
+    const { client, update } = await searched({ by: ['09:00', 'Thu 10 Dec'], options: ['Fewer changes'] })
 
     update({ list: stationList({ calendar_max_date: '2026-12-01' }) })
     await settle()
+    // The options do not depend on the day.
+    expect(line()!.textContent).toBe('Nollendorfplatz → AlexanderplatzLeave now, fewer changes')
     await search()
 
     expect(client.planStationJourneys.mock.lastCall![0]).toMatchObject({ service_date: '2026-11-03', departure_after: '08:00:00' })

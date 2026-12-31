@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
-import { useI18n } from '../i18n'
+import { useI18n, type MessageKey } from '../i18n'
 import { Icon } from '../ui/Icon'
 import { addDays, berlinNow } from './berlinTime'
 import { dayNamer, departureText, type DepartureChoice } from './departureText'
@@ -24,9 +24,24 @@ function roundedTime(time: string): string {
   return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`
 }
 
-/** One button that says when to leave; the choice opens below it. */
-export function DepartureChooser({ coverage, value, onChange, now }: {
+/** An hour from now, rounded up to the next multiple of 5 minutes, from the day `first` through `last`. */
+function inAnHour(now: Date, first: string, last: string): { serviceDate: string; time: string } {
+  const minutes = Math.floor(now.getTime() / 60_000) + 60
+  // Of the instant, which also crosses midnight; the offset of Berlin is always whole hours.
+  const { serviceDate, time } = berlinNow(new Date(Math.ceil(minutes / 5) * 5 * 60_000))
+  if (serviceDate > last) return { serviceDate: last, time: '23:55' }
+  return { serviceDate: serviceDate < first ? first : serviceDate, time }
+}
+
+type Kinds = [DepartureChoice['kind'], MessageKey][]
+const KINDS: Kinds = [['now', 'now'], ['at', 'otherTime']]
+const WITH_ARRIVAL: Kinds = [['now', 'now'], ['at', 'leaveAtTime'], ['arrive', 'arriveBy']]
+
+/** One button that says when; the choice opens below it. */
+export function DepartureChooser({ coverage, arrival = false, value, onChange, now }: {
   coverage: { min: string; max: string }
+  /** Whether a time to arrive can be chosen too. */
+  arrival?: boolean
   value: DepartureChoice
   onChange(value: DepartureChoice): void
   now: Date
@@ -63,7 +78,7 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
   const { serviceDate: today, time: currentTime } = berlinNow(now)
   const { min, max } = coverage
   const days = useMemo(() => coveredDays(today, min, max), [today, min, max])
-  const chosenDate = value.kind === 'at' ? value.serviceDate : null
+  const chosenDate = value.kind === 'now' ? null : value.serviceDate
   // A day chosen before midnight stays in the strip, so the choice never becomes invisible.
   const shownDays = useMemo(
     () => (chosenDate !== null && chosenDate >= min && chosenDate < today ? [chosenDate, ...days] : days),
@@ -75,17 +90,22 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
     return new Map(shownDays.map((date) => [date, nameOf(date)]))
   }, [shownDays, today, locale, t])
 
-  const selectOtherTime = () => {
-    if (value.kind === 'at') return
-    onChange({ kind: 'at', serviceDate: days[0], time: roundedTime(currentTime) })
+  const chooseKind = (kind: DepartureChoice['kind']) => {
+    if (kind === value.kind) {
+      // Nothing changes, so the journeys that were found stay.
+      if (kind === 'now') close()
+    } else if (kind === 'now') onChange({ kind })
+    else if (value.kind !== 'now') onChange({ ...value, kind })
+    else if (kind === 'at') onChange({ kind, serviceDate: days[0], time: roundedTime(currentTime) })
+    else onChange({ kind, ...inAnHour(now, days[0], max) })
   }
 
-  const otherTime = () => {
-    if (value.kind !== 'at') return null
+  const dayAndTime = () => {
+    if (value.kind === 'now') return null
     const { serviceDate, time } = value
     const checkedIndex = shownDays.indexOf(serviceDate)
 
-    const chooseDay = (date: string) => onChange({ kind: 'at', serviceDate: date, time })
+    const chooseDay = (date: string) => onChange({ ...value, serviceDate: date })
 
     const onDayKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
       const last = shownDays.length - 1
@@ -118,7 +138,7 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
             </button>
           ))}
         </div>
-        <TimeSelect value={time} onChange={(next) => onChange({ kind: 'at', serviceDate, time: next })} />
+        <TimeSelect value={time} onChange={(next) => onChange({ ...value, time: next })} />
       </>
     )
   }
@@ -140,29 +160,21 @@ export function DepartureChooser({ coverage, value, onChange, now }: {
       {open && (
         <div ref={choiceRef} id={id} className="planner-when-choice">
           <div className="planner-kinds">
-            <button
-              type="button"
-              className="planner-choice"
-              aria-pressed={value.kind === 'now'}
-              onClick={() => {
-                // Nothing changes, so the journeys that were found stay.
-                if (value.kind === 'now') close()
-                else onChange({ kind: 'now' })
-              }}
-            >
-              {t('now')}
-            </button>
-            <button
-              type="button"
-              className="planner-choice"
-              aria-pressed={value.kind === 'at'}
-              disabled={value.kind === 'now' && days.length === 0}
-              onClick={selectOtherTime}
-            >
-              {t('otherTime')}
-            </button>
+            {(arrival ? WITH_ARRIVAL : KINDS).map(([kind, label]) => (
+              <button
+                key={kind}
+                type="button"
+                className="planner-choice"
+                aria-pressed={value.kind === kind}
+                // Once the schedule has ended there is no day to choose.
+                disabled={kind !== 'now' && value.kind === 'now' && days.length === 0}
+                onClick={() => chooseKind(kind)}
+              >
+                {t(label)}
+              </button>
+            ))}
           </div>
-          {otherTime()}
+          {dayAndTime()}
         </div>
       )}
     </div>

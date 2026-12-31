@@ -2,7 +2,7 @@ import type { Ref } from 'react'
 
 import { useI18n } from '../i18n'
 import { Icon } from '../ui/Icon'
-import { departureText } from './departureText'
+import { searchText } from './departureText'
 import './planner.css'
 import { shownStationName } from './stopName'
 import type { Station } from './types'
@@ -21,7 +21,7 @@ export function SearchLine({ ref, query, stations, now, onHome, onEdit }: {
   const { t, locale } = useI18n()
   const from = shownStationName(query.origin, stations)
   const to = shownStationName(query.destination, stations)
-  const time = departureText(query.departure, now, locale, t)
+  const time = searchText(query, now, locale, t)
 
   return (
     <div className="planner-line">

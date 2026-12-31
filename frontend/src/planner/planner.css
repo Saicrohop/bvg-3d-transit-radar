@@ -218,8 +218,11 @@
 .planner-popup-status:empty { padding: 0; }
 
 .planner-form-row { position: relative; display: flex; flex-wrap: wrap; gap: 10px; }
-.planner-when { min-height: 48px; padding: 0 14px; font-size: 1rem; white-space: nowrap; }
-/* Placed against the row: as wide as it may be, and below both buttons also when they wrap. */
+/* A long day takes another line in a narrow window. */
+.planner-when { min-height: 48px; padding: 4px 14px; font-size: 1rem; line-height: 1.3; }
+.planner-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
+.planner-toggles .planner-choice { padding: 0 12px; }
+/* Placed against the row: as wide as it may be, and below all its buttons also when they wrap. */
 .planner-when-choice {
   position: absolute;
   z-index: 20;
@@ -238,18 +241,18 @@
   transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
   @starting-style { opacity: 0; transform: scale(.97); }
 }
-/* Two parts and a chosen one, like the areas in the header. */
-.planner-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border-radius: 13px; background: var(--inset); }
-.planner-kinds .planner-choice { padding: 0 8px; border-radius: 10px; background: transparent; color: var(--soft); }
+/* Equal parts and a chosen one, like the areas in the header. In a narrow window a name takes two lines. */
+.planner-kinds { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; padding: 3px; border-radius: 13px; background: var(--inset); }
+.planner-kinds .planner-choice { padding: 4px; border-radius: 10px; line-height: 1.2; background: transparent; color: var(--soft); }
 .planner-kinds .planner-choice[aria-pressed='true'] { background: var(--thumb); color: var(--ink); box-shadow: 0 1px 3px #0003; }
 /* Padding keeps the focus outline inside the scrolling strip. */
 .planner-days { display: flex; gap: 6px; overflow-x: auto; margin: 0 -5px; padding: 5px; }
 .planner-days .planner-choice { flex: none; min-height: 52px; padding: 0 14px; border-radius: 11px; font-size: .875rem; white-space: nowrap; }
 .planner-when-choice .planner-label { flex: 1; }
 
-/* On the results the time fills its row, as the two buttons do on a phone, in one line or two. */
-.planner-view[data-screen='results'] :is(.planner-departure, .planner-when) { flex: 1 1 auto; }
-.planner-view[data-screen='results'] .planner-departure { display: flex; }
+/* On the results the time has a row of its own, so its choice can open right below it. */
+.planner-view[data-screen='results'] .planner-departure { position: relative; display: flex; flex: 1 1 100%; }
+.planner-view[data-screen='results'] :is(.planner-when, .planner-toggles, .planner-toggles .planner-choice) { flex: 1 1 auto; }
 
 /* ---- Outcome ---- */
 /* Flex, not grid: a negative margin takes back the gap only here. Positioned, so the count that is
@@ -538,5 +541,5 @@
   .planner-map .maplibregl-ctrl-bottom-right { bottom: 18px; }
 
   .planner-departure { display: flex; }
-  :is(.planner-departure, .planner-when, .planner-submit) { flex: 1 1 auto; }
+  :is(.planner-departure, .planner-when, .planner-toggles, .planner-toggles .planner-choice, .planner-submit) { flex: 1 1 auto; }
 }

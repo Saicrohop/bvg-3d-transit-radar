@@ -105,6 +105,21 @@ describe('planner.css', () => {
     expect(declarations('.planner-when-choice').getPropertyValue('top')).toBe('calc(100% + 8px)')
   })
 
+  // There the time fills its row, and only the options are below it.
+  it('opens it right below its button on the results', () => {
+    const departure = declarations(".planner-view[data-screen='results'] .planner-departure")
+    expect(departure.getPropertyValue('position')).toBe('relative')
+    expect(departure.getPropertyValue('flex')).toBe('1 1 100%')
+  })
+
+  it('gives "Now", "Leave at" and "Arrive by" equal parts and cuts none of their words', () => {
+    const kinds = declarations('.planner-kinds')
+    expect(kinds.getPropertyValue('grid-auto-flow')).toBe('column')
+    expect(kinds.getPropertyValue('grid-auto-columns')).toBe('1fr')
+    expect(css).not.toMatch(/\.planner-(kinds|toggles|when) [^{]*\{[^}]*(nowrap|ellipsis|overflow)/)
+    expect(declarations('.planner-toggles').getPropertyValue('flex-wrap')).toBe('wrap')
+  })
+
   it('gives the buttons of a departed journey an edge, because its card has their colour', () => {
     const rule = declarations(".planner-journey:has(> .planner-card-departed) .planner-choice:enabled:not([aria-pressed='true'])")
     expect(rule.getPropertyValue('background')).toBe('var(--panel)')

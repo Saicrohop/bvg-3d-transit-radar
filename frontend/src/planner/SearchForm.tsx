@@ -5,11 +5,12 @@ import { useI18n } from '../i18n'
 import { Icon } from '../ui/Icon'
 import { DepartureChooser } from './DepartureChooser'
 import './planner.css'
+import { SearchOptionsRow } from './SearchOptionsRow'
 import { StationField } from './StationField'
 import type { SearchQuery } from './useJourneySearch'
 import type { useStations } from './useStations'
 
-/** Where from, where to and when. It is the same form on every screen, so it keeps its state. */
+/** Where from, where to, when and with which options. It is the same form on every screen, so it keeps its state. */
 export function SearchForm({
   ref, id, hidden, submitButton, stations, starred, starFailures, onToggleStar, query, onChange, onSubmit, onKeyDown,
   coverage, coverageEnd, todayOutOfCoverage, now, canSearch,
@@ -40,7 +41,7 @@ export function SearchForm({
   canSearch: boolean
 }) {
   const { t } = useI18n()
-  const { origin, destination, departure } = query
+  const { origin, destination, departure, options } = query
   const fieldProps = {
     stations: stations.list?.stations ?? null,
     failed: stations.error !== null,
@@ -93,12 +94,16 @@ export function SearchForm({
 
       <div className="planner-form-row">
         {coverage && (
-          <DepartureChooser
-            coverage={coverage}
-            value={departure}
-            onChange={(choice) => onChange({ departure: choice })}
-            now={now}
-          />
+          <>
+            <DepartureChooser
+              coverage={coverage}
+              arrival
+              value={departure}
+              onChange={(choice) => onChange({ departure: choice })}
+              now={now}
+            />
+            <SearchOptionsRow value={options} onChange={(next) => onChange({ options: next })} />
+          </>
         )}
         {submitButton && (
           <button type="submit" className="planner-submit" disabled={!canSearch}>{t('findJourneys')}</button>

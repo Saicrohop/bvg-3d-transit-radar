@@ -60,10 +60,10 @@ import type { useStations } from './useStations'
 type ReturnTrip = { name: string | null; days: number[] }
 
 /**
- * After a change of the time the results wait this long for the next one: the planner finishes even
- * a search that was given up, so not every step through the days and hours may start one.
+ * After a change of the time or of an option the results wait this long for the next one: the planner
+ * finishes even a search that was given up, so not every step through the hours may start one.
  */
-const TIME_CHANGE_MS = 500
+const NEXT_CHANGE_MS = 500
 
 /** Below this width the map is above the panel (see planner.css). */
 const ONE_COLUMN_QUERY = '(max-width: 859px)'
@@ -125,7 +125,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
   const { coverage, todayOutOfCoverage, searchable, searching, result, alternatives, settled, selected } = journeys
   const { more, moreAlternatives } = journeys
   const { outcomeRef, reveal, forget } = useReveal({ active, searching, settled })
-  const { soon: searchSoon, drop: dropSearch, waiting } = useSoon(journeys.search, TIME_CHANGE_MS)
+  const { soon: searchSoon, drop: dropSearch, waiting } = useSoon(journeys.search, NEXT_CHANGE_MS)
   const upcoming = useNextDepartures({
     client,
     journeys: favorites.journeys,
@@ -265,16 +265,17 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
 
   const onChange = (change: Partial<SearchQuery>) => {
     invalidate()
-    // Another time is still the way back; another station is not.
-    if (!change.departure) setReturning(null)
+    const otherStation = 'origin' in change || 'destination' in change
+    // With another time or option it is still the way back; with another station it is not.
+    if (otherStation) setReturning(null)
     const next = { ...query, ...change }
     setQuery(next)
     // On the results the form is always answered. The view and the focus stay with the form.
     if (screen !== 'results') return
     // Also a form that opened by itself, to say what is wrong, stays while it is used.
     setEditing(true)
-    if (change.departure) searchSoon(next)
-    else journeys.search(next)
+    if (otherStation) journeys.search(next)
+    else searchSoon(next)
   }
 
   const goHome = () => {

@@ -174,6 +174,25 @@ describe('another station or time', () => {
     expect(current()).toMatchObject({ board: board('08:12:00'), loading: false, error: null })
   })
 
+  it('ignores the first answer of a station that is chosen again after another', async () => {
+    const [first, second, again] = [deferred(), deferred(), deferred()]
+    const ask = vi.fn<Ask>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(again.promise)
+    const { update, current, reload } = await setup(ask)
+    await update({ station: B })
+    await update({ station: A })
+    expect(bodies(ask).map((body) => body.station_id)).toEqual(['de:a', 'de:b', 'de:a'])
+    expect([0, 1, 2].map((call) => signalOf(ask, call).aborted)).toEqual([true, true, false])
+
+    await act(async () => first.resolve(from('ffffffff')))
+    expect(current()).toMatchObject({ board: null, loading: true, error: null })
+    expect(reload).not.toHaveBeenCalled()
+
+    await act(async () => again.resolve(board('08:12:00')))
+    await act(async () => second.resolve(board('08:20:00')))
+    expect(current()).toMatchObject({ board: board('08:12:00'), loading: false, error: null })
+  })
+
   it('never gives the board of the station before', async () => {
     const seen: (DepartureBoardResponse | null)[] = []
     const ask = vi.fn<Ask>().mockResolvedValueOnce(board('08:02:00')).mockImplementation(() => new Promise(() => {}))
@@ -360,6 +379,27 @@ describe('refreshing "now"', () => {
     await turn(update, true)
     await wait(30_000)
     expect(bodies(ask).map((body) => body.departure_after)).toEqual(['08:00:00', '10:00:00'])
+  })
+
+  it.each([
+    ['not active', { active: false }, (update: (next: Partial<Props>) => Promise<void>) => update({ active: true })],
+    ['on a hidden page', {}, async () => { await hide(false); await settle() }],
+  ])('asks once when it is opened %s, and on return only if a departure has left', async (_, changes, comeBack) => {
+    for (const [away, requests] of [[120_000, 1], [180_000, 2]]) {
+      if (!('active' in changes)) await hide(true)
+      vi.setSystemTime(NOW)
+      const ask = vi.fn<Ask>().mockResolvedValueOnce(board('08:02:00')).mockResolvedValue(board('08:12:00'))
+      const { update, current, unmount } = await setup(ask, changes)
+      expect(ask).toHaveBeenCalledOnce()
+      expect(current()).toMatchObject({ board: board('08:02:00'), loading: false })
+
+      await wait(away)
+      expect(ask).toHaveBeenCalledOnce()
+      await comeBack(update)
+
+      expect(ask).toHaveBeenCalledTimes(requests)
+      unmount()
+    }
   })
 
   it('asks for nothing on return while all that was shown is still to come', async () => {

@@ -358,6 +358,14 @@ function validateTransferSuggestion(value: unknown): void {
   suggestion.transfers.forEach(validateScheduledTransfer)
 }
 
+function requireMatch(record: JsonRecord, key: string, format: RegExp): void {
+  if (!format.test(requireString(record, key))) throw new TypeError('Expected another format')
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/
+/** The hours may pass 24. */
+const SERVICE_TIME = /^\d{1,3}:[0-5]\d:[0-5]\d$/
+
 function validateBoardRow(value: unknown): void {
   const row = requireRecord(value)
   requireNullableString(row, 'route_short_name')
@@ -367,7 +375,10 @@ function validateBoardRow(value: unknown): void {
   if (!Array.isArray(row.departures) || row.departures.length === 0) throw new TypeError('Expected departures')
   row.departures.forEach((entry) => {
     const departure = requireRecord(entry)
-    for (const field of ['service_date', 'departure_time', 'trip_id']) requireString(departure, field)
+    requireString(departure, 'trip_id')
+    // The board plans its next request from them: one that cannot be read would make it ask without a pause.
+    requireMatch(departure, 'service_date', DATE)
+    requireMatch(departure, 'departure_time', SERVICE_TIME)
   })
 }
 

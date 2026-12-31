@@ -438,6 +438,21 @@ describe('PlannerClient', () => {
     })
 
     it.each([
+      ...['', 'soon', '08:02', '08:2:00', '08:60:00', '-1:00:00', ' 08:02:00'].map((departure_time) => ({ departure_time })),
+      ...['', '20261103', '2026-11-3'].map((service_date) => ({ service_date })),
+    ])('refuses a departure that cannot be read: %j', async (change) => {
+      const rows = [{ ...boardRowFixture, departures: [departure, { ...departure, ...change }] }]
+
+      await expect(board({ ...boardFixture, rows })).rejects.toMatchObject({ code: 'invalid_response', status: 502 })
+    })
+
+    it.each(['8:02:00', '24:00:00', '31:15:59'])('accepts the time %s of a service day', async (departure_time) => {
+      const payload = { ...boardFixture, rows: [{ ...boardRowFixture, departures: [{ ...departure, departure_time }] }] }
+
+      await expect(board(payload)).resolves.toEqual(payload)
+    })
+
+    it.each([
       [404, async () => ({ detail: 'Not Found' })],
       [405, async () => ({ detail: 'Method Not Allowed' })],
       [404, async () => { throw new SyntaxError('no JSON') }],

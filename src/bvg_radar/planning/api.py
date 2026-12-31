@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta
+from datetime import date
 import logging
 from pathlib import Path
 import threading
@@ -21,9 +21,13 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from bvg_radar.planning.catalog import StopCatalog
+from bvg_radar.planning.journey_search import (
+    FoundJourneys,
+    JourneySearch,
+    _absolute_time,  # noqa: F401 - its test reads it from here
+)
 from bvg_radar.planning.local_gtfs import (
     DirectScheduledJourney,
-    EARLIEST_JOURNEY_MAX_HORIZON_SECONDS,
     LocalGtfsDataError,
     LocalGtfsSchedulePlanner,
     OPERATION_UNCONFIRMED_MESSAGE,
@@ -33,8 +37,6 @@ from bvg_radar.planning.local_gtfs import (
     ScheduledTransfer,
     UnsupportedFrequencyService,
     UnsupportedStopLocation,
-    parse_gtfs_time,
-    service_day_start,
 )
 from bvg_radar.planning.modes import route_mode
 from bvg_radar.planning.snapshot import (
@@ -60,19 +62,8 @@ _GZIP_MINIMUM_SIZE_BYTES = 1024
 _STOP_NOT_FOUND = "stop_not_found"
 _STOP_NOT_BOARDABLE = "stop_not_boardable"
 _LOGGER = logging.getLogger(__name__)
-# Direct journeys, then the earliest arrival and what follows it.
-_FoundJourneys = tuple[list[DirectScheduledJourney], list[ScheduledJourney]]
-# A search before this time of day also covers the previous service day's
-# night service (GTFS times past 24:00:00), e.g. 00:30:00 -> 24:30:00.
-_NIGHT_SERVICE_CUTOFF_SECONDS = 6 * 3600
-_SECONDS_PER_DAY = 24 * 3600
-# Journeys with a change shown when no direct one exists, the earliest included.
-_TRANSFER_JOURNEY_LIMIT = 4
 # A client asks for the alternatives right after the same search without them.
 _KEPT_SEARCHES = 8
-# After a missed connection, going on may take this many rides more than planned:
-# at night the earliest arrival can be a chain of many buses.
-_MORE_RIDES_AFTER_MISSED = 2
 
 
 class _SanitizedServerErrorBoundary:
@@ -243,7 +234,7 @@ def create_planner_app(
     catalog: StopCatalog | None = None
     planner: LocalGtfsSchedulePlanner | None = None
     station_directory: _StationDirectory | None = None
-    kept_searches: OrderedDict[tuple[str, ...], _FoundJourneys] = OrderedDict()
+    kept_searches: OrderedDict[tuple[str, ...], FoundJourneys] = OrderedDict()
 
     def forget_other_snapshot(schedule_hash: str) -> None:
         # Caller holds cache_lock.
@@ -463,31 +454,23 @@ def create_planner_app(
         service_date = date.fromisoformat(payload.service_date)
         try:
             schedule_planner = get_planner(metadata.schedule_hash)
-            queries = _service_day_queries(metadata, service_date, payload.departure_after)
-            direct_journeys: list[DirectScheduledJourney] = []
-            next_journeys: list[ScheduledJourney] = []
-            # Overlapping sides (same station or shared platform) have no
-            # journey, matching the single-stop origin == destination result.
-            if set(origin).isdisjoint(destination):
-                search_key = (
-                    metadata.schedule_hash,
-                    payload.model_dump_json(exclude={"include_alternatives"}),
+            search = JourneySearch(
+                schedule_planner, metadata, origin=origin, destination=destination
+            )
+            search_key = (
+                metadata.schedule_hash,
+                payload.model_dump_json(exclude={"include_alternatives"}),
+            )
+            with cache_lock:
+                found = kept_searches.get(search_key)
+            if found is None:
+                found = search.departing(
+                    service_date, payload.departure_after, direct_limit=payload.direct_limit
                 )
                 with cache_lock:
-                    kept = kept_searches.get(search_key)
-                if kept is None:
-                    kept = _search_service_days(
-                        schedule_planner,
-                        queries,
-                        origin=origin,
-                        destination=destination,
-                        direct_limit=payload.direct_limit,
-                    )
-                    with cache_lock:
-                        kept_searches[search_key] = kept
-                        if len(kept_searches) > _KEPT_SEARCHES:
-                            kept_searches.popitem(last=False)
-                direct_journeys, next_journeys = kept
+                    kept_searches[search_key] = found
+                    if len(kept_searches) > _KEPT_SEARCHES:
+                        kept_searches.popitem(last=False)
 
             def suggestion(journey: ScheduledJourney) -> dict[str, Any] | None:
                 if len(journey.legs) < 2:
@@ -498,13 +481,7 @@ def create_planner_app(
                 if payload.include_alternatives:
                     for leg_index, transfer in enumerate(serialized["transfers"], start=1):
                         transfer["if_missed"] = _serialize_after_missed(
-                            _search_after_missed_connection(
-                                schedule_planner,
-                                metadata,
-                                journey,
-                                leg_index,
-                                destination,
-                            ),
+                            search.after_missed(journey, leg_index),
                             catalog_instance,
                             schedule_planner,
                         )
@@ -513,14 +490,7 @@ def create_planner_app(
             other_ways: dict[str, Any] = {}
             if payload.include_alternatives:
                 other_ways["other_ways"] = [
-                    suggestion(journey)
-                    for journey in _search_other_ways(
-                        schedule_planner,
-                        queries,
-                        origin=origin,
-                        destination=destination,
-                        found=next_journeys,
-                    )
+                    suggestion(journey) for journey in search.other_ways(found)
                 ]
             return JSONResponse(
                 status_code=200,
@@ -532,14 +502,14 @@ def create_planner_app(
                         _serialize_direct_journey(
                             journey, catalog_instance, schedule_planner
                         )
-                        for journey in direct_journeys
+                        for journey in found.direct
                     ],
                     "transfer_suggestion": (
-                        suggestion(next_journeys[0]) if next_journeys else None
+                        suggestion(found.changes[0]) if found.changes else None
                     ),
                     "later_transfer_suggestions": [
                         later
-                        for journey in next_journeys[1:]
+                        for journey in found.changes[1:]
                         if (later := suggestion(journey)) is not None
                     ],
                     **other_ways,
@@ -567,163 +537,6 @@ def create_planner_app(
             return _error_response(500, "internal_error", _INTERNAL_MESSAGE)
 
     return _SanitizedServerErrorBoundary(app)
-
-
-def _service_day_queries(
-    metadata: SnapshotMetadata,
-    service_date: date,
-    departure_after: str,
-) -> tuple[tuple[date, str], ...]:
-    """The requested service day, plus the previous one's night service.
-
-    Before 06:00 a trip of the previous service day (GTFS time past 24:00:00)
-    may still depart; it is searched from departure_after + 24 h when the
-    previous day is inside the snapshot coverage.
-    """
-    queries = ((service_date, departure_after),)
-    departure_seconds = parse_gtfs_time(departure_after)
-    previous_date = service_date - timedelta(days=1)
-    if (
-        departure_seconds < _NIGHT_SERVICE_CUTOFF_SECONDS
-        and metadata.calendar_min_date <= previous_date <= metadata.calendar_max_date
-    ):
-        queries += ((previous_date, _gtfs_time(departure_seconds + _SECONDS_PER_DAY)),)
-    return queries
-
-
-def _search_service_days(
-    planner: LocalGtfsSchedulePlanner,
-    queries: tuple[tuple[date, str], ...],
-    *,
-    origin: tuple[str, ...],
-    destination: tuple[str, ...],
-    direct_limit: int,
-) -> _FoundJourneys:
-    """Direct journeys, then the earliest arrival and what follows it.
-
-    The service days are merged by absolute time; each result keeps its
-    service_date. Next to direct journeys only the earliest arrival is given.
-    """
-    direct_journeys: list[DirectScheduledJourney] = []
-    for query_date, query_departure_after in queries:
-        direct_journeys.extend(
-            planner.find_direct_journeys_between(
-                origin_stop_ids=origin,
-                destination_stop_ids=destination,
-                service_date=query_date,
-                departure_after=query_departure_after,
-                limit=direct_limit,
-            )
-        )
-    direct_journeys.sort(
-        key=lambda journey: _absolute_time(journey.service_date, journey.departure_time)
-    )
-    journey_limit = 1 if direct_journeys else _TRANSFER_JOURNEY_LIMIT
-    candidates = [
-        journey
-        for query_date, query_departure_after in queries
-        for journey in planner.find_next_journeys_between(
-            origin_stop_ids=origin,
-            destination_stop_ids=destination,
-            service_date=query_date,
-            departure_after=query_departure_after,
-            limit=journey_limit,
-        )
-    ]
-    candidates.sort(
-        key=lambda journey: _absolute_time(journey.service_date, journey.arrival_time)
-    )
-    next_journeys: list[ScheduledJourney] = []
-    for journey in candidates:
-        # Between two service days too, each next one has to depart later.
-        if not next_journeys or _absolute_time(
-            journey.service_date, journey.departure_time
-        ) > _absolute_time(next_journeys[-1].service_date, next_journeys[-1].departure_time):
-            next_journeys.append(journey)
-    return direct_journeys[:direct_limit], next_journeys[:journey_limit]
-
-
-def _search_other_ways(
-    planner: LocalGtfsSchedulePlanner,
-    queries: tuple[tuple[date, str], ...],
-    *,
-    origin: tuple[str, ...],
-    destination: tuple[str, ...],
-    found: list[ScheduledJourney],
-) -> list[ScheduledJourney]:
-    """Journeys with a change by other lines than those already found."""
-    if not found:
-        return []
-    best = found[0]
-    ways = planner.find_other_ways_between(
-        origin_stop_ids=origin,
-        destination_stop_ids=destination,
-        service_date=best.service_date,
-        departure_after=dict(queries)[best.service_date],
-        best=best,
-    )
-    given = {_line_names(journey) for journey in found}
-    other_ways: list[ScheduledJourney] = []
-    for journey in ways:
-        # A direct one belongs to the direct journeys.
-        if len(journey.legs) > 1 and _line_names(journey) not in given:
-            given.add(_line_names(journey))
-            other_ways.append(journey)
-    return other_ways
-
-
-def _line_names(journey: ScheduledJourney) -> tuple[str | None, ...]:
-    return tuple(leg.route_short_name for leg in journey.legs)
-
-
-def _search_after_missed_connection(
-    planner: LocalGtfsSchedulePlanner,
-    metadata: SnapshotMetadata,
-    journey: ScheduledJourney,
-    missed_leg_index: int,
-    destination: tuple[str, ...],
-) -> ScheduledJourney | None:
-    """How to go on when this leg has just left without us; None without a good way."""
-    service_date = journey.service_date
-    missed_leg = journey.legs[missed_leg_index]
-    missed_seconds = parse_gtfs_time(missed_leg.departure_time)
-    # Around midnight the next trip may belong to the service day before or after.
-    queries = [(service_date, missed_seconds)]
-    if missed_seconds < _NIGHT_SERVICE_CUTOFF_SECONDS:
-        queries.append((service_date - timedelta(days=1), missed_seconds + _SECONDS_PER_DAY))
-    if missed_seconds + EARLIEST_JOURNEY_MAX_HORIZON_SECONDS >= _SECONDS_PER_DAY:
-        queries.append(
-            (service_date + timedelta(days=1), max(missed_seconds - _SECONDS_PER_DAY, 0))
-        )
-    candidates = [
-        after
-        for query_date, query_seconds in queries
-        if metadata.calendar_min_date <= query_date <= metadata.calendar_max_date
-        and (
-            after := planner.find_journey_after_missed_connection(
-                stop_id=missed_leg.from_stop_id,
-                missed_departure_time=_gtfs_time(query_seconds),
-                destination_stop_ids=destination,
-                service_date=query_date,
-                most_legs=len(journey.legs) - missed_leg_index + _MORE_RIDES_AFTER_MISSED,
-            )
-        )
-        is not None
-    ]
-    return min(
-        candidates,
-        key=lambda after: _absolute_time(after.service_date, after.arrival_time),
-        default=None,
-    )
-
-
-def _gtfs_time(seconds: int) -> str:
-    return f"{seconds // 3600:02d}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
-
-
-def _absolute_time(service_date: date, gtfs_time: str) -> datetime:
-    """GTFS time measured from noon minus 12 h of the service date in Berlin."""
-    return service_day_start(service_date) + timedelta(seconds=parse_gtfs_time(gtfs_time))
 
 
 def _error_body(code: str, message: str) -> dict[str, dict[str, str]]:

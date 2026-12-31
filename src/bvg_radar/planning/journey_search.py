@@ -228,7 +228,7 @@ class JourneySearch:
             destination_stop_ids=self._destination,
             service_date=best.service_date,
             departure_after=_time_on(best.service_date, found.since),
-            window_end=until,
+            window_end=None if found.is_arrival else until,
             arrive_by=until if found.is_arrival else None,
             best=best,
         )
@@ -346,7 +346,8 @@ def _each_earlier(
     """The journeys of the service days, the latest departure first, each next one
     leaving and arriving earlier.
 
-    There may be fewer than ``limit``, but never one after a gap.
+    Each day was searched for ``limit`` journeys. There may be fewer than that here,
+    but never one after a gap.
     """
     found = [journeys for journeys in days if journeys]
     if len(found) < 2:
@@ -357,10 +358,11 @@ def _each_earlier(
     ):
         if not kept or _arrival(journey) < _arrival(kept[-1]):
             kept.append(journey)
-    # Any day may go on before its last one: its window can have been a short one. From
-    # there back something could be missing. The latest departure of all is right anyway.
-    known_from = max(_arrival(journeys[-1]) for journeys in found)
-    kept[1:] = [journey for journey in kept[1:] if _arrival(journey) >= known_from]
+    # A day with as many as asked for may go on before its last one: from there back
+    # something could be missing. The latest departure of all is right in any case.
+    known_from = [_arrival(journeys[-1]) for journeys in found if len(journeys) >= limit]
+    if known_from:
+        kept[1:] = [journey for journey in kept[1:] if _arrival(journey) >= max(known_from)]
     return kept[:limit]
 
 

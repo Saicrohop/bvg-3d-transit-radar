@@ -254,6 +254,12 @@ class _SearchLabel:
     origin_departure_seconds: int
 
 
+def _label_state(label: _SearchLabel, every_departure: bool) -> tuple[int, int, int]:
+    """The place in a trip that one label is kept for; for every departure, one per
+    number of changes."""
+    return label.trip_index, label.position, label.transfer_count if every_departure else 0
+
+
 class _TripTimeColumns:
     """Flat event columns ordered by trip, then stop_sequence."""
 
@@ -1154,8 +1160,7 @@ class LocalGtfsSchedulePlanner:
 
         An arrival at ``arrive_by`` itself still counts. None leaves before
         ``depart_from`` or more than EARLIEST_JOURNEY_MAX_HORIZON_SECONDS before
-        ``arrive_by``. There may be more before the last one given, even when
-        there are fewer than ``limit``.
+        ``arrive_by``. With fewer than ``limit``, these are all there are.
         """
         if type(limit) is not int or limit < 1:
             raise ValueError("limit must be a positive integer")
@@ -1168,11 +1173,7 @@ class LocalGtfsSchedulePlanner:
         )
         latest: list[ScheduledJourney] = []
         # A short window is much faster: a longer one only when it gives too few.
-        for window_seconds, enough in (
-            (3600, limit),
-            (2 * 3600, 1),
-            (EARLIEST_JOURNEY_MAX_HORIZON_SECONDS, 0),
-        ):
+        for window_seconds in (3600, 2 * 3600, EARLIEST_JOURNEY_MAX_HORIZON_SECONDS):
             start = max(earliest_start, arrive_by_seconds - window_seconds)
             journeys = self._search(
                 {stop_id: start for stop_id in sorted(origins)},
@@ -1191,7 +1192,7 @@ class LocalGtfsSchedulePlanner:
                     latest[-1].arrival_time
                 ):
                     latest.append(journey)
-            if start == earliest_start or len(latest) >= enough:
+            if start == earliest_start or len(latest) >= limit:
                 break
         return tuple(latest[:limit])
 
@@ -1257,8 +1258,9 @@ class LocalGtfsSchedulePlanner:
         takes more than one ride more. None arrives after ``window_end``, the usual
         window from ``departure_after`` when not given.
 
-        With ``arrive_by`` it is the latest departure that arrives by then, unless it
-        leaves much earlier than ``best``, and the latest departure comes first.
+        With ``arrive_by``, given in place of ``window_end``, it is the latest departure
+        that arrives by then, unless it leaves much earlier than ``best``, and the
+        latest departure comes first.
         """
         origins, destinations = _disjoint_stop_id_sets(origin_stop_ids, destination_stop_ids)
         departure_after_seconds = parse_gtfs_time(departure_after)
@@ -1467,11 +1469,7 @@ class LocalGtfsSchedulePlanner:
         while queue:
             *_, label_id = heappop(queue)
             label = labels[label_id]
-            state = (
-                label.trip_index,
-                label.position,
-                label.transfer_count if every_departure else 0,
-            )
+            state = _label_state(label, every_departure)
             if best_label_by_state.get(state) != label_id:
                 continue
             # What leaves no later than a journey found before arrives later too.
@@ -1692,11 +1690,7 @@ class LocalGtfsSchedulePlanner:
         seconds_left = least_seconds.get(trip_events.stop_indexes[event_index])
         if seconds_left is None or arrival_seconds + seconds_left > horizon_seconds:
             return
-        state = (
-            label.trip_index,
-            label.position,
-            label.transfer_count if every_departure else 0,
-        )
+        state = _label_state(label, every_departure)
         if every_departure:
             for fewer_transfers in range(label.transfer_count):
                 better_id = best_label_by_state.get((*state[:2], fewer_transfers))

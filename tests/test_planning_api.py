@@ -1217,10 +1217,14 @@ def test_the_alternatives_of_an_arrival_reuse_its_search(
     assert (after["departure_time"], after["arrival_time"]) == ("08:35:00", "08:45:00")
     assert full == plain
 
-    # The same time asked as a departure is another search.
-    _post(app, "/api/planner/journeys", json={**JOURNEY_REQUEST, "departure_after": "08:30:00"})
+    # Another arrival is another search, and so is the same time asked as a departure.
     _post(app, "/api/planner/journeys", json={**request, "arrival_by": "08:31:00"})
     assert searches > asked
+    departure = {**request, "departure_after": request["arrival_by"]}
+    del departure["arrival_by"]
+    departing = _post(app, "/api/planner/journeys", json=departure).json()
+    assert plain["transfer_suggestion"]["departure_time"] == "08:05:00"
+    assert departing["transfer_suggestion"] is None
 
 
 def test_next_to_direct_journeys_no_later_changes_are_given() -> None:

@@ -972,16 +972,20 @@ def test_arrivals_of_the_day_before_count_from_the_same_instant_when_the_clock_c
             [("00:05", "00:15"), ("01:11", "01:15")],
             [(MONDAY, "25:30", "25:40"), (TUESDAY, "01:11", "01:15"), (MONDAY, "24:30", "24:40")],
         ),
-        # Monday gives one in two hours and goes on before them, with 24:40 -> 24:50. Tuesday
-        # was searched for four hours, and its 00:30 has to wait too.
+        # Both have fewer than four, so nothing is unknown in the four hours.
         (
             "03:00:00",
-            [("24:40", "24:50"), ("25:10", "25:20")],
+            [("23:10", "23:20"), ("25:10", "25:20")],
             [("00:30", "00:40")],
-            [(MONDAY, "25:10", "25:20")],
+            [(MONDAY, "25:10", "25:20"), (TUESDAY, "00:30", "00:40"), (MONDAY, "23:10", "23:20")],
         ),
         # The latest departure is given even when it arrives before what is known of Monday.
-        ("02:00:00", [("24:50", "25:50")], [("01:00", "01:20")], [(TUESDAY, "01:00", "01:20")]),
+        (
+            "02:00:00",
+            [("24:20", "25:40"), ("24:30", "25:45"), ("24:40", "25:50"), ("24:50", "25:55")],
+            [("00:05", "00:15"), ("01:00", "01:20")],
+            [(TUESDAY, "01:00", "01:20")],
+        ),
         # Of the same departure, the one that arrives first.
         ("02:00:00", [("25:00", "25:30")], [("01:00", "01:20")], [(TUESDAY, "01:00", "01:20")]),
         # Of the same arrival, the one that leaves last.
@@ -1051,46 +1055,67 @@ def _latest_first(journeys: Sequence[tuple[int, int, int]]) -> list[tuple[int, i
 
 
 def test_random_arrivals_give_the_start_of_the_full_list(tmp_path: Path) -> None:
-    rng = random.Random(1)
+    rng = random.Random(2)
     lines = {"N1": "AX", "N2": "XB", "N3": "AY", "N4": "YB", "N5": "XY", "N6": "YX"}
-    several, over_two_days, after_more_changes = 0, 0, 0
+    several, filled, over_two_days, after_more_changes = 0, 0, 0, 0
     for night in range(36):
         # Minutes from the start of Monday: from the evening to the next morning, and more
         # often while both days run.
-        latest = rng.choice([rng.randint(18 * 60, 35 * 60 - 1), rng.randint(26 * 60, 30 * 60)])
+        latest = rng.choice([rng.randint(18 * 60, 35 * 60 - 1), rng.randint(27 * 60, 30 * 60)])
+        rides: list[tuple[date, str, int, int]] = []
+        if latest >= 27 * 60 and rng.random() < 0.5:
+            # Many slow journeys of Monday, and a few quick ones of Tuesday that each take
+            # the place of several.
+            for day, count, duration in (
+                (MONDAY, rng.randint(10, 20), (60, 70)),
+                (TUESDAY, rng.randint(1, 6), (15, 25)),
+            ):
+                for _ in range(count):
+                    departure = max(24 * 60, latest - rng.randint(15, 235))
+                    rides += [
+                        (day, "N1", departure, departure + 5),
+                        (day, "N2", departure + 10, departure + rng.randint(*duration)),
+                    ]
+        else:
+            # Journeys with one change, or with up to several.
+            used = rng.choice([["N1", "N2"], [*lines, "N1", "N1", "N4", "N5"]])
+            for _ in range(rng.randint(5, 80)):
+                departure = latest - rng.randint(5, 330)
+                day = rng.choice([MONDAY, TUESDAY])
+                if departure < 24 * 60:
+                    day = MONDAY
+                elif departure > 30 * 60:
+                    day = TUESDAY
+                rides.append((day, rng.choice(used), departure, departure + rng.randint(5, 45)))
         trips: list[Trip] = []
-        rides: dict[date, list[Ride]] = {MONDAY: [], TUESDAY: []}
-        # Many quick journeys with one change, or fewer with up to several.
-        used, longest = rng.choice([(["N1", "N2"], 10), ([*lines, "N1", "N1", "N4", "N5"], 45)])
-        for _ in range(rng.randint(5, 80)):
-            line = rng.choice(used)
+        for day, line, departure, arrival in rides:
+            start_of_day = (day - MONDAY).days * 24 * 60
             start, end = lines[line]
-            departure = latest - rng.randint(5, 330)
-            arrival = departure + rng.randint(5, longest)
-            day = rng.choice([MONDAY, TUESDAY])
-            if departure < 24 * 60:
-                day = MONDAY
-            elif departure > 30 * 60:
-                day = TUESDAY
-            offset = (day - MONDAY).days * 24 * 60
-            trips.append(
-                (
-                    line,
-                    _WEEKDAYS[day.weekday()],
-                    f"{start} {_clock(departure - offset)}, {end} {_clock(arrival - offset)}",
-                )
-            )
-            rides[day].append((start, departure, end, arrival))
+            calls = f"{start} {_clock(departure - start_of_day)}, {end} {_clock(arrival - start_of_day)}"
+            trips.append((line, _WEEKDAYS[day.weekday()], calls))
         directory = tmp_path / str(night)
         directory.mkdir()
         search = _search(_planner(directory, *trips))
-        journeys = [journey for of_day in rides.values() for journey in _all_journeys(of_day)]
+        by_day = [
+            _all_journeys(
+                [
+                    (lines[line][0], departure, lines[line][1], arrival)
+                    for ride_day, line, departure, arrival in rides
+                    if ride_day == day
+                ]
+            )
+            for day in (MONDAY, TUESDAY)
+        ]
+        journeys = [journey for of_day in by_day for journey in of_day]
 
         # Then "Earlier", again and again: one minute before the earliest arrival listed.
         wanted, listed = latest, []
         while True:
-            full = _latest_first(
-                [one for one in journeys if one[1] <= wanted and one[0] >= wanted - 4 * 60]
+            full, *of_each_day = (
+                _latest_first(
+                    [one for one in some if one[1] <= wanted and one[0] >= wanted - 4 * 60]
+                )
+                for some in (journeys, *by_day)
             )
             found = search.arriving(MONDAY, f"{_clock(wanted)}:00", direct_limit=5)
             if wanted >= 24 * 60:
@@ -1105,6 +1130,10 @@ def test_random_arrivals_give_the_start_of_the_full_list(tmp_path: Path) -> None
             assert len(shown) <= 4
             assert shown == full[: len(shown)], (night, _clock(wanted))
             assert shown or not full
+            # Something is left out only where a day may go on after the four asked for.
+            if all(len(of_day) < 4 for of_day in of_each_day):
+                assert shown == full[:4], (night, _clock(wanted))
+                filled += len(shown) > 1
             if not shown:
                 break
             listed += shown
@@ -1115,7 +1144,7 @@ def test_random_arrivals_give_the_start_of_the_full_list(tmp_path: Path) -> None
         assert listed == in_time[: len(listed)]
         after_more_changes += any(count > 2 for _, _, count in listed)
     # The timetables are of the kind that this is about.
-    assert min(several, over_two_days, after_more_changes) >= 5
+    assert min(several, filled, over_two_days, after_more_changes) >= 5
 
 
 def test_random_direct_arrivals_are_the_last_ones(tmp_path: Path) -> None:

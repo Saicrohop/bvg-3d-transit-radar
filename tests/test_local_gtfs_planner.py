@@ -2222,11 +2222,10 @@ def test_latest_journeys_leave_at_most_four_hours_before(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     ("departures", "searched_from"),
     [
-        # Two in the last hour are enough, one is not.
+        # Two are asked for: it goes on until both are there.
         (("09:20", "09:40"), ["09:00:00"]),
         (("08:20", "09:40"), ["09:00:00", "08:00:00"]),
-        # Two hours only have to give something.
-        (("07:20", "08:20"), ["09:00:00", "08:00:00"]),
+        (("07:20", "08:20"), ["09:00:00", "08:00:00", "06:00:00"]),
         (("06:20", "06:40"), ["09:00:00", "08:00:00", "06:00:00"]),
     ],
 )
@@ -2252,7 +2251,24 @@ def test_the_window_of_the_latest_journeys_grows_only_when_needed(
     found = _latest_journeys(planner, "10:00:00", limit=2)
 
     assert starts == [parse_gtfs_time(time) for time in searched_from]
-    assert found[0][0] == departures[1]
+    assert [departure for departure, _, _ in found] == [*reversed(departures)]
+
+
+def test_with_fewer_than_asked_for_everything_allowed_was_searched(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {"R1": [[("S1", f"{time}0"), ("S3", f"{time}5")] for time in ("00:0", "00:4", "02:3")]},
+        [],
+    )
+
+    def departures(arrive_by: str, depart_from: str | None = None) -> list[str]:
+        return [found[0] for found in _latest_journeys(planner, arrive_by, depart_from=depart_from)]
+
+    # Back to the start of the service day, less than four hours before...
+    assert departures("03:00:00") == ["02:30", "00:40", "00:00"]
+    # ...or to the earliest departure allowed.
+    assert departures("03:00:00", "00:40:00") == ["02:30", "00:40"]
+    assert departures("03:00:00", "00:40:01") == ["02:30"]
 
 
 def test_latest_journeys_start_no_earlier_than_the_service_day(tmp_path: Path) -> None:

@@ -80,6 +80,8 @@ export interface ScheduledJourney {
   route_mode: TransitMode
   route_color: string | null
   path_stops: PathStop[]
+  /** The track from boarding to alighting, as [lon, lat]. Absent from an older service. */
+  shape?: [number, number][] | null
   operation_confirmed: false
 }
 
@@ -102,6 +104,7 @@ export interface ScheduledLeg {
   route_mode: TransitMode
   route_color: string | null
   path_stops: PathStop[]
+  shape?: [number, number][] | null
 }
 
 export interface ScheduledTransfer {

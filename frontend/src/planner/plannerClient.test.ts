@@ -189,6 +189,43 @@ describe('PlannerClient', () => {
     })
   })
 
+  describe('track of a ride', () => {
+    const journey = directJourneyFixture.direct_journeys[0]
+    const leg = twoLegSuggestionFixture.legs[0]
+    const search = (payload: unknown) => new PlannerClient({ transport: respondWith(payload) })
+      .planStationJourneys(STATION_REQUEST)
+    const onJourney = (fields: object) => ({
+      ...directJourneyFixture, direct_journeys: [{ ...journey, ...fields }],
+    })
+    const onLeg = (fields: object) => ({
+      ...directJourneyFixture,
+      transfer_suggestion: { ...twoLegSuggestionFixture, legs: [{ ...leg, ...fields }] },
+    })
+
+    it.each([
+      ['absent, as from an older service', {}],
+      ['null', { shape: null }],
+      ['a list of positions', { shape: [[13.35378, 52.49951], [13.41121, 52.52149]] }],
+    ])('accepts a shape that is %s', async (_case, fields) => {
+      for (const payload of [onJourney(fields), onLeg(fields)]) {
+        await expect(search(payload)).resolves.toEqual(payload)
+      }
+    })
+
+    it.each([
+      ['a text', 'line'],
+      ['a flat list', [13.3, 52.5]],
+      ['a point with one number', [[13.3]]],
+      ['a point with three numbers', [[13.3, 52.5, 0]]],
+      ['a point with a text', [[13.3, '52.5']]],
+      ['a point that is not finite', [[13.3, Number.NaN]]],
+    ])('rejects a shape that is %s', async (_case, shape) => {
+      for (const payload of [onJourney({ shape }), onLeg({ shape })]) {
+        await expect(search(payload)).rejects.toMatchObject({ code: 'invalid_response' })
+      }
+    })
+  })
+
   describe('station list and station journeys', () => {
     const stationsPayload = {
       snapshot: directJourneyFixture.snapshot,

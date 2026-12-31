@@ -37,7 +37,7 @@ const FAILED = 'The map could not be loaded. The stops are still listed.'
 const stop = (stop_id: string, lat: number, lon: number): PathStop => ({
   stop_id, stop_name: stop_id, arrival_time: '08:00:00', departure_time: '08:00:00', lat, lon,
 })
-const leg = (...path: PathStop[]): MapLeg => ({ mode: 'u_bahn', shortName: 'U2', color: '#ff3300', path })
+const leg = (...path: PathStop[]): MapLeg => ({ mode: 'u_bahn', shortName: 'U2', color: '#ff3300', path, shape: null })
 const LEGS = [leg(stop('a', 52.5, 13.35), stop('b', 52.52, 13.41))]
 const OTHER = [leg(stop('c', 52.51, 13.33), stop('d', 52.53, 13.45))]
 

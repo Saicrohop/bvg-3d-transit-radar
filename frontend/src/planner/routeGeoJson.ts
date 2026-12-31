@@ -3,20 +3,33 @@ import type { JourneyItem } from './journeyFormat'
 import { lineColor, lineOutline } from './modes'
 import type { PathStop, TransitMode } from './types'
 
-export type MapLeg = { mode: TransitMode; shortName: string | null; color: string | null; path: PathStop[] }
+export type MapLeg = {
+  mode: TransitMode
+  shortName: string | null
+  color: string | null
+  path: PathStop[]
+  shape: [number, number][] | null
+}
 
 export type StopRole = 'origin' | 'destination' | 'transfer' | 'stop'
 
 export function journeyItemToMapLegs(item: JourneyItem): MapLeg[] {
   if (item.kind === 'direct') {
     const j = item.journey
-    return [{ mode: j.route_mode, shortName: j.route_short_name, color: j.route_color, path: j.path_stops }]
+    return [{
+      mode: j.route_mode,
+      shortName: j.route_short_name,
+      color: j.route_color,
+      path: j.path_stops,
+      shape: j.shape ?? null,
+    }]
   }
   return item.suggestion.legs.map((l) => ({
     mode: l.route_mode,
     shortName: l.route_short_name,
     color: l.route_color,
     path: l.path_stops,
+    shape: l.shape ?? null,
   }))
 }
 
@@ -25,13 +38,19 @@ function position(stop: PathStop | undefined): Position | null {
   return stop && stop.lat !== null && stop.lon !== null ? [stop.lon, stop.lat] : null
 }
 
+/** What is drawn for a leg: its track, or straight lines between the stops when there is none. */
+function linePositions(leg: MapLeg): Position[] {
+  if (leg.shape && leg.shape.length >= 2) return leg.shape
+  return leg.path.map(position).filter((p): p is Position => p !== null)
+}
+
 function pointFeature(coordinates: Position, role: StopRole): Feature<Point> {
   return { type: 'Feature', geometry: { type: 'Point', coordinates }, properties: { role } }
 }
 
 /**
- * One straight-segment LineString per leg (located stops only; legs with fewer
- * than two located stops are omitted) plus one Point per located stop. Where the
+ * One LineString per leg (its track, or else straight segments between the
+ * located stops; legs with neither are omitted) plus one Point per located stop. Where the
  * next leg boards at another place, a straight 'walk' line joins the two
  * 'transfer' points: the timetable has no path between them. Otherwise the
  * junction is one 'transfer' point.
@@ -42,7 +61,7 @@ export function buildRouteGeoJson(legs: MapLeg[]): FeatureCollection {
   const points: Feature<Point>[] = []
 
   legs.forEach((leg, legIndex) => {
-    const coordinates = leg.path.map(position).filter((p): p is Position => p !== null)
+    const coordinates = linePositions(leg)
     if (coordinates.length >= 2) {
       const color = lineColor(leg.mode, leg.shortName, leg.color)
       lines.push({
@@ -86,9 +105,12 @@ export function buildRouteGeoJson(legs: MapLeg[]): FeatureCollection {
   return { type: 'FeatureCollection', features: [...lines, ...walks, ...points] }
 }
 
-/** [[west, south], [east, north]] over every located stop, or null when none is located. */
+/** [[west, south], [east, north]] over every located stop and drawn line, or null when there is neither. */
 export function routeBounds(legs: MapLeg[]): [[number, number], [number, number]] | null {
-  const positions = legs.flatMap((l) => l.path.map(position)).filter((p): p is Position => p !== null)
+  // A stop can lie beside its track, or be the only one located, so both count.
+  const positions = legs
+    .flatMap((l) => [...l.path.map(position), ...linePositions(l)])
+    .filter((p): p is Position => p !== null)
   if (positions.length === 0) return null
   const lons = positions.map((p) => p[0])
   const lats = positions.map((p) => p[1])

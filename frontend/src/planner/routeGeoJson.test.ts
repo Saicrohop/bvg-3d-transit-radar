@@ -85,6 +85,7 @@ describe('buildRouteGeoJson', () => {
         mode: 'bus',
         shortName: null,
         color: null,
+        shape: null,
         path: [
           { stop_id: 'x', stop_name: 'X', lat: 52.5, lon: 13.4, arrival_time: '08:00:00', departure_time: '08:00:00' },
           { stop_id: 'y', stop_name: 'Y', lat: null, lon: null, arrival_time: '08:05:00', departure_time: '08:05:00' },
@@ -107,7 +108,61 @@ describe('buildRouteGeoJson', () => {
   })
 })
 
+describe('the track of a ride', () => {
+  const track: [number, number][] = [[13.3537, 52.4995], [13.3601, 52.4951], [13.3701, 52.5012], [13.3759, 52.5096]]
+  const withShape = (shape: [number, number][] | null | undefined) => {
+    if (transferItem.kind !== 'transfer') throw new Error('expected a transfer')
+    const [first, second] = transferItem.suggestion.legs
+    return journeyItemToMapLegs({
+      ...transferItem, suggestion: { ...transferItem.suggestion, legs: [{ ...first, shape }, second] },
+    })
+  }
+  const straight = buildRouteGeoJson(journeyItemToMapLegs(transferItem))
+
+  it('draws the shape as the line, with the same colours, and leaves points and walk at the stops', () => {
+    const [first, ...rest] = buildRouteGeoJson(withShape(track)).features
+    const [straightFirst, ...straightRest] = straight.features
+
+    expect(first).toEqual({ ...straightFirst, geometry: { type: 'LineString', coordinates: track } })
+    expect(rest).toEqual(straightRest)
+  })
+
+  it('takes the shape of a direct journey', () => {
+    if (directItem.kind !== 'direct') throw new Error('expected a direct journey')
+    const legs = journeyItemToMapLegs({ ...directItem, journey: { ...directItem.journey, shape: track } })
+
+    expect((buildRouteGeoJson(legs).features[0].geometry as LineString).coordinates).toEqual(track)
+  })
+
+  it.each([
+    ['null', null],
+    ['absent, as from an older planner', undefined],
+    ['empty', []],
+    ['a single point', [[13.3, 52.4]] as [number, number][]],
+  ])('draws straight lines when the shape is %s', (_case, shape) => {
+    const legs = withShape(shape)
+
+    expect(buildRouteGeoJson(legs)).toEqual(straight)
+    expect(routeBounds(legs)).toEqual(routeBounds(journeyItemToMapLegs(transferItem)))
+  })
+
+  it('draws the shape of a ride without located stops', () => {
+    const [leg] = withShape(track)
+    const unlocated = { ...leg, path: leg.path.map((s) => ({ ...s, lat: null, lon: null })) }
+
+    expect(buildRouteGeoJson([unlocated]).features.map((f) => f.geometry.type)).toEqual(['LineString'])
+    expect(routeBounds([unlocated])).toEqual([[13.3537, 52.4951], [13.3759, 52.5096]])
+  })
+})
+
 describe('routeBounds', () => {
+  it('includes a shape that reaches beyond the stops', () => {
+    const [leg] = journeyItemToMapLegs(directItem)
+    const shape: [number, number][] = [[13.3537, 52.4995], [13.3, 52.6], [13.45, 52.45], [13.4115, 52.5219]]
+
+    expect(routeBounds([{ ...leg, shape }])).toEqual([[13.3, 52.45], [13.45, 52.6]])
+  })
+
   it('returns [[west, south], [east, north]] over located stops', () => {
     expect(routeBounds(journeyItemToMapLegs(transferItem))).toEqual([
       [13.3537, 52.4977],
@@ -123,6 +178,7 @@ describe('routeBounds', () => {
           mode: 'tram',
           shortName: null,
           color: null,
+          shape: null,
           path: [{ stop_id: 'x', stop_name: 'X', lat: null, lon: null, arrival_time: '08:00:00', departure_time: '08:00:00' }],
         },
       ]),

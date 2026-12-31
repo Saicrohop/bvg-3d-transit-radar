@@ -256,12 +256,23 @@ function validatePathStop(value: unknown): void {
   requireNullableNumber(stop, 'lon')
 }
 
+function validateOptionalShape(record: JsonRecord): void {
+  const shape = record.shape
+  if (shape === undefined || shape === null) return
+  if (!Array.isArray(shape)) throw new TypeError('Expected a shape')
+  shape.forEach((point) => {
+    requireNumberArray(point)
+    if ((point as number[]).length !== 2) throw new TypeError('Expected a position')
+  })
+}
+
 function validateRouteDetails(record: JsonRecord): void {
   requireTransitMode(record, 'route_mode')
   requireNullableString(record, 'route_color')
   validateOptionalNullableString(record, 'agency_id')
   if (!Array.isArray(record.path_stops)) throw new TypeError('Expected path stops')
   record.path_stops.forEach(validatePathStop)
+  validateOptionalShape(record)
 }
 
 function validateScheduledJourney(value: unknown): void {

@@ -13,7 +13,11 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from bvg_radar.planning.api import create_planner_app
 from bvg_radar.planning.catalog import StopEntry
-from bvg_radar.planning.local_gtfs import LocalGtfsSchedulePlanner, ScheduledJourney
+from bvg_radar.planning.local_gtfs import (
+    LocalGtfsSchedulePlanner,
+    OPERATION_UNCONFIRMED_MESSAGE,
+    ScheduledJourney,
+)
 
 
 GTFS_DIRECTORY = Path("tests/fixtures/mobile_planner_gtfs/GTFS")
@@ -201,7 +205,7 @@ def _write_station_snapshot(directory: Path, *, extra_bus_stops: int = 0) -> Pat
     return gtfs
 
 
-def test_planner_app_has_only_the_two_isolated_planning_routes() -> None:
+def test_planner_app_has_only_the_isolated_planning_routes() -> None:
     app = create_planner_app(
         gtfs_directory=GTFS_DIRECTORY,
         manifest_path=MANIFEST_PATH,
@@ -214,6 +218,7 @@ def test_planner_app_has_only_the_two_isolated_planning_routes() -> None:
     } == {
         "/api/planner/stops/search",
         "/api/planner/journeys",
+        "/api/planner/departures",
     }
     assert {
         route.path
@@ -1539,10 +1544,8 @@ def test_stations_endpoint_groups_by_area_and_reports_snapshot(tmp_path: Path) -
     }
 
 
-def test_split_station_is_listed_once_and_answers_to_each_of_its_ids(
-    tmp_path: Path,
-) -> None:
-    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+def _add_tram_area(gtfs: Path) -> str:
+    """Split a tram stop with a line of its own off Alexanderplatz; returns its area."""
     tram_area = "de:11000:900100005"
     # The tram stop of Alexanderplatz, some 100 m away and without the U2.
     _append_row(
@@ -1565,6 +1568,14 @@ def test_split_station_is_listed_once_and_answers_to_each_of_its_ids(
             trip_id="m48-b", stop_id=stop_id, stop_sequence=str(sequence),
             arrival_time=at, departure_time=at,
         )
+    return tram_area
+
+
+def test_split_station_is_listed_once_and_answers_to_each_of_its_ids(
+    tmp_path: Path,
+) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    tram_area = _add_tram_area(gtfs)
     app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
 
     listed = {
@@ -2181,3 +2192,205 @@ def test_night_merge_orders_by_real_instant_across_the_autumn_clock_change() -> 
     assert _absolute_time(date(2026, 10, 24), "24:40:00") < _absolute_time(
         date(2026, 10, 25), "00:10:00"
     )
+
+
+DEPARTURES_REQUEST = {
+    "station_id": NOLLENDORFPLATZ,
+    "service_date": "2026-11-03",
+    "departure_after": "08:00:00",
+}
+
+
+def test_departures_of_a_station_have_the_fields_of_the_board(tmp_path: Path) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot", extra_bus_stops=1)
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/departures", json=DEPARTURES_REQUEST)
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "snapshot": {
+            "schedule_hash": "a" * 64,
+            "downloaded_at": "2026-10-18T18:07:48Z",
+            "calendar_min_date": "2026-10-15",
+            "calendar_max_date": "2026-12-12",
+        },
+        "operation_confirmed": False,
+        "operation_message": OPERATION_UNCONFIRMED_MESSAGE,
+        "within_the_hour": True,
+        "rows": [
+            {
+                "route_short_name": "U2",
+                "route_mode": "u_bahn",
+                "route_color": "#DA421E",
+                "headsign": "Pankow",
+                "stop_id": f"{NOLLENDORFPLATZ}::2",
+                "stop_name": "U Nollendorfplatz (Berlin)",
+                "platform_code": "2",
+                "departures": [
+                    {"service_date": "2026-11-03", "departure_time": "08:10:00", "trip_id": "u2-a"},
+                    {"service_date": "2026-11-03", "departure_time": "08:14:00", "trip_id": "u2-b"},
+                ],
+            },
+            {
+                "route_short_name": "M48",
+                "route_mode": "bus",
+                "route_color": None,
+                "headsign": "Zehlendorf",
+                "stop_id": f"{NOLLENDORFPLATZ}::1",
+                "stop_name": "U Nollendorfplatz (Berlin)",
+                "platform_code": "1",
+                "departures": [
+                    {"service_date": "2026-11-03", "departure_time": "08:35:00", "trip_id": "m48-a"},
+                ],
+            },
+        ],
+    }
+
+
+def test_departures_of_a_quiet_stop_say_that_none_is_within_the_hour(tmp_path: Path) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    early, late = (
+        _post(app, "/api/planner/departures", json={**DEPARTURES_REQUEST, "departure_after": time})
+        for time in ("06:00:00", "09:00:00")
+    )
+
+    assert early.status_code == late.status_code == 200
+    assert early.json()["within_the_hour"] is late.json()["within_the_hour"] is False
+    assert [row["departures"][0]["departure_time"] for row in early.json()["rows"]] == ["08:10:00"]
+    assert late.json()["rows"] == []
+
+
+def test_departures_of_a_joined_station_come_from_all_its_parts(tmp_path: Path) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    tram_area = _add_tram_area(gtfs)
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    answers = [
+        _post(app, "/api/planner/departures", json={**DEPARTURES_REQUEST, "station_id": station_id})
+        for station_id in (ALEXANDERPLATZ, tram_area)
+    ]
+
+    assert [answer.status_code for answer in answers] == [200, 200]
+    assert [row["stop_id"] for row in answers[0].json()["rows"]] == [
+        f"{ALEXANDERPLATZ}:2:52",
+        f"{tram_area}::1",
+    ]
+    assert answers[0].json() == answers[1].json()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"station_id": ""},
+        {"station_id": "   "},
+        {"station_id": None},
+        {"station_id": 900100003},
+        {"service_date": "2026-1-03"},
+        {"service_date": "2026-02-30"},
+        {"departure_after": "08:00"},
+        {"departure_after": "1000:00:00"},
+        {"departure_after": None},
+        {"limit": 5},
+    ],
+)
+def test_departures_request_takes_only_its_three_canonical_fields(
+    change: dict[str, object],
+) -> None:
+    app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)
+
+    response = _post(app, "/api/planner/departures", json={**DEPARTURES_REQUEST, **change})
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": {"code": "invalid_request", "message": "Invalid request"}
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "status_code", "code"),
+    [
+        ({"station_id": "de:11000:999999999"}, 404, "stop_not_found"),
+        ({"service_date": "2026-10-14"}, 422, "service_date_out_of_coverage"),
+    ],
+)
+def test_departures_refuse_an_unknown_station_or_day_like_the_journeys(
+    tmp_path: Path, change: dict[str, str], status_code: int, code: str
+) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/departures", json={**DEPARTURES_REQUEST, **change})
+
+    assert response.status_code == status_code
+    assert response.json()["error"]["code"] == code
+    assert not any(value in response.text for value in change.values())
+
+
+def test_departures_refuse_frequency_service_like_the_journeys(tmp_path: Path) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    (gtfs / "frequencies.txt").write_text(
+        "trip_id,start_time,end_time,headway_secs\nu2-a,08:00:00,09:00:00,600\n",
+        encoding="utf-8",
+    )
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/departures", json=DEPARTURES_REQUEST)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "unsupported_frequency_service"
+
+
+@pytest.mark.parametrize("missing", ["manifest.json", "GTFS/stop_times.txt"])
+def test_departures_map_an_unusable_snapshot_to_safe_503(tmp_path: Path, missing: str) -> None:
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    (gtfs.parent / missing).unlink()
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/departures", json=DEPARTURES_REQUEST)
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "code": "snapshot_unavailable",
+            "message": "Static GTFS snapshot is unavailable",
+        }
+    }
+
+
+def test_departures_map_an_unexpected_failure_to_safe_500(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from bvg_radar.planning import api
+
+    def fail_with_private_details(*args: object, **kwargs: object) -> object:
+        raise RuntimeError(f"PRIVATE-BOARD {args} {kwargs}")
+
+    monkeypatch.setattr(api, "departure_board", fail_with_private_details)
+    caplog.set_level(logging.DEBUG)
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/departures", json=DEPARTURES_REQUEST)
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "error": {"code": "internal_error", "message": "Internal server error"}
+    }
+    assert "PRIVATE-BOARD" not in caplog.text
+
+
+def test_departure_requests_and_results_are_not_written_to_application_logs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    gtfs = _write_station_snapshot(tmp_path / "snapshot")
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    response = _post(app, "/api/planner/departures", json=DEPARTURES_REQUEST)
+
+    assert response.json()["rows"]
+    for private_value in (NOLLENDORFPLATZ, "Nollendorf", "Pankow", "u2-a", "2026-11-03", "08:00", "08:10"):
+        assert private_value not in caplog.text

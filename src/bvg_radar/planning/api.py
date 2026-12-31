@@ -9,18 +9,26 @@ from datetime import date
 import logging
 from pathlib import Path
 import threading
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from bvg_radar.planning.catalog import StopCatalog
+from bvg_radar.planning.departure_board import BoardRow, departure_board
 from bvg_radar.planning.journey_search import FoundJourneys, JourneySearch, SearchOptions
 from bvg_radar.planning.local_gtfs import (
     DirectScheduledJourney,
@@ -114,6 +122,29 @@ class _StopSearchRequest(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("stop and station IDs must not be blank")
+    return value
+
+
+def _real_date(value: str) -> str:
+    try:
+        date.fromisoformat(value)
+    except ValueError as error:
+        raise ValueError("service_date must be a real calendar date") from error
+    return value
+
+
+_GtfsId = Annotated[str, Field(min_length=1, strict=True), AfterValidator(_not_blank)]
+_ServiceDate = Annotated[
+    str,
+    Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$", strict=True),
+    AfterValidator(_real_date),
+]
+_GtfsTime = Annotated[str, Field(pattern=_GTFS_TIME_PATTERN, strict=True)]
+
+
 class _JourneyRequest(BaseModel):
     """Each side names exactly one platform stop_id or one station_id.
 
@@ -122,43 +153,17 @@ class _JourneyRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    origin_stop_id: str | None = Field(default=None, min_length=1, strict=True)
-    origin_station_id: str | None = Field(default=None, min_length=1, strict=True)
-    destination_stop_id: str | None = Field(default=None, min_length=1, strict=True)
-    destination_station_id: str | None = Field(
-        default=None, min_length=1, strict=True
-    )
-    service_date: str = Field(
-        pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-        strict=True,
-    )
-    departure_after: str | None = Field(default=None, pattern=_GTFS_TIME_PATTERN, strict=True)
-    arrival_by: str | None = Field(default=None, pattern=_GTFS_TIME_PATTERN, strict=True)
+    origin_stop_id: _GtfsId | None = None
+    origin_station_id: _GtfsId | None = None
+    destination_stop_id: _GtfsId | None = None
+    destination_station_id: _GtfsId | None = None
+    service_date: _ServiceDate
+    departure_after: _GtfsTime | None = None
+    arrival_by: _GtfsTime | None = None
     direct_limit: int = Field(default=5, ge=1, le=20, strict=True)
     include_alternatives: bool = Field(default=False, strict=True)
     fewer_changes: bool = Field(default=False, strict=True)
     without_bus: bool = Field(default=False, strict=True)
-
-    @field_validator(
-        "origin_stop_id",
-        "origin_station_id",
-        "destination_stop_id",
-        "destination_station_id",
-    )
-    @classmethod
-    def reject_blank_ids(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("stop and station IDs must not be blank")
-        return value
-
-    @field_validator("service_date")
-    @classmethod
-    def validate_service_date(cls, value: str) -> str:
-        try:
-            date.fromisoformat(value)
-        except ValueError as error:
-            raise ValueError("service_date must be a real calendar date") from error
-        return value
 
     @model_validator(mode="after")
     def require_one_id_per_side(self) -> _JourneyRequest:
@@ -175,6 +180,14 @@ class _JourneyRequest(BaseModel):
         if (self.departure_after is None) == (self.arrival_by is None):
             raise ValueError("give exactly one of departure_after and arrival_by")
         return self
+
+
+class _DeparturesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    station_id: _GtfsId
+    service_date: _ServiceDate
+    departure_after: _GtfsTime
 
 
 class _StationDirectory:
@@ -554,6 +567,58 @@ def create_planner_app(
         except Exception:
             return _error_response(500, "internal_error", _INTERNAL_MESSAGE)
 
+    @app.post("/api/planner/departures", response_model=None)
+    def list_departures(payload: _DeparturesRequest) -> JSONResponse:
+        try:
+            metadata = load_snapshot_metadata(app.state.manifest_path)
+            service_date = date.fromisoformat(payload.service_date)
+            require_service_date_coverage(metadata, service_date)
+            station = get_station_directory(metadata.schedule_hash).get(payload.station_id)
+            if station is None:
+                return _error_response(404, _STOP_NOT_FOUND, "Stop not found")
+            catalog_instance = get_catalog(metadata.schedule_hash)
+            schedule_planner = get_planner(metadata.schedule_hash)
+            board = departure_board(
+                schedule_planner,
+                metadata,
+                stop_ids=station.child_stop_ids,
+                service_date=service_date,
+                departure_after=payload.departure_after,
+            )
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "snapshot": _serialize_snapshot(metadata),
+                    "operation_confirmed": False,
+                    "operation_message": OPERATION_UNCONFIRMED_MESSAGE,
+                    "within_the_hour": board.within_the_hour,
+                    "rows": [
+                        _serialize_board_row(row, catalog_instance, schedule_planner)
+                        for row in board.rows
+                    ],
+                },
+            )
+        except ServiceDateOutOfCoverage:
+            return _error_response(
+                422,
+                "service_date_out_of_coverage",
+                "Service date is outside snapshot calendar coverage",
+            )
+        except UnsupportedFrequencyService:
+            return _error_response(
+                422,
+                "unsupported_frequency_service",
+                "GTFS service type not supported",
+            )
+        except (SnapshotUnavailable, LocalGtfsDataError):
+            return _error_response(
+                503,
+                "snapshot_unavailable",
+                "Static GTFS snapshot is unavailable",
+            )
+        except Exception:
+            return _error_response(500, "internal_error", _INTERNAL_MESSAGE)
+
     return _SanitizedServerErrorBoundary(app)
 
 
@@ -587,6 +652,32 @@ def _serialize_station(station: Station) -> dict[str, Any]:
         # Only the few hundred joined stations carry these, to keep the list small.
         **({"other_station_ids": list(other_station_ids)} if other_station_ids else {}),
         **({"other_names": list(station.other_names)} if station.other_names else {}),
+    }
+
+
+def _serialize_board_row(
+    row: BoardRow,
+    catalog: StopCatalog,
+    planner: LocalGtfsSchedulePlanner,
+) -> dict[str, Any]:
+    details = planner.route_details(row.route_id)
+    stop = catalog.get_stop(row.stop_id)
+    return {
+        "route_short_name": row.route_short_name,
+        "route_mode": route_mode(details.route_type),
+        "route_color": details.color,
+        "headsign": row.headsign,
+        "stop_id": row.stop_id,
+        "stop_name": row.stop_name,
+        "platform_code": stop.platform_code if stop is not None else None,
+        "departures": [
+            {
+                "service_date": departure.service_date.isoformat(),
+                "departure_time": departure.departure_time,
+                "trip_id": departure.trip_id,
+            }
+            for departure in row.departures
+        ],
     }
 
 

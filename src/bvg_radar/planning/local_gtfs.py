@@ -42,6 +42,8 @@ EARLIEST_JOURNEY_MAX_HORIZON_SECONDS = 4 * 3600
 # it: half of its duration, or this when that is more.
 _OTHER_WAY_LEAST_DELAY_SECONDS = 15 * 60
 _SERVICE_TIME_ZONE = ZoneInfo("Europe/Berlin")
+# 999:59:59, the last time that parse_gtfs_time reads and a request can ask for.
+_LAST_GTFS_SECONDS = 1000 * 3600 - 1
 _WEEKDAY_FIELDS = (
     "monday",
     "tuesday",
@@ -371,6 +373,17 @@ def service_day_start(service_date: date) -> datetime:
     ).astimezone(timezone.utc)
     # UTC arithmetic: aware-datetime arithmetic in one zone is wall-clock time.
     return noon - timedelta(hours=12)
+
+
+def scheduled_instant(service_date: date, gtfs_time: str) -> datetime:
+    """GTFS time measured from noon minus 12 h of the service date in Berlin."""
+    return service_day_start(service_date) + timedelta(seconds=parse_gtfs_time(gtfs_time))
+
+
+def gtfs_time_on(service_date: date, instant: datetime) -> str:
+    """The GTFS time of an instant on a service day; before the day begins, its start."""
+    seconds = int((instant - service_day_start(service_date)).total_seconds())
+    return _format_gtfs_time(min(max(0, seconds), _LAST_GTFS_SECONDS))
 
 
 def _parse_gtfs_date(value: str, *, filename: str) -> date:
@@ -797,7 +810,7 @@ class LocalGtfsSchedulePlanner:
         if type(limit) is not int or not 1 <= limit <= MAX_DEPARTURE_RESULTS:
             raise ValueError(f"limit must be between 1 and {MAX_DEPARTURE_RESULTS}")
         departure_after_seconds = parse_gtfs_time(departure_after)
-        stop = self._boardable_stop(stop_id)
+        self._boardable_stop(stop_id)
         if self._has_frequency_rows():
             raise UnsupportedFrequencyService(
                 "The local departure board does not expand frequencies.txt service"
@@ -806,7 +819,7 @@ class LocalGtfsSchedulePlanner:
         active_trip_indexes = self._active_trips(service_date)
         if not active_trip_indexes:
             return ()
-        stop_time_index, trip_events = self._ensure_stop_time_index()
+        stop_time_index, _ = self._ensure_stop_time_index()
         events = stop_time_index.get(stop_id)
         if events is None:
             return ()
@@ -823,30 +836,105 @@ class LocalGtfsSchedulePlanner:
             pickup_type = events.pickup_types[row_index]
             if trip_index not in active_trip_indexes or pickup_type == 1:
                 continue
-            trip = self._trips_by_index[trip_index]
-            event_index = events.event_indexes[row_index]
-            headsign_index = trip_events.stop_headsign_indexes[event_index]
-            stop_headsign = self._stop_headsign_texts[headsign_index]
-            departure_seconds = events.departure_seconds[row_index]
             departures.append(
-                ScheduledDeparture(
-                    stop_id=stop.stop_id,
-                    stop_name=stop.name,
-                    trip_id=trip.trip_id,
-                    route_id=trip.route_id,
-                    route_short_name=self._routes[trip.route_id],
-                    trip_headsign=stop_headsign or trip.headsign,
-                    direction_id=trip.direction_id,
-                    service_date=service_date,
-                    departure_time=_format_gtfs_time(departure_seconds),
-                    stop_sequence=events.sequences[row_index],
-                    pickup_type=pickup_type,
-                    scheduled_wait_seconds=departure_seconds - departure_after_seconds,
+                self._scheduled_departure(
+                    events, row_index, service_date, departure_after_seconds
                 )
             )
             if len(departures) == limit:
                 break
         return tuple(departures)
+
+    def departures_between(
+        self,
+        *,
+        stop_ids: Sequence[str],
+        service_date: date,
+        from_time: str,
+        until_time: str,
+    ) -> tuple[ScheduledDeparture, ...]:
+        """All departures of these platforms in the window, both ends included.
+
+        They come by departure. Only what the journey search would board counts:
+        `pickup_type` 0, and never the last call of a trip.
+        """
+        stop_ids = _stop_id_tuple(stop_ids, "stop_ids")
+        if type(service_date) is not date:
+            raise ValueError("service_date must be a date, not a datetime")
+        from_seconds = parse_gtfs_time(from_time)
+        until_seconds = parse_gtfs_time(until_time)
+        for stop_id in stop_ids:
+            self._boardable_stop(stop_id)
+        if self._has_frequency_rows():
+            raise UnsupportedFrequencyService(
+                "The local departure board does not expand frequencies.txt service"
+            )
+
+        active_trip_indexes = self._active_trips(service_date)
+        if not active_trip_indexes:
+            return ()
+        stop_time_index, trip_events = self._ensure_stop_time_index()
+        found: list[tuple[int, ScheduledDeparture]] = []
+        for events in _present_columns(stop_time_index, stop_ids):
+            # A trip may call here twice at the same time.
+            seen: set[tuple[int, int]] = set()
+            first_ordered_position = bisect_left(
+                events.departure_order,
+                from_seconds,
+                key=events.departure_seconds.__getitem__,
+            )
+            for ordered_position in range(first_ordered_position, len(events.departure_order)):
+                row_index = events.departure_order[ordered_position]
+                departure_seconds = events.departure_seconds[row_index]
+                if departure_seconds > until_seconds:
+                    break
+                trip_index = events.trip_indexes[row_index]
+                if trip_index not in active_trip_indexes or events.pickup_types[row_index] != 0:
+                    continue
+                next_event = events.event_indexes[row_index] + 1
+                if (
+                    next_event >= trip_events.trip_offsets[trip_index + 1]
+                    or trip_events.arrival_seconds[next_event] < departure_seconds
+                    or (trip_index, departure_seconds) in seen
+                ):
+                    continue
+                seen.add((trip_index, departure_seconds))
+                found.append(
+                    (
+                        departure_seconds,
+                        self._scheduled_departure(events, row_index, service_date, from_seconds),
+                    )
+                )
+        found.sort(key=lambda timed: timed[0])
+        return tuple(departure for _, departure in found)
+
+    def _scheduled_departure(
+        self,
+        events: _StopTimeColumns,
+        row_index: int,
+        service_date: date,
+        wanted_seconds: int,
+    ) -> ScheduledDeparture:
+        _, trip_events = self._ensure_stop_time_index()
+        event_index = events.event_indexes[row_index]
+        stop = self._stops_by_index[trip_events.stop_indexes[event_index]]
+        trip = self._trips_by_index[events.trip_indexes[row_index]]
+        stop_headsign = self._stop_headsign_texts[trip_events.stop_headsign_indexes[event_index]]
+        departure_seconds = events.departure_seconds[row_index]
+        return ScheduledDeparture(
+            stop_id=stop.stop_id,
+            stop_name=stop.name,
+            trip_id=trip.trip_id,
+            route_id=trip.route_id,
+            route_short_name=self._routes[trip.route_id],
+            trip_headsign=stop_headsign or trip.headsign,
+            direction_id=trip.direction_id,
+            service_date=service_date,
+            departure_time=_format_gtfs_time(departure_seconds),
+            stop_sequence=events.sequences[row_index],
+            pickup_type=events.pickup_types[row_index],
+            scheduled_wait_seconds=departure_seconds - wanted_seconds,
+        )
 
     def find_direct_journeys(
         self,

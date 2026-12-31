@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useReducer, useRef, useState } from 'react'
 
 import { berlinNow } from '../planner/berlinTime'
 import { upcomingJourney, type JourneyItem } from '../planner/journeyFormat'
@@ -6,6 +6,7 @@ import { PlannerApiError, type PlannerClient } from '../planner/plannerClient'
 import { findStation } from '../planner/searchStations'
 import type { JourneySearchResponse, Station } from '../planner/types'
 import { searchRequest, type SearchOptions } from '../planner/useJourneySearch'
+import { NEXT_CHANGE_MS } from '../planner/useSoon'
 import { usePageVisibility } from '../ui/usePageVisibility'
 import type { FavoriteJourney } from './favorites'
 
@@ -16,10 +17,10 @@ const SLOW_MS = 5_000
 /** After a failure, or an answer with nothing to show, before the same is asked again. */
 const PAUSE_MS = 5 * 60_000
 /**
- * The planner goes on computing an aborted search. So soon after coming back, a slow answer
- * may only be waiting behind that one.
+ * The planner goes on computing an aborted search. So soon after coming back, or after a change of
+ * the options that stopped a request, a slow answer may only be waiting behind that one.
  */
-const BUSY_AFTER_RETURN_MS = 30_000
+const BUSY_MS = 30_000
 
 type Wanted = { id: number; key: string; origin: Station; destination: Station }
 type Answer = {
@@ -48,7 +49,8 @@ function wantedOf(journeys: FavoriteJourney[], stations: Station[] | null, optio
 
 /**
  * The next departure of the first saved journeys, by journey id. They are asked for one at a
- * time while `enabled` and the page is visible; what is known is also returned otherwise.
+ * time while `enabled` and the page is visible, and a moment after the last change of the options;
+ * what is known is also returned otherwise.
  */
 export function useNextDepartures({ client, journeys, stations, options, scheduleHash, reload, enabled, now }: {
   client: Pick<PlannerClient, 'planStationJourneys'>
@@ -70,7 +72,12 @@ export function useNextDepartures({ client, journeys, stations, options, schedul
   /** Allowed to ask: enabled and the page visible. */
   const wasOn = useRef(false)
   const hasBeenOn = useRef(false)
-  const returnedAt = useRef(-Infinity)
+  /** The last return, or change of the options that stopped a request. */
+  const busySince = useRef(-Infinity)
+  const askedFor = useRef(options)
+  /** Runs after a change of the options, until the next one is no longer to be expected. */
+  const optionsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const [, renderAgain] = useReducer((count: number) => count + 1, 0)
   /** The other schedules for which the list was already asked for again. */
   const reloadedFor = useRef(new Set<string>())
 
@@ -100,9 +107,9 @@ export function useNextDepartures({ client, journeys, stations, options, schedul
     if (signal.aborted) return
     const askedAt = Date.now()
     const body = searchRequest(origin, destination, { kind: 'now' }, options, new Date(askedAt))
-    const soonAfterReturn = askedAt - returnedAt.current < BUSY_AFTER_RETURN_MS
+    const maybeBusy = askedAt - busySince.current < BUSY_MS
     const timer = setTimeout(() => {
-      if (soonAfterReturn) pausedUntil.current = Date.now() + PAUSE_MS
+      if (maybeBusy) pausedUntil.current = Date.now() + PAUSE_MS
       else tooSlow.current = true
       controller.abort()
       running.current = null
@@ -132,15 +139,26 @@ export function useNextDepartures({ client, journeys, stations, options, schedul
   // After every render, and before the person's own search is sent: a layout effect.
   useLayoutEffect(() => {
     const on = enabled && visible
-    if (on && !wasOn.current && hasBeenOn.current) returnedAt.current = Date.now()
+    if (on && !wasOn.current && hasBeenOn.current) busySince.current = Date.now()
     wasOn.current = on
     hasBeenOn.current ||= on
+    const { fewerChanges, withoutBus } = askedFor.current
+    const otherOptions = options.fewerChanges !== fewerChanges || options.withoutBus !== withoutBus
+    askedFor.current = options
+    if (otherOptions) {
+      clearTimeout(optionsTimer.current)
+      optionsTimer.current = setTimeout(() => {
+        optionsTimer.current = undefined
+        renderAgain()
+      }, NEXT_CHANGE_MS)
+    }
     const current = running.current
     if (current && !(on && wanted.some((one) => one.id === current.id && one.key === current.key))) {
       current.controller.abort()
       running.current = null
+      if (otherOptions) busySince.current = Date.now()
     }
-    if (!on || running.current || tooSlow.current || now.getTime() < pausedUntil.current) return
+    if (!on || optionsTimer.current !== undefined || running.current || tooSlow.current || now.getTime() < pausedUntil.current) return
     const next = wanted.find(isDue)
     if (next) void ask(next)
   })
@@ -149,6 +167,8 @@ export function useNextDepartures({ client, journeys, stations, options, schedul
     () => () => {
       running.current?.controller.abort()
       running.current = null
+      clearTimeout(optionsTimer.current)
+      optionsTimer.current = undefined
     },
     [],
   )

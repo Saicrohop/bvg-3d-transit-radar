@@ -411,6 +411,13 @@ describe('DepartureChooser', () => {
       expect(kinds().map((kind) => kind.textContent)).toEqual(['Now', 'Other time'])
     })
 
+    it('groups the kinds under the name of the button', () => {
+      renderOpen(<Harness arrival initial={arrive('2026-12-29', '09:00')} />)
+
+      const group = screen.getByRole('group', { name: 'Arrive by tomorrow, 09:00' })
+      expect(within(group).getAllByRole('button')).toEqual(kinds())
+    })
+
     it.each([
       ['de', ['Jetzt', 'Abfahrt um', 'Ankunft bis'], 'Ankunft bis morgen, 09:00', 'Ankunft bis Sa., 2. Jan., 09:00'],
       ['pt', ['Agora', 'Sair às', 'Chegar até'], 'Chegar até amanhã, 09:00', 'Chegar até sáb., 2 de jan., 09:00'],

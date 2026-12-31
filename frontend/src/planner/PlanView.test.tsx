@@ -2767,6 +2767,37 @@ describe('PlanView: next departures of saved journeys', () => {
     expect(automatic).toHaveBeenCalledOnce()
   })
 
+  it('asks once with the final options after quick presses at home', async () => {
+    const { automatic } = setup()
+    automatic.mockResolvedValue(directJourneyFixture)
+    await settle()
+    toggle('Fewer changes')
+    expect(screen.queryByText('Leaves in 2 min')).toBeNull()
+    await wait(300)
+    toggle('Without buses')
+    await wait(499)
+    expect(automatic).toHaveBeenCalledOnce()
+    await wait(1)
+
+    expect(automatic).toHaveBeenCalledTimes(2)
+    expect(automatic.mock.calls[1][0]).toMatchObject({ fewer_changes: true, without_bus: true })
+    expect(screen.getByText('Leaves in 2 min')).toBeTruthy()
+  })
+
+  it('leaves the planner to a search that starts right after an option was changed', async () => {
+    const { client, automatic } = setup()
+    client.planStationJourneys.mockImplementation(pending)
+    await settle()
+    chooseRoute()
+    toggle('Fewer changes')
+
+    fireEvent.click(find())
+    await wait(10_000)
+
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+    expect(automatic).toHaveBeenCalledOnce()
+  })
+
   it('leaves the card usable and shows no error when the planner stops or is slow', async () => {
     const { automatic } = setup()
     automatic.mockRejectedValue(new PlannerApiError('network_unavailable', 'no', 0))
@@ -3181,6 +3212,49 @@ describe('PlanView: arriving and options', () => {
     expect(line()).toBeNull()
     expect(document.activeElement).toBe(button('Without buses'))
     expect([isOn('Fewer changes'), isOn('Without buses')]).toEqual([true, true])
+  })
+
+  it('does not say that it searches when an option or the time changes and no search can start', async () => {
+    const { client } = await searched({})
+    pick('To', NOLLENDORF)
+
+    toggle('Fewer changes')
+    expect(within(outcome()!).queryByText('Searching…')).toBeNull()
+    chooseOtherTime()
+    expect(within(outcome()!).queryByText('Searching…')).toBeNull()
+
+    await wait(2_000)
+    expect(client.planStationJourneys).toHaveBeenCalledOnce()
+    // It counts for the next search.
+    pick('To', ZOO)
+    await settle()
+    expect(client.planStationJourneys.mock.lastCall![0]).toMatchObject({ fewer_changes: true })
+  })
+
+  it('searches after the wait also while another area is shown, and has the result on return', async () => {
+    const { client, update } = await searched({})
+    toggle('Fewer changes')
+    await wait(400)
+    update({}, false)
+    await wait(100)
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
+    update({}, true)
+
+    expect(cards()).toHaveLength(2)
+    await wait(2_000)
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
+  })
+
+  it('searches once after the wait when the schedule is reloaded meanwhile and still covers the day', async () => {
+    const { client, update } = await searched({})
+    arriveBy('09:30', 'Tomorrow')
+    await wait(400)
+    update({ list: stationList({ calendar_max_date: '2026-11-30' }) })
+    await wait(2_000)
+
+    expect(client.planStationJourneys).toHaveBeenCalledTimes(2)
+    expect(client.planStationJourneys.mock.calls[1][0]).toMatchObject({ service_date: '2026-11-04', arrival_by: '09:30:00' })
+    expect(cards()).toHaveLength(2)
   })
 
   it('searches once for a change of the time and of an option', async () => {

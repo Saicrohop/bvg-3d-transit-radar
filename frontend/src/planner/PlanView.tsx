@@ -53,17 +53,11 @@ import type { Station } from './types'
 import { NO_OPTIONS, useJourneySearch, type PlanClient, type SearchQuery } from './useJourneySearch'
 import { useNow } from './useNow'
 import { useReveal } from './useReveal'
-import { useSoon } from './useSoon'
+import { NEXT_CHANGE_MS, useSoon } from './useSoon'
 import type { useStations } from './useStations'
 
 /** While the way back of a saved journey is chosen: what its form starts with. */
 type ReturnTrip = { name: string | null; days: number[] }
-
-/**
- * After a change of the time or of an option the results wait this long for the next one: the planner
- * finishes even a search that was given up, so not every step through the hours may start one.
- */
-const NEXT_CHANGE_MS = 500
 
 /** Below this width the map is above the panel (see planner.css). */
 const ONE_COLUMN_QUERY = '(max-width: 859px)'
@@ -275,7 +269,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     // Also a form that opened by itself, to say what is wrong, stays while it is used.
     setEditing(true)
     if (otherStation) journeys.search(next)
-    else searchSoon(next)
+    else if (searchable(next)) searchSoon(next)
   }
 
   const goHome = () => {

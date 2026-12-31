@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 /**
+ * After a change of the time or of an option what depends on it waits this long for the next one: the
+ * planner finishes even a search that was given up, so not every step through the hours may start one.
+ */
+export const NEXT_CHANGE_MS = 500
+
+/**
  * Calls `run` once a moment has passed without another call of `soon`. It is the `run` of the
  * latest render, which may know more by then.
  */

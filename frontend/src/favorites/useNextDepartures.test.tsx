@@ -7,7 +7,7 @@ import { timesOf } from '../planner/journeyFormat'
 import { PlannerApiError, type PlannerClient } from '../planner/plannerClient'
 import { directJourneyFixture } from '../planner/testFixtures'
 import type { JourneySearchResponse, Station } from '../planner/types'
-import { NO_OPTIONS } from '../planner/useJourneySearch'
+import { NO_OPTIONS, type SearchOptions } from '../planner/useJourneySearch'
 import type { FavoriteJourney } from './favorites'
 import { useNextDepartures } from './useNextDepartures'
 
@@ -36,6 +36,8 @@ const answer = (...departures: string[]): JourneySearchResponse => ({
   })),
 })
 const NONE = answer()
+const FEWER: SearchOptions = { fewerChanges: true, withoutBus: false }
+const WITHOUT_BUS: SearchOptions = { fewerChanges: false, withoutBus: true }
 
 type Plan = PlannerClient['planStationJourneys']
 type Deferred = { resolve(response: JourneySearchResponse): void; reject(error: unknown): void }
@@ -334,7 +336,9 @@ describe('useNextDepartures', () => {
     const pending: ((response: JourneySearchResponse) => void)[] = []
     plan.mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
 
-    await update({ options: { fewerChanges: false, withoutBus: true } })
+    await update({ options: WITHOUT_BUS })
+    expect(shown()).toEqual([])
+    await wait(500)
     expect(plan.mock.lastCall![0]).toEqual({
       origin_station_id: 'de:a', destination_station_id: 'de:b',
       service_date: '2026-11-03', departure_after: '08:00:00', direct_limit: 5, without_bus: true,
@@ -342,8 +346,9 @@ describe('useNextDepartures', () => {
     expect(shown()).toEqual([])
 
     // Once more while that one is running: its answer is for the other options.
-    await update({ options: { fewerChanges: true, withoutBus: false } })
+    await update({ options: FEWER })
     expect(plan.mock.calls[1][1]?.aborted).toBe(true)
+    await wait(500)
     expect(plan.mock.lastCall![0]).toMatchObject({ fewer_changes: true })
     expect(plan.mock.lastCall![0]).not.toHaveProperty('without_bus')
     await act(async () => pending[0](answer('08:09:00')))
@@ -352,6 +357,93 @@ describe('useNextDepartures', () => {
 
     expect(shown()).toEqual([[1, '08:12:00']])
     expect(plan).toHaveBeenCalledTimes(3)
+  })
+
+  it('sends one request for quick changes of the options, half a second after the last one', async () => {
+    const { plan, update } = await setup({ journeys: [FIVE[0]] })
+    plan.mockClear()
+
+    await update({ options: FEWER })
+    await wait(400)
+    await update({ options: { fewerChanges: true, withoutBus: true } })
+    await wait(499)
+    expect(plan).not.toHaveBeenCalled()
+    await wait(1)
+
+    expect(plan).toHaveBeenCalledOnce()
+    expect(plan.mock.calls[0][0]).toMatchObject({ fewer_changes: true, without_bus: true })
+  })
+
+  it('shows the answer again at once when an option is switched on and off', async () => {
+    const { plan, update, shown } = await setup({ journeys: [FIVE[0]] })
+    await update({ options: FEWER })
+    expect(shown()).toEqual([])
+
+    await update({ options: NO_OPTIONS })
+
+    expect(shown()).toEqual([[1, '08:06:00']])
+    await wait(10_000)
+    expect(plan).toHaveBeenCalledOnce()
+  })
+
+  it('asks again once when the switches on and off stopped the request', async () => {
+    const plan = vi.fn<Plan>().mockImplementationOnce(never).mockResolvedValue(answer('08:06:00'))
+    const { update, shown } = await setup({ journeys: [FIVE[0]] }, plan)
+    for (const options of [FEWER, NO_OPTIONS, FEWER, NO_OPTIONS]) await update({ options })
+    expect(plan.mock.calls[0][1]?.aborted).toBe(true)
+    await wait(499)
+    expect(plan).toHaveBeenCalledOnce()
+    await wait(1)
+
+    expect(plan).toHaveBeenCalledTimes(2)
+    expect(plan.mock.calls[1][0]).not.toHaveProperty('fewer_changes')
+    expect(shown()).toEqual([[1, '08:06:00']])
+  })
+
+  it('only pauses after a slow request behind one that a change of the options stopped', async () => {
+    const plan = vi.fn<Plan>(never)
+    const { update, tick, shown } = await setup({ journeys: [FIVE[0]] }, plan)
+    await update({ options: FEWER })
+    await wait(500)
+    await wait(5_000)
+    expect(plan.mock.calls.map(([, signal]) => signal?.aborted)).toEqual([true, true])
+
+    plan.mockResolvedValue(answer('08:26:00'))
+    await tick(new Date(Date.now() + 5 * 60_000 - 1))
+    expect(plan).toHaveBeenCalledTimes(2)
+    await tick(new Date(Date.now() + 1))
+
+    expect(plan).toHaveBeenCalledTimes(3)
+    expect(shown()).toEqual([[1, '08:26:00']])
+  })
+
+  it('gives up for good after a slow request when the change of the options stopped none', async () => {
+    const plan = vi.fn<Plan>().mockResolvedValueOnce(answer('08:06:00')).mockImplementation(never)
+    const { update, tick } = await setup({ journeys: [FIVE[0]] }, plan)
+    await update({ options: FEWER })
+    await wait(500)
+    await wait(5_000)
+    expect(plan.mock.calls[1][1]?.aborted).toBe(true)
+
+    await tick(at('08:30:00'))
+
+    expect(plan).toHaveBeenCalledTimes(2)
+  })
+
+  it.each<[string, (rendered: Awaited<ReturnType<typeof setup>>) => unknown]>([
+    ['it is not enabled any more', ({ update }) => update({ enabled: false })],
+    ['the page is hidden', () => hide(true)],
+    ['it is unmounted', ({ unmount }) => unmount()],
+  ])('sends nothing after a change of the options when %s', async (_, leave) => {
+    const rendered = await setup({ journeys: [FIVE[0]] })
+    await rendered.update({ options: FEWER })
+    await wait(400)
+
+    await leave(rendered)
+    await wait(10_000)
+
+    expect(rendered.plan).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('does not ask again for the same options in another object', async () => {

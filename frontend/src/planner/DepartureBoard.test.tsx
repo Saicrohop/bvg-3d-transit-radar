@@ -399,7 +399,7 @@ describe('the filter', () => {
 
   it('has a button for all and for each mode there is, and shows only that one', async () => {
     await open([board(mixed)])
-    const filter = document.querySelector('.planner-board-modes')!
+    const filter = screen.getByRole('group', { name: 'Alexanderplatz' })
     expect([...filter.children].map((one) => one.textContent)).toEqual(['All', 'U-Bahn', 'Bus', 'Regional train'])
     expect(pressed()).toEqual(['All'])
 
@@ -448,9 +448,12 @@ describe('long boards', () => {
   it('shows 12 rows and then all, with the focus on the first new one', async () => {
     await open([board(many(15))])
     expect(rows()).toHaveLength(12)
+    // A press with the mouse must not give the focus to a row.
+    expect(document.querySelectorAll('.planner-board-row[tabindex]')).toHaveLength(0)
     button('Show all').focus()
 
     click('Show all')
+    expect([...document.querySelectorAll('.planner-board-row[tabindex]')]).toEqual([rows()[12]])
 
     expect(rows()).toHaveLength(15)
     expect(document.activeElement).toBe(rows()[12])
@@ -486,14 +489,16 @@ describe('long boards', () => {
 })
 
 describe('a refresh', () => {
-  it('keeps the filter, the open rows and the focus, and announces nothing', async () => {
+  it('keeps the filter, the open rows and the focus, and announces nothing new', async () => {
     const first = [row(['08:02'], { headsign: 'gone' }), ...many(15)]
     const { tick, ask } = await open([board(first), board(many(15))])
     const focused = button('Show all')
     fireEvent.click(focused)
-    const kept = rows()[13]
-    act(() => kept.focus())
-    const said = status()
+    const kept = rows()[12]
+    expect(document.activeElement).toBe(kept)
+    // What the first board had to say is over.
+    await wait(5_000)
+    expect(status()).toBe('')
     const changes = vi.fn()
     const observer = new MutationObserver(changes)
     observer.observe(screen.getByRole('status'), { childList: true, characterData: true, subtree: true })
@@ -502,16 +507,17 @@ describe('a refresh', () => {
 
     expect(ask).toHaveBeenCalledTimes(2)
     expect(rows()).toHaveLength(15)
-    expect(rows()[12]).toBe(kept)
+    expect(rows()[11]).toBe(kept)
     expect(document.activeElement).toBe(kept)
-    expect(status()).toBe(said)
+    expect(status()).toBe('')
     expect(changes).not.toHaveBeenCalled()
     observer.disconnect()
   })
 
   it('moves the focus of a row that has left to the title', async () => {
-    const { tick } = await open([board([row(['08:02'], { headsign: 'gone' }), ...many(2)]), board(many(2))])
-    act(() => rows()[0].focus())
+    const { tick } = await open([board([row(['08:02'], { headsign: 'gone' }), ...many(13)]), board(many(11))])
+    click('Show all')
+    expect(document.activeElement).toBe(rows()[12])
 
     await tick(at('08:03:00'))
 
@@ -528,6 +534,33 @@ describe('a refresh', () => {
 })
 
 describe('what is announced', () => {
+  it('is taken away again, so that a departure that has left is nowhere on the page', async () => {
+    const first = board([row(['08:02'], { headsign: 'Pankow' }), row(['08:20'], { headsign: 'Zoo' })])
+    const { tick } = await open([first, new Promise(() => {})])
+    expect(status()).toContain('Pankow')
+    await wait(5_000)
+    expect(status()).toBe('')
+
+    await tick(at('08:03:00'))
+    expect(document.body.textContent).toContain('Zoo')
+    expect(document.body.textContent).not.toContain('Pankow')
+    expect(document.body.textContent).not.toContain('2 minutes')
+  })
+
+  it.each([
+    [board([row(['11:12'])], { within_the_hour: false }), 'The next departure is at 11:12.'],
+    [board([]), 'No departures found.'],
+  ])('is never read twice: the text that is seen waits until it is over', async (answer, text) => {
+    await open([answer])
+    const read = () => screen.getAllByText(text).filter((one) => !one.closest('[aria-hidden="true"]'))
+    expect(screen.getAllByText(text)).toHaveLength(2)
+    expect(read()).toEqual([screen.getByRole('status')])
+
+    await wait(5_000)
+    expect(read()).toHaveLength(1)
+    expect(read()[0].className).toBe('planner-message')
+  })
+
   it.each([
     [board([row(['08:02'], { headsign: 'Pankow' }), row(['08:04'])]), 'U2, Pankow, Platform 4, departs in 2 minutes, scheduled time'],
     [board([row(['11:12'])], { within_the_hour: false }), 'The next departure is at 11:12.'],

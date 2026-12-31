@@ -3670,6 +3670,18 @@ describe('PlanView: the departures of a stop', () => {
     expect(client.planStationJourneys).not.toHaveBeenCalled()
   })
 
+  it('empties "To" also when a reload has joined it to the station of the board', async () => {
+    const { update } = setup()
+    chooseRoute(NOLLENDORF, ZOO)
+    const joined = { ...ALEX, other_station_ids: [ZOO.station_id] }
+    update({ list: { ...stationList(), stations: [joined, NOLLENDORF] } })
+    await openBoard()
+
+    click('Find a journey from here')
+
+    expect([value('From'), value('To')]).toEqual(['Alexanderplatz', ''])
+  })
+
   it('starts with "Now" each time, and leaves the time of the form alone', async () => {
     save([ALEX.station_id])
     const { client } = setup()

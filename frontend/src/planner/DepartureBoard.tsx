@@ -5,7 +5,7 @@ import { useI18n } from '../i18n'
 import { Icon } from '../ui/Icon'
 import { currentRows, departureKey, rowModes } from './boardRows'
 import { DepartureChooser } from './DepartureChooser'
-import type { DepartureChoice } from './departureText'
+import { dayOutOfCoverage, type DepartureChoice } from './departureText'
 import { boardRowText, lineLabel, tripTime } from './journeyText'
 import { LineChip } from './LineChip'
 import './planner.css'
@@ -18,6 +18,8 @@ import type { useStations } from './useStations'
 
 /** More rows than these are only shown when asked for. */
 const FIRST_ROWS = 12
+/** What was announced is taken away after this long: a screen reader would find it when it is no longer true. */
+const ANNOUNCED_MS = 5_000
 
 type Filter = TransitMode | 'all'
 
@@ -26,8 +28,10 @@ const rowKey = ({ route_short_name, route_mode, headsign, stop_id }: BoardRow) =
   JSON.stringify([route_short_name, route_mode, headsign, stop_id])
 
 /** Drawn for the eye, said in one sentence to a screen reader. */
-function Row({ ref, row, stop, now }: {
+function Row({ ref, focusable, row, stop, now }: {
   ref: Ref<HTMLLIElement>
+  /** Only for the row that gets the focus: any other would take it with a press. */
+  focusable: boolean
   row: BoardRow
   /** Where it leaves, when that is not the main stop of the station. */
   stop: string | null
@@ -37,8 +41,7 @@ function Row({ ref, row, stop, now }: {
   const { line, headsign, next, day, later, facts, label } = boardRowText(row, stop, now, t, locale)
 
   return (
-    // It gets the focus when it is the first one that "Show all" adds.
-    <li ref={ref} className="planner-board-row" tabIndex={-1}>
+    <li ref={ref} className="planner-board-row" tabIndex={focusable ? -1 : undefined}>
       <span className="planner-sr-only">{label}</span>
       <span className="planner-board-line" aria-hidden="true">
         <LineChip name={line} mode={row.route_mode} color={row.route_color} />
@@ -92,6 +95,8 @@ export function DepartureBoard({
   const [filter, setFilter] = useState<Filter>('all')
   /** The filters that show all their rows. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<Filter>>(new Set())
+  /** The first row that "Show all" added last. By its key: a refresh may move it. */
+  const [firstAdded, setFirstAdded] = useState<string | null>(null)
 
   const { list, reload } = stations
   const listed = list?.stations ?? null
@@ -101,8 +106,7 @@ export function DepartureBoard({
   const gone = listed !== null && !found
 
   // A reloaded schedule may no longer cover the chosen day.
-  if (departure.kind !== 'now' && coverage
-    && (departure.serviceDate < coverage.min || departure.serviceDate > coverage.max)) setDeparture({ kind: 'now' })
+  if (dayOutOfCoverage(departure, coverage)) setDeparture({ kind: 'now' })
 
   const { board, loading, error, retry } = useDepartureBoard({
     client, station, departure, active: active && !gone, now, reload, scheduleHash: list?.snapshot.schedule_hash,
@@ -138,7 +142,7 @@ export function DepartureBoard({
       ? boardRowText(first, otherStopName(station, first.stop_id, first.stop_name), at, t, locale).label
       : t('nextDepartureAt', { time: tripTime(departure_time, service_date, at, locale) })
   }
-  /** What a wait led to, as it was then: a refresh afterwards is not announced. */
+  /** What a wait led to, while it is announced: a refresh afterwards is not. */
   const [result, setResult] = useState<{ first: BoardRow | undefined; withinTheHour: boolean; at: Date } | null>(null)
   const [waited, setWaited] = useState(loading)
   if (waited !== loading) {
@@ -146,12 +150,18 @@ export function DepartureBoard({
     setResult(loading || error || outrun || !board ? null : { first: rows[0], withinTheHour: board.within_the_hour, at: now })
   }
 
+  useEffect(() => {
+    if (!result) return
+    const timer = setTimeout(() => setResult(null), ANNOUNCED_MS)
+    return () => clearTimeout(timer)
+  }, [result])
+
   /** The person pressed "Try again": the button stays while it runs, and with it the focus. */
   const [retrying, setRetrying] = useState(false)
   if (retrying && !loading) setRetrying(false)
 
   /** Where the focus goes with this render: to the title when it opens, or to a row that was added. */
-  const focusOn = useRef<'title' | number | null>('title')
+  const focusOn = useRef<'title' | 'row' | null>('title')
   // Runs before the element is taken away, while it can still have the focus.
   const keepFocus = useCallback((node: HTMLElement | null) => () => {
     if (node?.contains(document.activeElement)) focusOn.current ??= 'title'
@@ -161,7 +171,7 @@ export function DepartureBoard({
     focusOn.current = null
     // A refresh may be the cause, and it does not scroll.
     if (target === 'title') titleRef.current?.focus({ preventScroll: true })
-    else if (target !== null) (listRef.current?.children[target] as HTMLElement | undefined)?.focus()
+    else if (target === 'row') listRef.current?.querySelector<HTMLElement>('[tabindex]')?.focus()
   })
 
   const name = shownStationName(station, listed)
@@ -231,11 +241,12 @@ export function DepartureBoard({
           )}
 
           {!loading && board && (board.rows.length === 0 || (rows.length > 0 && !board.within_the_hour)) && (
-            <p className="planner-message">{summary(rows[0], false, now)}</p>
+            // Not read a second time while it is announced above.
+            <p className="planner-message" aria-hidden={result !== null || undefined}>{summary(rows[0], false, now)}</p>
           )}
 
           {modes.length > 1 && (
-            <div className="planner-board-modes">
+            <div className="planner-board-modes" role="group" aria-labelledby={titleId}>
               {(['all', ...modes] as const).map((mode) => (
                 <button
                   key={mode}
@@ -256,6 +267,7 @@ export function DepartureBoard({
                 <Row
                   key={rowKey(row)}
                   ref={keepFocus}
+                  focusable={rowKey(row) === firstAdded}
                   row={row}
                   stop={otherStopName(station, row.stop_id, row.stop_name)}
                   now={now}
@@ -269,7 +281,8 @@ export function DepartureBoard({
               type="button"
               className="planner-choice planner-board-all"
               onClick={() => {
-                focusOn.current = shown.length
+                focusOn.current = 'row'
+                setFirstAdded(rowKey(chosen[shown.length]))
                 setUnfolded(new Set(unfolded).add(filter))
               }}
             >

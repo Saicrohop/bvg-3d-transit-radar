@@ -10,6 +10,12 @@ export type DepartureChoice =
   /** Arrive by. */
   | { kind: 'arrive'; serviceDate: string; time: string }
 
+/** The chosen day is not one of the schedule, or no longer after it was loaded again. */
+export function dayOutOfCoverage(departure: DepartureChoice, coverage: { min: string; max: string } | null): boolean {
+  return departure.kind !== 'now' && coverage !== null
+    && (departure.serviceDate < coverage.min || departure.serviceDate > coverage.max)
+}
+
 /** Names days (YYYY-MM-DD) as they are shown. For many days at once: the format is made only once. */
 export function dayNamer(today: string, locale: Locale, t: Translator): (date: string) => string {
   const format = new Intl.DateTimeFormat(dateLocale(locale), {

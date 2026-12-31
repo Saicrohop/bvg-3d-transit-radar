@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { createTranslator, type Locale } from '../i18n/core'
-import { searchText, type DepartureChoice } from './departureText'
+import { dayOutOfCoverage, searchText, type DepartureChoice } from './departureText'
 import { NO_OPTIONS, type SearchOptions } from './useJourneySearch'
 
 // 2026-12-28 21:42 in Berlin.
@@ -11,6 +11,22 @@ const BOTH: SearchOptions = { fewerChanges: true, withoutBus: true }
 
 const text = (departure: DepartureChoice, options = NO_OPTIONS, locale: Locale = 'en') =>
   searchText({ departure, options }, NOW, locale, createTranslator(locale))
+
+describe('dayOutOfCoverage', () => {
+  const coverage = { min: '2026-10-15', max: '2026-12-12' }
+  it.each([
+    ['2026-10-14', true], ['2026-10-15', false], ['2026-12-12', false], ['2026-12-13', true],
+  ])('says it of %s: %s', (serviceDate, expected) => {
+    for (const kind of ['at', 'arrive'] as const) {
+      expect(dayOutOfCoverage({ kind, serviceDate, time: '08:00' }, coverage)).toBe(expected)
+      expect(dayOutOfCoverage({ kind, serviceDate, time: '08:00' }, null)).toBe(false)
+    }
+  })
+
+  it('says nothing of "now"', () => {
+    expect(dayOutOfCoverage({ kind: 'now' }, coverage)).toBe(false)
+  })
+})
 
 describe('searchText', () => {
   it('says when, and nothing of options that are off', () => {

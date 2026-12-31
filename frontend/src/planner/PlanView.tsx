@@ -33,6 +33,7 @@ import { dateLocale, useI18n, type Locale } from '../i18n'
 import { Icon } from '../ui/Icon'
 import { DepartureBoard } from './DepartureBoard'
 import { DepartureStart } from './DepartureStart'
+import { dayOutOfCoverage } from './departureText'
 import { JourneyActions } from './JourneyActions'
 import { JourneyDetail } from './JourneyDetail'
 import {
@@ -48,7 +49,7 @@ import './planner.css'
 import { SearchForm } from './SearchForm'
 import { SearchLine } from './SearchLine'
 import { SearchOutcome } from './SearchOutcome'
-import { currentStationIds } from './searchStations'
+import { currentStationIds, findStation } from './searchStations'
 import { tripStep } from './tripStep'
 import { TripView } from './TripView'
 import type { Station } from './types'
@@ -307,19 +308,18 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
   /** From the board back to the form, which only lacks where to go; its time and options are its own. */
   const searchFrom = (station: Station) => {
     setStarFailures(0)
+    const { destination } = query
+    // A list that was loaded again may have joined it to this station.
+    const isSame = destination && (findStation(listed, destination.station_id) ?? destination).station_id === station.station_id
     flushSync(() => {
-      onChange({
-        origin: station,
-        ...(query.destination?.station_id === station.station_id && { destination: undefined }),
-      })
+      onChange({ origin: station, ...(isSame && { destination: undefined }) })
       setScreen('home')
     })
     formRef.current?.querySelectorAll('input')[1]?.focus()
   }
 
   // A reloaded schedule may no longer cover the chosen day.
-  const chosenDay = query.departure.kind === 'now' ? null : query.departure.serviceDate
-  const dayDropped = chosenDay !== null && coverage !== null && (chosenDay < coverage.min || chosenDay > coverage.max)
+  const dayDropped = dayOutOfCoverage(query.departure, coverage)
   useEffect(() => {
     if (!dayDropped) return
     invalidate()

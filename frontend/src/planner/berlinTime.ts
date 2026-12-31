@@ -63,14 +63,30 @@ export function gtfsTimeToEpochMs(serviceDate: string, gtfsTime: string): number
 
 /**
  * The reverse, as the planner reads a time: the Berlin date of the instant and the GTFS time of
- * that date, to the minute. The nights the clock changes it is not the time on the clock. An
- * instant before the service day of its date begins gives its start.
+ * that date. The nights the clock changes it is not the time on the clock: in October the first
+ * hour of the date is before its service day begins, so it is 24:xx of the day before.
  */
 export function epochMsToGtfsTime(epochMs: number): { serviceDate: string; time: string } {
-  const { serviceDate } = berlinNow(new Date(epochMs))
-  const sinceStart = epochMs - gtfsTimeToEpochMs(serviceDate, '00:00:00')
-  const minutes = Math.max(0, Math.floor(sinceStart / 60_000))
-  return { serviceDate, time: `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}:00` }
+  const date = berlinNow(new Date(epochMs)).serviceDate
+  const serviceDate = epochMs < gtfsTimeToEpochMs(date, '00:00:00') ? addDays(date, -1) : date
+  const seconds = Math.floor((epochMs - gtfsTimeToEpochMs(serviceDate, '00:00:00')) / 1000)
+  const [hours, minutes] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60]
+  return { serviceDate, time: `${pad(hours)}:${pad(minutes)}:${pad(seconds % 60)}` }
+}
+
+/**
+ * The instant of a time (HH:MM) on the clock in Berlin. Of a time that comes twice it is the
+ * first; a time that is left out in spring gives the next one there is.
+ */
+export function clockToEpochMs(date: string, time: string): number {
+  const hour = 3_600_000
+  const asUtc = Date.parse(`${date}T${time}:00Z`)
+  const inSummer = asUtc - 2 * hour
+  if (berlinOffsetMs(inSummer) === 2 * hour) return inSummer
+  const inWinter = asUtc - hour
+  if (berlinOffsetMs(inWinter) === hour) return inWinter
+  // The hour that is left out begins and ends on the full hour.
+  return Math.floor(inWinter / hour) * hour
 }
 
 export type Countdown =

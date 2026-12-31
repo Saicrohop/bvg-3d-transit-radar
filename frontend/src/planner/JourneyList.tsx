@@ -4,7 +4,9 @@ import { countText, useI18n } from '../i18n'
 import { JourneyCard } from './JourneyCard'
 import {
   boardingStopName,
+  hasDeparted,
   journeyKey,
+  listedJourneys,
   mainJourneys,
   otherWays,
   sameJourney,
@@ -12,11 +14,16 @@ import {
   type JourneyItem,
 } from './journeyFormat'
 import './planner.css'
-import type { JourneySearchResponse, Station, TransferSuggestion } from './types'
-import type { LaterState } from './useJourneySearch'
+import type { JourneySearchResponse, TransferSuggestion } from './types'
+import type { MoreState, SearchResult } from './useJourneySearch'
 
-/** The button for later journeys, and what it led to. */
-function LaterJourneys({ count, state, onLoad }: { count: number; state: LaterState; onLoad(): void }) {
+/** The button for later journeys, or when arriving for earlier ones, and what it led to. */
+function MoreJourneys({ earlier, count, state, onLoad }: {
+  earlier: boolean
+  count: number
+  state: MoreState
+  onLoad(): void
+}) {
   const { t, locale } = useI18n()
   /** How many there were when the button was last pressed. */
   const [before, setBefore] = useState<number | null>(null)
@@ -33,7 +40,7 @@ function LaterJourneys({ count, state, onLoad }: { count: number; state: LaterSt
 
   const added = before === null ? 0 : count - before
   const message = state === 'loading' ? t('searching')
-    : state === 'none' ? t('noLater')
+    : state === 'none' ? t(earlier ? 'noEarlier' : 'noLater')
       : added > 0 ? countText(t, locale, 'tripsFound', added) : ''
 
   return (
@@ -51,7 +58,7 @@ function LaterJourneys({ count, state, onLoad }: { count: number; state: LaterSt
             onLoad()
           }}
         >
-          {t('later')}
+          {t(earlier ? 'earlier' : 'later')}
         </button>
       )}
       {state === 'failed' && (
@@ -70,28 +77,26 @@ function LaterJourneys({ count, state, onLoad }: { count: number; state: LaterSt
   )
 }
 
-export function JourneyList({ response, alternatives = null, later, origin, now, searchedServiceDate, searchedDepartureAfter, selected, onSelect, children }: {
-  response: JourneySearchResponse
+export function JourneyList({ result, alternatives = null, more, now, selected, onSelect, onAllowBus, children }: {
+  result: SearchResult
   /** The same search with its other ways, which come later. */
   alternatives?: JourneySearchResponse | null
-  /** What the button for later journeys added, and how to ask for more; without it there is none. */
-  later?: { items: JourneyItem[]; state: LaterState; load(): void }
-  /** The station that was searched from. */
-  origin: Station
+  /** What the button for more journeys added, and how to ask for more; without it there is none. */
+  more?: { items: JourneyItem[]; state: MoreState; load(): void }
   now: Date
-  /** The service date that was searched for (YYYY-MM-DD). */
-  searchedServiceDate: string
-  /** The departure_after that was searched for ("HH:MM:SS"). */
-  searchedDepartureAfter: string
   selected: JourneyItem | null
   onSelect(item: JourneyItem): void
+  /** Searches again with buses. */
+  onAllowBus(): void
   /** What the card of the selected journey shows below its head. */
   children?: ReactNode
 }) {
   const { t } = useI18n()
+  const { response, origin, query, serviceDate: searchedServiceDate, time } = result
+  const arriving = query.departure.kind === 'arrive'
   const hasDirect = response.direct_journeys.length > 0
-  const added = later?.items ?? []
-  const main = [...mainJourneys(response, searchedServiceDate), ...added]
+  const added = more?.items ?? []
+  const main = [...mainJourneys(response, searchedServiceDate, arriving), ...added]
   // Later pages may add the other kind than the first search found.
   const mixed = new Set(main.map((item) => item.kind)).size > 1
   const title = mixed ? 'mixedJourneys' : hasDirect ? 'directJourneys' : 'noDirectButTransfer'
@@ -127,18 +132,27 @@ export function JourneyList({ response, alternatives = null, later, origin, now,
       <div className="planner-results">
         {/* No live region of its own: SearchOutcome announces how many were found. */}
         <p className="planner-message">
-          {t('noJourneys', { time: searchedDepartureAfter.slice(0, 5) })}
+          {query.options.withoutBus
+            ? t('noneWithoutBus')
+            : t(arriving ? 'noJourneysBy' : 'noJourneys', { time })}
         </p>
+        {query.options.withoutBus && (
+          <button type="button" className="planner-choice" onClick={onAllowBus}>{t('allowBus')}</button>
+        )}
       </div>
     )
   }
 
+  const allLeft = arriving
+    && listedJourneys(response, alternatives, searchedServiceDate, added).every((item) => hasDeparted(item, now))
+
   return (
     <div className="planner-results">
       <p className="planner-message">{t('scheduledTimes')}</p>
+      {allLeft && <p className="planner-message">{t('allLeft')}</p>}
       <h2 className="planner-heading">{t(title)}</h2>
       {cards(main)}
-      {later && <LaterJourneys count={added.length} state={later.state} onLoad={later.load} />}
+      {more && <MoreJourneys earlier={arriving} count={added.length} state={more.state} onLoad={more.load} />}
       {/* Without a multi-leg suggestion nothing is said: a null suggestion only covers 4 hours. */}
       {suggestion && (
         <>

@@ -75,9 +75,15 @@ export const en = {
   noDirectButTransfer: 'No direct journey. With a transfer (not a complete list):',
   later: 'Later',
   noLater: 'No later journeys found.',
+  earlier: 'Earlier',
+  noEarlier: 'No earlier journeys found.',
   mixedJourneys: 'Journeys. Those with a change are not a complete list:',
   noJourneys:
     'No direct journey after {time}, and no transfer suggestion arriving within 4 hours. This does not mean there is no route or that a service is cancelled.',
+  noJourneysBy: 'No journey arrives by {time}.',
+  allLeft: 'The journeys that arrive in time have already left, by the timetable.',
+  noneWithoutBus: 'No journey without buses.',
+  allowBus: 'Allow buses',
 
   // Journey detail
   platform: 'Platform {platform}',
@@ -91,6 +97,7 @@ export const en = {
   otherWays: 'Other ways, by other lines',
   ifMissedLater:
     'If you miss it: {lines} at {departure}, arrives {arrival} ({minutes} min later)',
+  lastInTime: 'After this one, no other arrives by {time} according to the timetable.',
   scheduledGap: 'scheduled gap {minutes} min',
   durationMinutes: '{minutes} min',
   direct: 'direct',

@@ -1,7 +1,13 @@
 import { dateLocale, type Locale, type Translator } from '../i18n'
 import { addDays, berlinNow } from './berlinTime'
 
-export type DepartureChoice = { kind: 'now' } | { kind: 'at'; serviceDate: string; time: string }
+/** The day and time are those on the clock in Berlin. */
+export type DepartureChoice =
+  | { kind: 'now' }
+  /** Leave at. */
+  | { kind: 'at'; serviceDate: string; time: string }
+  /** Arrive by. */
+  | { kind: 'arrive'; serviceDate: string; time: string }
 
 /** Names days (YYYY-MM-DD) as they are shown. For many days at once: the format is made only once. */
 export function dayNamer(today: string, locale: Locale, t: Translator): (date: string) => string {

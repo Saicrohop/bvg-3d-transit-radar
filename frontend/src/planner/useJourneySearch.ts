@@ -1,32 +1,46 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { MessageKey } from '../i18n'
-import { berlinNow } from './berlinTime'
+import { berlinNow, clockToEpochMs, epochMsToGtfsTime } from './berlinTime'
 import type { DepartureChoice } from './departureText'
 import {
+  arrivalBeforeLast,
+  arrivalOfLast,
   departureAfterLast,
+  departureOfLast,
   firstJourney,
+  listedJourneys,
   mainJourneys,
-  otherWays,
   sameJourney,
-  transferSuggestions,
   type JourneyItem,
 } from './journeyFormat'
 import { PlannerApiError, type PlannerClient } from './plannerClient'
 import type { JourneySearchResponse, Station, StationJourneySearchRequest } from './types'
 import type { useStations } from './useStations'
 
-export type SearchQuery = { origin?: Station; destination?: Station; departure: DepartureChoice }
+/** What the person asks for besides the stations and the time. */
+export type SearchOptions = { fewerChanges: boolean; withoutBus: boolean }
+export const NO_OPTIONS: SearchOptions = { fewerChanges: false, withoutBus: false }
+
+export type SearchQuery = {
+  origin?: Station
+  destination?: Station
+  departure: DepartureChoice
+  options: SearchOptions
+}
 export type SearchResult = {
   response: JourneySearchResponse
   origin: Station
   destination: Station
+  /** What it answers. */
+  query: SearchQuery
+  /** The day and time on the clock that were asked for; for "now", those of the moment of asking. */
   serviceDate: string
-  departureAfter: string
+  time: string
 }
 export type SearchError = { key: MessageKey; withCoverageDate: boolean; retryable: boolean }
-/** The search for later journeys; `none` once there are no more to find. */
-export type LaterState = 'idle' | 'loading' | 'none' | 'failed'
+/** The search for later journeys or, when arriving, earlier ones; `none` once there are no more to find. */
+export type MoreState = 'idle' | 'loading' | 'none' | 'failed'
 export type PlanClient = Pick<PlannerClient, 'planStationJourneys' | 'planAlternatives'>
 
 const DIRECT_LIMIT = 5
@@ -53,18 +67,43 @@ function searchError(error: unknown): SearchError {
   }
 }
 
-/** What a search sends; "Now" is resolved in Europe/Berlin at the moment of asking. */
-export function searchRequest(
-  origin: Station, destination: Station, departure: DepartureChoice,
+/** A time of a service day, which the nights the clock changes is not the one on the clock. */
+type ServiceTime = { serviceDate: string } & ({ departureAfter: string } | { arrivalBy: string })
+
+function requestAt(
+  origin: Station, destination: Station, when: ServiceTime, options: SearchOptions,
 ): StationJourneySearchRequest {
-  const { serviceDate, time } = departure.kind === 'now' ? berlinNow(new Date()) : departure
   return {
     origin_station_id: origin.station_id,
     destination_station_id: destination.station_id,
-    service_date: serviceDate,
-    departure_after: `${time}:00`,
+    service_date: when.serviceDate,
+    ...('arrivalBy' in when ? { arrival_by: when.arrivalBy } : { departure_after: when.departureAfter }),
     direct_limit: DIRECT_LIMIT,
+    ...(options.fewerChanges && { fewer_changes: true }),
+    ...(options.withoutBus && { without_bus: true }),
   }
+}
+
+/** What a search sends; "Now" is the minute of `now`, by default the moment of asking. */
+export function searchRequest(
+  origin: Station, destination: Station, departure: DepartureChoice, options: SearchOptions, now = new Date(),
+): StationJourneySearchRequest {
+  const instant = departure.kind === 'now'
+    ? Math.floor(now.getTime() / 60_000) * 60_000
+    : clockToEpochMs(departure.serviceDate, departure.time)
+  const { serviceDate, time } = epochMsToGtfsTime(instant)
+  const when = departure.kind === 'arrive' ? { serviceDate, arrivalBy: time } : { serviceDate, departureAfter: time }
+  return requestAt(origin, destination, when, options)
+}
+
+/**
+ * What to ask for to go on from the main group: the second only when the first brings nothing new.
+ * The planner chooses the number of changes of a page from its quickest journey, so where that
+ * matters a page starts with the last one listed; from the next minute on it may allow more.
+ */
+function pagesAfter(main: JourneyItem[], { departure, options }: SearchQuery): ServiceTime[] {
+  if (departure.kind === 'arrive') return [arrivalOfLast(main), arrivalBeforeLast(main)]
+  return options.fewerChanges ? [departureOfLast(main), departureAfterLast(main)] : [departureAfterLast(main)]
 }
 
 /** The journey search and what it shows. The form that asks for it belongs to the caller. */
@@ -81,11 +120,11 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
   slow: boolean
   result: SearchResult | null
   alternatives: JourneySearchResponse | null
-  /** Journeys added after the main group, and the answers with their alternatives. */
-  later: JourneyItem[]
-  laterAlternatives: JourneySearchResponse[]
-  laterState: LaterState
-  loadLater(): void
+  /** Journeys added to the main group, later or, when arriving, earlier; and the answers with their alternatives. */
+  more: JourneyItem[]
+  moreAlternatives: JourneySearchResponse[]
+  moreState: MoreState
+  loadMore(): void
   error: SearchError | null
   /** Grows by one each time a search ends with a result or an error. */
   settled: number
@@ -98,9 +137,9 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
   const [result, setResult] = useState<SearchResult | null>(null)
   /** The result again with its alternatives, which take longer to find. */
   const [alternatives, setAlternatives] = useState<JourneySearchResponse | null>(null)
-  const [later, setLater] = useState<JourneyItem[]>([])
-  const [laterAlternatives, setLaterAlternatives] = useState<JourneySearchResponse[]>([])
-  const [laterState, setLaterState] = useState<LaterState>('idle')
+  const [more, setMore] = useState<JourneyItem[]>([])
+  const [moreAlternatives, setMoreAlternatives] = useState<JourneySearchResponse[]>([])
+  const [moreState, setMoreState] = useState<MoreState>('idle')
   const [error, setError] = useState<SearchError | null>(null)
   const [settled, setSettled] = useState(0)
   const [selected, setSelected] = useState<JourneyItem | null>(null)
@@ -127,9 +166,9 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
     cancel()
     setResult(null)
     setAlternatives(null)
-    setLater([])
-    setLaterAlternatives([])
-    setLaterState('idle')
+    setMore([])
+    setMoreAlternatives([])
+    setMoreState('idle')
     setError(null)
     setSelected(null)
   }, [cancel])
@@ -172,40 +211,37 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
     }
   }
 
-  /** A page of the same search from after the last departure; it only adds to the main group. */
-  const loadLater = async () => {
-    if (!result || !request.current || laterState === 'loading' || laterState === 'none') return
-    const { response: found, origin, destination } = result
+  /** The next page of the same search; it only adds to the main group. */
+  const loadMore = async () => {
+    if (!result || !request.current || moreState === 'loading' || moreState === 'none') return
+    const { response: found, origin, destination, query, serviceDate } = result
     // The search's own signal: whatever ends the search ends its pages too.
     const { signal } = request.current
     const sequence = requestSeq.current
-    const main = [...mainJourneys(found, result.serviceDate), ...later]
-    const next = departureAfterLast(main)
-    const body: StationJourneySearchRequest = {
-      origin_station_id: origin.station_id,
-      destination_station_id: destination.station_id,
-      service_date: next.serviceDate,
-      departure_after: next.departureAfter,
-      direct_limit: DIRECT_LIMIT,
-    }
-    setLaterState('loading')
+    const latestFirst = query.departure.kind === 'arrive'
+    const main = [...mainJourneys(found, serviceDate, latestFirst), ...more]
+    const listed = listedJourneys(found, alternatives, serviceDate, more)
+    setMoreState('loading')
     try {
-      const response = await client.planStationJourneys(body, signal)
-      if (requestSeq.current !== sequence) return
-      const suggested = [...transferSuggestions(found).slice(0, 1), ...otherWays(alternatives)]
-      const shown = [...main, ...suggested.map((suggestion) => ({ kind: 'transfer' as const, suggestion }))]
-      const added = mainJourneys(response, result.serviceDate)
-        .filter((item) => !shown.some((one) => sameJourney(one, item)))
-      setLater([...later, ...added])
-      setLaterState(added.length > 0 ? 'idle' : 'none')
-      if (added.length > 0) {
-        void loadAlternatives(body, signal, sequence, (answer) => setLaterAlternatives((all) => [...all, answer]))
+      for (const when of pagesAfter(main, query)) {
+        const body = requestAt(origin, destination, when, query.options)
+        const response = await client.planStationJourneys(body, signal)
+        if (requestSeq.current !== sequence) return
+        const added = mainJourneys(response, serviceDate, latestFirst)
+          .filter((item) => !listed.some((one) => sameJourney(one, item)))
+        if (added.length > 0) {
+          setMore([...more, ...added])
+          setMoreState('idle')
+          void loadAlternatives(body, signal, sequence, (answer) => setMoreAlternatives((all) => [...all, answer]))
+        }
+        reloadIfOtherSchedule(response)
+        if (added.length > 0) return
       }
-      reloadIfOtherSchedule(response)
+      setMoreState('none')
     } catch (caught) {
       if (requestSeq.current !== sequence) return
-      // Past the last day of the schedule there is nothing later.
-      setLaterState(errorCode(caught) === 'service_date_out_of_coverage' ? 'none' : 'failed')
+      // Outside of the days of the schedule there is nothing more.
+      setMoreState(errorCode(caught) === 'service_date_out_of_coverage' ? 'none' : 'failed')
       if (errorCode(caught) === 'stop_not_found') reload()
     }
   }
@@ -213,9 +249,10 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
   /** Takes what to search for, so that it does not depend on state that has not changed yet. */
   const search = async (query: SearchQuery) => {
     if (!searchable(query)) return
-    const { origin, destination, departure } = query
-    const body = searchRequest(origin, destination, departure)
-    const { service_date: serviceDate, departure_after: departureAfter } = body
+    const { origin, destination, departure, options } = query
+    const asked = new Date()
+    const body = searchRequest(origin, destination, departure, options, asked)
+    const { serviceDate, time } = departure.kind === 'now' ? berlinNow(asked) : departure
     invalidate()
     const sequence = requestSeq.current
     const controller = new AbortController()
@@ -224,9 +261,9 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
     try {
       const response = await client.planStationJourneys(body, controller.signal)
       if (requestSeq.current !== sequence) return
-      setResult({ response, origin, destination, serviceDate, departureAfter })
+      setResult({ response, origin, destination, query, serviceDate, time })
       // Its stops, its map and the way to save it are then in sight without another click.
-      const first = firstJourney(response, serviceDate)
+      const first = firstJourney(response, serviceDate, departure.kind === 'arrive')
       setSelected(first)
       if (first) void loadAlternatives(body, controller.signal, sequence, setAlternatives)
       reloadIfOtherSchedule(response)
@@ -253,10 +290,10 @@ export function useJourneySearch(client: PlanClient, stations: ReturnType<typeof
     slow,
     result,
     alternatives,
-    later,
-    laterAlternatives,
-    laterState,
-    loadLater: () => void loadLater(),
+    more,
+    moreAlternatives,
+    moreState,
+    loadMore: () => void loadMore(),
     error,
     settled,
     selected,

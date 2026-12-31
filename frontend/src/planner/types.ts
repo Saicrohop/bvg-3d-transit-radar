@@ -41,13 +41,15 @@ export interface PathStop {
   departure_time: string
 }
 
-export interface StationJourneySearchRequest {
+/** The time is that of the service day. An older service refuses the options, so they are only sent when used. */
+export type StationJourneySearchRequest = {
   origin_station_id: string
   destination_station_id: string
   service_date: string
-  departure_after: string
   direct_limit: number
-}
+  fewer_changes?: true
+  without_bus?: true
+} & ({ departure_after: string } | { arrival_by: string })
 
 /** How to go on from a platform whose trip has just left. */
 export interface AfterMissedConnection {

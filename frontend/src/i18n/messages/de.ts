@@ -76,9 +76,15 @@ export const de: Record<MessageKey, string> = {
   noDirectButTransfer: 'Keine direkte Verbindung. Mit Umstieg (keine vollständige Liste):',
   later: 'Später',
   noLater: 'Keine späteren Fahrten gefunden.',
+  earlier: 'Früher',
+  noEarlier: 'Keine früheren Fahrten gefunden.',
   mixedJourneys: 'Fahrten. Die mit Umstieg sind keine vollständige Liste:',
   noJourneys:
     'Keine direkte Verbindung nach {time} und kein Vorschlag mit Umstieg, der innerhalb von 4 Stunden ankommt. Das bedeutet weder, dass es keine Verbindung gibt, noch, dass eine Fahrt ausfällt.',
+  noJourneysBy: 'Keine Fahrt kommt bis {time} an.',
+  allLeft: 'Die Fahrten, die rechtzeitig ankommen, sind laut Fahrplan schon weg.',
+  noneWithoutBus: 'Keine Fahrt ohne Bus.',
+  allowBus: 'Bus erlauben',
 
   // Journey detail
   platform: 'Gleis {platform}',
@@ -92,6 +98,7 @@ export const de: Record<MessageKey, string> = {
   otherWays: 'Andere Wege mit anderen Linien',
   ifMissedLater:
     'Falls du diese Verbindung verpasst: {lines} um {departure}, Ankunft {arrival} ({minutes} min später)',
+  lastInTime: 'Danach kommt laut Fahrplan keine andere bis {time} an.',
   scheduledGap: 'geplante Wartezeit {minutes} min',
   durationMinutes: '{minutes} min',
   direct: 'direkt',

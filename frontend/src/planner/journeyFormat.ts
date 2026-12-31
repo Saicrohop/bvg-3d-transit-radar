@@ -50,8 +50,12 @@ export function displayedMinutes(from: string, to: string, fallback: number): nu
   return minutes >= 0 ? minutes : fallback
 }
 
-function absoluteDeparture(j: ScheduledJourney): number {
+function absoluteDeparture(j: JourneyTimes): number {
   return gtfsTimeToEpochMs(j.service_date, j.departure_time)
+}
+
+function absoluteArrival(j: JourneyTimes): number {
+  return gtfsTimeToEpochMs(j.service_date, j.arrival_time)
 }
 
 /** Before 06:00 a list may mix the previous service date's night trips with today's. */
@@ -90,10 +94,18 @@ export function withMissedConnections(item: JourneyItem, alternatives: JourneySe
   return suggestion ? { ...item, suggestion } : item
 }
 
-/** The main group of the results: the direct journeys, or without any, those with a transfer. */
-export function mainJourneys(response: JourneySearchResponse, searchedServiceDate: string): JourneyItem[] {
+/**
+ * The main group of the results: the direct journeys, or without any, those with a transfer, which
+ * the planner gives in order. `latestFirst` is for a search by arrival.
+ */
+export function mainJourneys(
+  response: JourneySearchResponse, searchedServiceDate: string, latestFirst = false,
+): JourneyItem[] {
   if (response.direct_journeys.length > 0) {
-    return sortDirect(response.direct_journeys).map((journey) => ({ kind: 'direct', journey, searchedServiceDate }))
+    const direct = latestFirst
+      ? [...response.direct_journeys].sort((a, b) => absoluteDeparture(b) - absoluteDeparture(a))
+      : sortDirect(response.direct_journeys)
+    return direct.map((journey) => ({ kind: 'direct', journey, searchedServiceDate }))
   }
   return transferSuggestions(response).map((suggestion) => ({ kind: 'transfer', suggestion, searchedServiceDate }))
 }
@@ -103,9 +115,26 @@ export function suggestionBesideDirect(response: JourneySearchResponse): Transfe
   return response.direct_journeys.length > 0 ? transferSuggestions(response).at(0) : undefined
 }
 
+/** All that is listed of a search, in no order: with its other ways, and with `more` added later. */
+export function listedJourneys(
+  response: JourneySearchResponse, alternatives: JourneySearchResponse | null, searchedServiceDate: string,
+  more: JourneyItem[] = [],
+): JourneyItem[] {
+  const beside = suggestionBesideDirect(response)
+  return [
+    ...mainJourneys(response, searchedServiceDate),
+    ...more,
+    ...[...(beside ? [beside] : []), ...otherWays(alternatives)].map((suggestion) => (
+      { kind: 'transfer' as const, suggestion, searchedServiceDate }
+    )),
+  ]
+}
+
 /** The first card of the results; null without a journey. */
-export function firstJourney(response: JourneySearchResponse, searchedServiceDate: string): JourneyItem | null {
-  return mainJourneys(response, searchedServiceDate)[0] ?? null
+export function firstJourney(
+  response: JourneySearchResponse, searchedServiceDate: string, latestFirst = false,
+): JourneyItem | null {
+  return mainJourneys(response, searchedServiceDate, latestFirst)[0] ?? null
 }
 
 /** The stop to board at, when it is not the main one of the station searched from. */
@@ -120,10 +149,7 @@ export function boardingStopName(origin: Station, item: JourneyItem): string | n
 export function upcomingJourney(
   response: JourneySearchResponse, searchedServiceDate: string, now: Date,
 ): JourneyItem | null {
-  return mainJourneys(response, searchedServiceDate).find((item) => {
-    const { service_date, departure_time } = timesOf(item)
-    return departureCountdown(now, service_date, departure_time).kind !== 'departed'
-  }) ?? null
+  return mainJourneys(response, searchedServiceDate).find((item) => !hasDeparted(item, now)) ?? null
 }
 
 type JourneyTimes = { service_date: string; departure_time: string; arrival_time: string }
@@ -133,13 +159,51 @@ export function timesOf(item: JourneyItem): JourneyTimes {
   return item.kind === 'direct' ? item.journey : item.suggestion
 }
 
+/** Whether it has left by `now`, by the timetable. */
+export function hasDeparted(item: JourneyItem, now: Date): boolean {
+  const { service_date, departure_time } = timesOf(item)
+  return departureCountdown(now, service_date, departure_time).kind === 'departed'
+}
+
+/** Whether none of `all` leaves after it. */
+export function isLatest(item: JourneyItem, all: JourneyItem[]): boolean {
+  return all.every((one) => absoluteDeparture(timesOf(one)) <= absoluteDeparture(timesOf(item)))
+}
+
+const MINUTE_MS = 60_000
+const startOfMinute = (epochMs: number) => Math.floor(epochMs / MINUTE_MS) * MINUTE_MS
+
+function departureAt(epochMs: number): { serviceDate: string; departureAfter: string } {
+  const { serviceDate, time } = epochMsToGtfsTime(epochMs)
+  return { serviceDate, departureAfter: time }
+}
+
+function arrivalAt(epochMs: number): { serviceDate: string; arrivalBy: string } {
+  const { serviceDate, time } = epochMsToGtfsTime(epochMs)
+  return { serviceDate, arrivalBy: time }
+}
+
+const latestDeparture = (items: JourneyItem[]) => Math.max(...items.map((item) => absoluteDeparture(timesOf(item))))
+const earliestArrival = (items: JourneyItem[]) => Math.min(...items.map((item) => absoluteArrival(timesOf(item))))
+
+/** What to ask for to find these again and what follows them: the latest departure itself. */
+export function departureOfLast(items: JourneyItem[]): { serviceDate: string; departureAfter: string } {
+  return departureAt(latestDeparture(items))
+}
+
 /** What to ask for to find journeys after these: the minute after the latest departure. */
 export function departureAfterLast(items: JourneyItem[]): { serviceDate: string; departureAfter: string } {
-  const last = Math.max(...items.map((item) => (
-    gtfsTimeToEpochMs(timesOf(item).service_date, timesOf(item).departure_time)
-  )))
-  const { serviceDate, time } = epochMsToGtfsTime(last + 60_000)
-  return { serviceDate, departureAfter: time }
+  return departureAt(startOfMinute(latestDeparture(items)) + MINUTE_MS)
+}
+
+/** When arriving, to find these again and what comes before them: the earliest arrival itself. */
+export function arrivalOfLast(items: JourneyItem[]): { serviceDate: string; arrivalBy: string } {
+  return arrivalAt(earliestArrival(items))
+}
+
+/** When arriving, to find journeys before these: up to the last second before the earliest arrival's minute. */
+export function arrivalBeforeLast(items: JourneyItem[]): { serviceDate: string; arrivalBy: string } {
+  return arrivalAt(startOfMinute(earliestArrival(items)) - 1000)
 }
 
 /**
@@ -157,11 +221,11 @@ export function nextJourney(
     )),
     ...more,
   ]
-  const departure = (one: JourneyItem) => gtfsTimeToEpochMs(timesOf(one).service_date, timesOf(one).departure_time)
-  const arrival = (one: JourneyItem) => gtfsTimeToEpochMs(timesOf(one).service_date, timesOf(one).arrival_time)
+  const departure = (one: JourneyItem) => absoluteDeparture(timesOf(one))
+  const arrival = (one: JourneyItem) => absoluteArrival(timesOf(one))
   const [next] = found
     .filter((one) => departure(one) > departure(item))
-    .filter((one) => departureCountdown(now, timesOf(one).service_date, timesOf(one).departure_time).kind !== 'departed')
+    .filter((one) => !hasDeparted(one, now))
     .sort((a, b) => arrival(a) - arrival(b) || departure(a) - departure(b))
   return next ?? null
 }

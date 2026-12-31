@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, berlinNow, departureCountdown, gtfsTimeToEpochMs } from './berlinTime'
+import { addDays, berlinNow, clockToEpochMs, departureCountdown, gtfsTimeToEpochMs } from './berlinTime'
 
 describe('test environment', () => {
   it('runs with a non-Berlin local timezone', () => {
@@ -49,6 +49,24 @@ describe('gtfsTimeToEpochMs', () => {
     // 2026-10-25: noon Berlin = 11:00Z (CET); minus 12 h = 23:00Z on the 24th.
     expect(gtfsTimeToEpochMs('2026-10-25', '00:00:00')).toBe(Date.parse('2026-10-24T23:00:00Z'))
     expect(gtfsTimeToEpochMs('2026-10-25', '12:00:00')).toBe(Date.parse('2026-10-25T11:00:00Z'))
+  })
+})
+
+describe('clockToEpochMs', () => {
+  it.each([
+    ['2026-12-10', '08:00', '2026-12-10T07:00:00Z'],
+    ['2026-07-10', '00:30', '2026-07-09T22:30:00Z'],
+    // 02:00 to 03:00 is left out: the next time there is.
+    ['2027-03-28', '01:59', '2027-03-28T00:59:00Z'],
+    ['2027-03-28', '02:00', '2027-03-28T01:00:00Z'],
+    ['2027-03-28', '02:30', '2027-03-28T01:00:00Z'],
+    ['2027-03-28', '03:00', '2027-03-28T01:00:00Z'],
+    // 02:00 to 03:00 comes twice: the first one.
+    ['2026-10-25', '00:30', '2026-10-24T22:30:00Z'],
+    ['2026-10-25', '02:30', '2026-10-25T00:30:00Z'],
+    ['2026-10-25', '03:00', '2026-10-25T02:00:00Z'],
+  ])('gives the instant of %s %s on the clock in Berlin', (date, time, instant) => {
+    expect(new Date(clockToEpochMs(date, time))).toEqual(new Date(instant))
   })
 })
 

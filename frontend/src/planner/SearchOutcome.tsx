@@ -8,7 +8,7 @@ import './planner.css'
 import type { useJourneySearch } from './useJourneySearch'
 
 /** What a search leads to, from the return hint down; brought into view as one block. */
-export function SearchOutcome({ ref, returning, journeys, busy, idle, coverageEnd, now, onSelect, onCancel, onRetry, children }: {
+export function SearchOutcome({ ref, returning, journeys, busy, idle, coverageEnd, now, onSelect, onCancel, onRetry, onAllowBus, children }: {
   ref: Ref<HTMLDivElement>
   /** A new object each time the way back is to be chosen; null otherwise. */
   returning: object | null
@@ -23,13 +23,14 @@ export function SearchOutcome({ ref, returning, journeys, busy, idle, coverageEn
   onSelect(item: JourneyItem): void
   onCancel(): void
   onRetry(): void
+  onAllowBus(): void
   /** What the open card shows. */
   children: ReactNode
 }) {
   const { t, locale } = useI18n()
-  const { slow, error, result, alternatives, later, laterState, loadLater, selected } = journeys
+  const { slow, error, result, alternatives, more, moreState, loadMore, selected } = journeys
 
-  // Of the search alone: what comes later, or a card that opens, must not announce it again.
+  // Of the search alone: what is added to it, or a card that opens, must not announce it again.
   const found = result && (
     mainJourneys(result.response, result.serviceDate).length + (suggestionBesideDirect(result.response) ? 1 : 0)
   )
@@ -61,15 +62,13 @@ export function SearchOutcome({ ref, returning, journeys, busy, idle, coverageEn
 
       {result && (
         <JourneyList
-          response={result.response}
+          result={result}
           alternatives={alternatives}
-          later={{ items: later, state: laterState, load: loadLater }}
-          origin={result.origin}
+          more={{ items: more, state: moreState, load: loadMore }}
           now={now}
-          searchedServiceDate={result.serviceDate}
-          searchedDepartureAfter={result.departureAfter}
           selected={selected}
           onSelect={onSelect}
+          onAllowBus={onAllowBus}
         >
           {children}
         </JourneyList>

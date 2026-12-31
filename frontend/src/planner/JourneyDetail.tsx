@@ -9,10 +9,12 @@ import { StopTimeline } from './StopTimeline'
 import type { JourneySearchResponse } from './types'
 
 /** What an open card shows: the start, the stops, what to take if it is missed, and the other actions. */
-export function JourneyDetail({ item, next = null, alternatives = [], onStart, startRef, actions }: {
+export function JourneyDetail({ item, next = null, lastInTime = null, alternatives = [], onStart, startRef, actions }: {
   item: JourneyItem
   /** What to take if `item` is missed, when the search found something. */
   next?: JourneyItem | null
+  /** The time to arrive by, when nothing that leaves after `item` does. */
+  lastInTime?: string | null
   /** The searches with what to take after a missed connection, which come later. */
   alternatives?: JourneySearchResponse[]
   /** Absent when the journey can no longer be followed. */
@@ -31,7 +33,8 @@ export function JourneyDetail({ item, next = null, alternatives = [], onStart, s
         </button>
       )}
       <StopTimeline item={withMissedConnections(item, alternatives)} />
-      {next && <p className="planner-missed">{missedText(item, next, t)}</p>}
+      {next ? <p className="planner-missed">{missedText(item, next, t)}</p>
+        : lastInTime && <p className="planner-missed">{t('lastInTime', { time: lastInTime })}</p>}
       {actions}
     </>
   )

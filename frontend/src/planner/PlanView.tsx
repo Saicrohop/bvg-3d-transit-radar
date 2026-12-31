@@ -33,7 +33,14 @@ import { dateLocale, useI18n, type Locale } from '../i18n'
 import { Icon } from '../ui/Icon'
 import { JourneyActions } from './JourneyActions'
 import { JourneyDetail } from './JourneyDetail'
-import { boardingStopName, nextJourney, withMissedConnections, type JourneyItem } from './journeyFormat'
+import {
+  boardingStopName,
+  isLatest,
+  listedJourneys,
+  nextJourney,
+  withMissedConnections,
+  type JourneyItem,
+} from './journeyFormat'
 import { JourneyMapPane } from './JourneyMapPane'
 import './planner.css'
 import { SearchForm } from './SearchForm'
@@ -43,7 +50,7 @@ import { currentStationIds } from './searchStations'
 import { tripStep } from './tripStep'
 import { TripView } from './TripView'
 import type { Station } from './types'
-import { useJourneySearch, type PlanClient, type SearchQuery } from './useJourneySearch'
+import { NO_OPTIONS, useJourneySearch, type PlanClient, type SearchQuery } from './useJourneySearch'
 import { useNow } from './useNow'
 import { useReveal } from './useReveal'
 import { useSoon } from './useSoon'
@@ -97,7 +104,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
   )
   const [starFailures, setStarFailures] = useState(0)
   const [screen, setScreen] = useState<'home' | 'results'>('home')
-  const [query, setQuery] = useState<SearchQuery>({ departure: { kind: 'now' } })
+  const [query, setQuery] = useState<SearchQuery>({ departure: { kind: 'now' }, options: NO_OPTIONS })
   /** On the results the form is one line until the person opens it. */
   const [editing, setEditing] = useState(false)
   const [returning, setReturning] = useState<ReturnTrip | null>(null)
@@ -116,13 +123,14 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
 
   const journeys = useJourneySearch(client, stations, now)
   const { coverage, todayOutOfCoverage, searchable, searching, result, alternatives, settled, selected } = journeys
-  const { later, laterAlternatives } = journeys
+  const { more, moreAlternatives } = journeys
   const { outcomeRef, reveal, forget } = useReveal({ active, searching, settled })
   const { soon: searchSoon, drop: dropSearch, waiting } = useSoon(journeys.search, TIME_CHANGE_MS)
   const upcoming = useNextDepartures({
     client,
     journeys: favorites.journeys,
     stations: listed,
+    options: query.options,
     scheduleHash: list?.snapshot.schedule_hash,
     reload,
     // Only where they are shown, and never beside a search of the person.
@@ -245,6 +253,16 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     focusOutcome()
   }
 
+  /** From the result that says that there is nothing without buses. */
+  const allowBus = () => {
+    const next = { ...query, options: { ...query.options, withoutBus: false } }
+    // Also when no search can start, the old result no longer matches the form.
+    invalidate()
+    setQuery(next)
+    searchAndReveal(next, outcomeRef.current, isOneColumn())
+    focusOutcome()
+  }
+
   const onChange = (change: Partial<SearchQuery>) => {
     invalidate()
     // Another time is still the way back; another station is not.
@@ -271,7 +289,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
   }
 
   // A reloaded schedule may no longer cover the chosen day.
-  const chosenDay = query.departure.kind === 'at' ? query.departure.serviceDate : null
+  const chosenDay = query.departure.kind === 'now' ? null : query.departure.serviceDate
   const dayDropped = chosenDay !== null && coverage !== null && (chosenDay < coverage.min || chosenDay > coverage.max)
   useEffect(() => {
     if (!dayDropped) return
@@ -295,9 +313,9 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     if (!saved) setStarFailures((failures) => failures + 1)
   }
 
-  /** Searches a saved journey again, leaving now. */
+  /** Searches a saved journey again, leaving now, with the options in use. */
   const openFavorite = (origin: Station, destination: Station) => {
-    const way: SearchQuery = { origin, destination, departure: { kind: 'now' } }
+    const way: SearchQuery = { ...query, origin, destination, departure: { kind: 'now' } }
     const pressed = document.activeElement
     // Also when no search can start, the old one and its results no longer match the form.
     invalidate()
@@ -342,6 +360,7 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
     if (withReturn && result) {
       const time = returnTimeOf(journey.time)
       const way: SearchQuery = {
+        ...query,
         origin: query.destination,
         destination: query.origin,
         departure: {
@@ -360,7 +379,12 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
   }
 
   /** The answers that say what to take after a missed connection. */
-  const missedConnections = alternatives ? [alternatives, ...laterAlternatives] : laterAlternatives
+  const missedConnections = alternatives ? [alternatives, ...moreAlternatives] : moreAlternatives
+  // An option leaves journeys out, so with one there may be another in time.
+  const { fewerChanges, withoutBus } = result?.query.options ?? NO_OPTIONS
+  const lastInTime = selected && result?.query.departure.kind === 'arrive' && !fewerChanges && !withoutBus
+    && isLatest(selected, listedJourneys(result.response, alternatives, result.serviceDate, more))
+    ? result.time : null
   const snapshot = result?.response.snapshot ?? list?.snapshot
   const downloadedAt = snapshot ? new Date(snapshot.downloaded_at) : null
   const scheduleDate =
@@ -457,11 +481,13 @@ export function PlanView({ client, stations, active, onTripChange, ref }: {
                 }}
                 onCancel={cancelSearch}
                 onRetry={retry}
+                onAllowBus={allowBus}
               >
                 {selected && result && (
                   <JourneyDetail
                     item={selected}
-                    next={nextJourney(alternatives ?? result.response, selected, now, later)}
+                    next={nextJourney(alternatives ?? result.response, selected, now, more)}
+                    lastInTime={lastInTime}
                     alternatives={missedConnections}
                     onStart={tripStep(selected, now).kind === 'end' ? undefined : () => startTrip(selected)}
                     startRef={startRef}

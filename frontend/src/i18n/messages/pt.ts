@@ -76,9 +76,15 @@ export const pt: Record<MessageKey, string> = {
   noDirectButTransfer: 'Sem viagem direta. Com troca (não é uma lista completa):',
   later: 'Mais tarde',
   noLater: 'Nenhuma viagem mais tarde encontrada.',
+  earlier: 'Mais cedo',
+  noEarlier: 'Nenhuma viagem mais cedo encontrada.',
   mixedJourneys: 'Viagens. As com troca não são uma lista completa:',
   noJourneys:
     'Nenhuma viagem direta após {time} e nenhuma sugestão com troca que chegue em até 4 horas. Isso não significa que não exista rota nem que haja cancelamento.',
+  noJourneysBy: 'Nenhuma viagem chega até {time}.',
+  allLeft: 'As viagens que chegam a tempo já partiram, pelo horário programado.',
+  noneWithoutBus: 'Nenhuma viagem sem ônibus.',
+  allowBus: 'Permitir ônibus',
 
   // Journey detail
   platform: 'Plataforma {platform}',
@@ -92,6 +98,7 @@ export const pt: Record<MessageKey, string> = {
   otherWays: 'Outros caminhos, por outras linhas',
   ifMissedLater:
     'Se você perder esta viagem: {lines}, saída {departure}, chegada {arrival} ({minutes} min depois)',
+  lastInTime: 'Depois desta, nenhuma outra chega até {time} pelo horário programado.',
   scheduledGap: 'espera programada de {minutes} min',
   durationMinutes: '{minutes} min',
   direct: 'direto',

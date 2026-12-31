@@ -45,6 +45,18 @@ describe('JourneyDetail', () => {
     expect(screen.getByText(text)).toBeTruthy()
   })
 
+  it.each([
+    ['en', 'After this one, no other arrives by 09:00 according to the timetable.'],
+    ['de', 'Danach kommt laut Fahrplan keine andere bis 09:00 an.'],
+    ['pt', 'Depois desta, nenhuma outra chega até 09:00 pelo horário programado.'],
+  ] as const)('says that it is the last one in time, where the next one would be (%s)', (locale, text) => {
+    const { container } = render(
+      <I18nProvider locale={locale}><JourneyDetail item={first} lastInTime="09:00" /></I18nProvider>,
+    )
+
+    expect(container.querySelector('.planner-missed')?.textContent).toBe(text)
+  })
+
   it('has no start for a journey that cannot be followed', () => {
     render(<I18nProvider locale="en"><JourneyDetail item={first} /></I18nProvider>)
     expect(screen.queryByRole('button', { name: 'Start journey' })).toBeNull()

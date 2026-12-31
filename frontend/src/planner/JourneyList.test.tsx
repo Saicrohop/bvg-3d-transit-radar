@@ -8,6 +8,7 @@ import type { JourneyItem } from './journeyFormat'
 import { JourneyList } from './JourneyList'
 import { u2S25Item } from './testFixtures'
 import type { JourneySearchResponse, ScheduledJourney, Station, TransferSuggestion } from './types'
+import { NO_OPTIONS, type MoreState, type SearchQuery } from './useJourneySearch'
 
 // 2026-12-11 21:45 Berlin (UTC+1)
 const NOW = new Date('2026-12-11T20:45:00Z')
@@ -76,27 +77,31 @@ const response = (over: Partial<JourneySearchResponse> = {}): JourneySearchRespo
 })
 
 function renderList(r: JourneySearchResponse, {
-  locale = 'en' as Locale, now = NOW, departureAfter = '21:45:00', alternatives = null as JourneySearchResponse | null, selected = null as JourneyItem | null,
+  locale = 'en' as Locale, now = NOW, time = '21:45', kind = 'at' as 'at' | 'arrive', options = NO_OPTIONS,
+  more = undefined as { items: JourneyItem[]; state: MoreState; load(): void } | undefined, alternatives = null as JourneySearchResponse | null, selected = null as JourneyItem | null,
   origin = { station_id: 'a', name: 'A', child_stop_ids: [], lines: [] } as Station, detail = null as ReactNode,
 } = {}) {
   const onSelect = vi.fn()
+  const onAllowBus = vi.fn()
+  const destination: Station = { station_id: 'b', name: 'B', child_stop_ids: [], lines: [] }
+  const serviceDate = '2026-12-11'
+  const query: SearchQuery = { origin, destination, departure: { kind, serviceDate, time }, options }
   const view = (chosen: JourneyItem | null) => (
     <I18nProvider locale={locale}>
       <JourneyList
-        response={r}
+        result={{ response: r, origin, destination, query, serviceDate, time }}
         alternatives={alternatives}
-        origin={origin}
+        more={more}
         now={now}
-        searchedServiceDate="2026-12-11"
-        searchedDepartureAfter={departureAfter}
         selected={chosen}
         onSelect={onSelect}
+        onAllowBus={onAllowBus}
       >
         {detail}
       </JourneyList>
     </I18nProvider>
   )
-  return { onSelect, view, ...render(view(selected)) }
+  return { onSelect, onAllowBus, view, ...render(view(selected)) }
 }
 
 const cards = () => screen.queryAllByRole('button')
@@ -392,7 +397,7 @@ describe('JourneyList', () => {
   })
 
   it('names the searched time when there is nothing, without claiming there is no route', () => {
-    renderList(response({ direct_journeys: [] }), { departureAfter: '18:30:00' })
+    renderList(response({ direct_journeys: [] }), { time: '18:30' })
 
     expect(screen.getByText(
       'No direct journey after 18:30, and no transfer suggestion arriving within 4 hours. '
@@ -413,7 +418,7 @@ describe('JourneyList', () => {
           }),
         ],
       }),
-      { now: new Date('2026-12-10T23:30:00Z'), departureAfter: '00:30:00' },
+      { now: new Date('2026-12-10T23:30:00Z'), time: '00:30' },
     )
 
     expect(labels()[0]).toContain('U2, 00:40 – 01:00,')
@@ -442,5 +447,132 @@ describe('JourneyList', () => {
     renderList(response({ direct_journeys: [journey({ route_mode: mode })] }), { locale })
 
     expect(cards()[0].textContent?.endsWith(`, ${word}`)).toBe(true)
+  })
+})
+
+describe('JourneyList when arriving', () => {
+  const early = journey({ trip_id: 'early', departure_time: '21:20:00', arrival_time: '21:36:00' })
+  const late = journey({ trip_id: 'late', departure_time: '21:48:00', arrival_time: '22:04:00' })
+  const ALL_LEFT = 'The journeys that arrive in time have already left, by the timetable.'
+  const loaded = (state: MoreState, items: JourneyItem[] = []) => ({ items, state, load: vi.fn() })
+
+  it('has the latest departure first, and then what was added', () => {
+    const added = journey({ trip_id: 'added', departure_time: '21:10:00', arrival_time: '21:26:00' })
+    renderList(response({ direct_journeys: [early, late] }), {
+      kind: 'arrive', more: loaded('idle', [{ kind: 'direct', journey: added, searchedServiceDate: '2026-12-11' }]),
+    })
+
+    expect(labels().slice(0, 3).map((label) => label!.match(/\d\d:\d\d/)![0])).toEqual(['21:48', '21:20', '21:10'])
+  })
+
+  it('marks what leaves on the day before', () => {
+    renderList(response({
+      direct_journeys: [journey({ service_date: '2026-12-10', departure_time: '23:50:00', arrival_time: '24:06:00' })],
+    }), { kind: 'arrive', time: '00:30' })
+
+    expect(cards()[0].textContent).toContain('23:50 -1 – 00:06')
+  })
+
+  it.each([
+    ['en', 'Earlier', 'No earlier journeys found.'],
+    ['de', 'Früher', 'Keine früheren Fahrten gefunden.'],
+    ['pt', 'Mais cedo', 'Nenhuma viagem mais cedo encontrada.'],
+  ] as const)('asks for earlier ones and says when there are none (%s)', (locale, name, none) => {
+    const more = loaded('idle')
+    renderList(response(), { kind: 'arrive', locale, more })
+    fireEvent.click(screen.getByRole('button', { name }))
+    expect(more.load).toHaveBeenCalledOnce()
+    cleanup()
+
+    renderList(response(), { kind: 'arrive', locale, more: loaded('none') })
+    expect(screen.queryByRole('button', { name })).toBeNull()
+    expect(screen.getByText(none).getAttribute('role')).toBe('status')
+  })
+
+  it('counts the earlier ones for screen readers', () => {
+    const items = [early, late].map((one): JourneyItem => ({ kind: 'direct', journey: one }))
+    const { rerender, onSelect } = renderList(response(), { kind: 'arrive', more: loaded('idle') })
+    fireEvent.click(screen.getByRole('button', { name: 'Earlier' }))
+    const query: SearchQuery = {
+      departure: { kind: 'arrive', serviceDate: '2026-12-11', time: '22:30' }, options: NO_OPTIONS,
+    }
+    const place: Station = { station_id: 'a', name: 'A', child_stop_ids: [], lines: [] }
+    rerender(
+      <I18nProvider locale="en">
+        <JourneyList
+          result={{ response: response(), origin: place, destination: place, query, serviceDate: '2026-12-11', time: '22:30' }}
+          more={loaded('idle', items)} now={NOW} selected={null} onSelect={onSelect} onAllowBus={() => {}}
+        />
+      </I18nProvider>,
+    )
+
+    expect(screen.getByRole('status').textContent).toBe('2 trips found')
+  })
+
+  it.each([
+    ['en', 'No journey arrives by 09:00.'],
+    ['de', 'Keine Fahrt kommt bis 09:00 an.'],
+    ['pt', 'Nenhuma viagem chega até 09:00.'],
+  ] as const)('says that none arrives in time (%s)', (locale, text) => {
+    renderList(response({ direct_journeys: [] }), {
+      kind: 'arrive', time: '09:00', locale, options: { fewerChanges: true, withoutBus: false }, more: loaded('idle'),
+    })
+
+    expect(screen.getByText(text)).toBeTruthy()
+    expect(cards()).toHaveLength(0)
+  })
+
+  it.each([
+    ['en', ALL_LEFT],
+    ['de', 'Die Fahrten, die rechtzeitig ankommen, sind laut Fahrplan schon weg.'],
+    ['pt', 'As viagens que chegam a tempo já partiram, pelo horário programado.'],
+  ] as const)('says above the list when all have left (%s)', (locale, text) => {
+    // 21:49 in Berlin: the minute of the last departure is over.
+    renderList(response({ direct_journeys: [early, late] }), {
+      kind: 'arrive', locale, now: new Date('2026-12-11T20:49:00Z'),
+    })
+
+    const notice = screen.getByText(text)
+    expect(notice.compareDocumentPosition(cards()[0])).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(cards().every((card) => card.classList.contains('planner-card-departed'))).toBe(true)
+    expect(cards()[0].textContent).not.toMatch(/-\d+ min/)
+  })
+
+  it.each([
+    ['one is still to leave', { direct_journeys: [early, late] }],
+    ['only the suggestion is', {
+      direct_journeys: [early], transfer_suggestion: { ...suggestion(['U2', 'U6']), departure_time: '21:50:00' },
+    }],
+  ])('does not say so while %s', (_, found) => {
+    renderList(response(found), { kind: 'arrive' })
+    expect(screen.queryByText(ALL_LEFT)).toBeNull()
+  })
+
+  it('does not say so of a search by departure', () => {
+    renderList(response({ direct_journeys: [early] }))
+    expect(screen.queryByText(ALL_LEFT)).toBeNull()
+  })
+})
+
+describe('JourneyList without buses', () => {
+  const options = { fewerChanges: false, withoutBus: true }
+
+  it.each([
+    ['en', 'at', 'No journey without buses.', 'Allow buses'],
+    ['en', 'arrive', 'No journey without buses.', 'Allow buses'],
+    ['de', 'at', 'Keine Fahrt ohne Bus.', 'Bus erlauben'],
+    ['pt', 'arrive', 'Nenhuma viagem sem ônibus.', 'Permitir ônibus'],
+  ] as const)('names the option as the reason and offers to turn it off (%s, %s)', (locale, kind, text, name) => {
+    const { container, onAllowBus } = renderList(response({ direct_journeys: [] }), { locale, kind, options })
+
+    expect(container.querySelector('.planner-message')?.textContent).toBe(text)
+    expect(container.querySelectorAll('.planner-message')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name }))
+    expect(onAllowBus).toHaveBeenCalledOnce()
+  })
+
+  it('offers nothing of that beside journeys', () => {
+    renderList(response(), { options })
+    expect(screen.queryByRole('button', { name: 'Allow buses' })).toBeNull()
   })
 })

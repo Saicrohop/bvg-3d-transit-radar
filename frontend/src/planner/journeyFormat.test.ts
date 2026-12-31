@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  arrivalBeforeLast,
+  arrivalOfLast,
   departureAfterLast,
+  departureOfLast,
+  firstJourney,
   formatGtfsTime,
+  isLatest,
   mainJourneys,
   nextJourney,
   sameJourney,
@@ -128,6 +133,47 @@ describe('mainJourneys', () => {
       { kind: 'transfer', suggestion: twoLegSuggestionFixture, searchedServiceDate: '2026-11-02' },
     ])
   })
+
+  it('gives the latest departure first when arriving, and keeps the order of the planner among equals', () => {
+    // Leaves with the first one of the fixture and arrives after it, as the planner orders them.
+    const twin = { ...journey, trip_id: 'twin', arrival_time: '08:25:00' }
+    const night = { ...journey, trip_id: 'night', service_date: '2026-11-02', departure_time: '31:30:00' }
+    const found = { ...directJourneyFixture, direct_journeys: [early, journey, twin, night] }
+    const trips = mainJourneys(found, '2026-11-03', true)
+      .map((item) => item.kind === 'direct' && item.journey.trip_id)
+
+    expect(trips).toEqual([journey.trip_id, 'twin', 'night', 'early'])
+    expect(firstJourney(found, '2026-11-03', true)).toMatchObject({ journey })
+    expect(firstJourney(found, '2026-11-03')).toMatchObject({ journey: early })
+  })
+
+  it('leaves journeys with a change in the order of the planner when arriving', () => {
+    const before = { ...twoLegSuggestionFixture, departure_time: '07:50:00' }
+    const found = {
+      ...directJourneyFixture, direct_journeys: [],
+      transfer_suggestion: twoLegSuggestionFixture, later_transfer_suggestions: [before],
+    }
+
+    expect(mainJourneys(found, '2026-11-03', true)).toMatchObject([
+      { suggestion: twoLegSuggestionFixture }, { suggestion: before },
+    ])
+  })
+})
+
+describe('isLatest', () => {
+  const leaving = (service_date: string, departure_time: string): JourneyItem =>
+    ({ kind: 'direct', journey: { ...directJourneyFixture.direct_journeys[0], service_date, departure_time } })
+
+  it('holds for the last departure of all, by the instant', () => {
+    const night = leaving('2026-11-02', '24:40:00')
+    const morning = leaving('2026-11-03', '00:30:00')
+    const change: JourneyItem = { kind: 'transfer', suggestion: rides('08:02:00') }
+
+    expect(isLatest(night, [morning, night])).toBe(true)
+    expect(isLatest(morning, [morning, night])).toBe(false)
+    expect(isLatest(night, [morning, night, change])).toBe(false)
+    expect(isLatest(change, [morning, night, change])).toBe(true)
+  })
 })
 
 describe('sameJourney', () => {
@@ -175,7 +221,8 @@ describe('departureAfterLast', () => {
     ['2027-03-28', '01:00:00', '2027-03-28', '01:01:00'],
     ['2027-03-27', '26:30:00', '2027-03-28', '03:31:00'],
     // Before the service day of the date begins, an hour after its midnight.
-    ['2026-10-24', '24:30:00', '2026-10-25', '00:00:00'],
+    ['2026-10-24', '24:30:00', '2026-10-24', '24:31:00'],
+    ['2026-10-24', '24:59:00', '2026-10-25', '00:00:00'],
   ])('is the minute after %s %s, as GTFS time', (date, time, serviceDate, departure) => {
     expect(departureAfterLast([leaving(date, time)])).toEqual({ serviceDate, departureAfter: departure })
   })
@@ -184,6 +231,43 @@ describe('departureAfterLast', () => {
     const items = [leaving('2026-11-03', '08:30:00'), leaving('2026-11-03', '08:10:00')]
 
     expect(departureAfterLast(items).departureAfter).toBe('08:31:00')
+  })
+})
+
+describe('departureOfLast', () => {
+  it('is the latest departure itself, to the second', () => {
+    const leaving = (departure_time: string): JourneyItem =>
+      ({ kind: 'direct', journey: { ...directJourneyFixture.direct_journeys[0], departure_time } })
+
+    expect(departureOfLast([leaving('08:30:42'), leaving('08:10:00')]))
+      .toEqual({ serviceDate: '2026-11-03', departureAfter: '08:30:42' })
+  })
+})
+
+describe('arrivalOfLast and arrivalBeforeLast', () => {
+  const arriving = (service_date: string, arrival_time: string): JourneyItem =>
+    ({ kind: 'direct', journey: { ...directJourneyFixture.direct_journeys[0], service_date, arrival_time } })
+
+  it.each([
+    ['2026-11-03', '20:12:00', ['2026-11-03', '20:12:00'], ['2026-11-03', '20:11:59']],
+    // The seconds are not shown, but without them the listed journey itself would be left out.
+    ['2026-11-03', '20:12:30', ['2026-11-03', '20:12:30'], ['2026-11-03', '20:11:59']],
+    ['2026-12-29', '24:00:00', ['2026-12-30', '00:00:00'], ['2026-12-29', '23:59:59']],
+    ['2026-10-24', '25:10:00', ['2026-10-25', '00:10:00'], ['2026-10-25', '00:09:59']],
+    // Before the service day of the date begins, an hour after its midnight.
+    ['2026-10-24', '24:30:00', ['2026-10-24', '24:30:00'], ['2026-10-24', '24:29:59']],
+    ['2027-03-27', '26:30:00', ['2027-03-28', '03:30:00'], ['2027-03-28', '03:29:59']],
+  ])('are %s %s itself and all before its minute, as GTFS time', (date, time, itself, before) => {
+    const items = [arriving(date, time)]
+
+    expect(arrivalOfLast(items)).toEqual({ serviceDate: itself[0], arrivalBy: itself[1] })
+    expect(arrivalBeforeLast(items)).toEqual({ serviceDate: before[0], arrivalBy: before[1] })
+  })
+
+  it('count from the earliest arrival, not from the last one listed', () => {
+    const items = [arriving('2026-11-03', '08:18:00'), arriving('2026-11-03', '08:28:00')]
+
+    expect(arrivalOfLast(items).arrivalBy).toBe('08:18:00')
   })
 })
 

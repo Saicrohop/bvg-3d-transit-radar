@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
+import { berlinNow } from '../planner/berlinTime'
 import { upcomingJourney, type JourneyItem } from '../planner/journeyFormat'
 import { PlannerApiError, type PlannerClient } from '../planner/plannerClient'
 import { findStation } from '../planner/searchStations'
 import type { JourneySearchResponse, Station } from '../planner/types'
-import { searchRequest } from '../planner/useJourneySearch'
+import { searchRequest, type SearchOptions } from '../planner/useJourneySearch'
 import { usePageVisibility } from '../ui/usePageVisibility'
 import type { FavoriteJourney } from './favorites'
 
@@ -22,23 +23,26 @@ const BUSY_AFTER_RETURN_MS = 30_000
 
 type Wanted = { id: number; key: string; origin: Station; destination: Station }
 type Answer = {
-  /** The stations it was asked for. */
+  /** The stations and options it was asked for. */
   key: string
   /** Null after a failure. */
   response: JourneySearchResponse | null
+  /** The day on the clock when it was asked for. */
   serviceDate: string
   askedAt: number
   /** It had nothing to show when it arrived. */
   empty: boolean
 }
 
-function wantedOf(journeys: FavoriteJourney[], stations: Station[] | null): Wanted[] {
+function wantedOf(journeys: FavoriteJourney[], stations: Station[] | null, options: SearchOptions): Wanted[] {
+  const { fewerChanges, withoutBus } = options
   return journeys.slice(0, LIMIT).flatMap((journey) => {
     const origin = findStation(stations, journey.origin.stationId)
     const destination = findStation(stations, journey.destination.stationId)
     // Two saved stations may since have been joined into one.
     if (!origin || !destination || origin === destination) return []
-    return [{ id: journey.id, key: `${origin.station_id}>${destination.station_id}`, origin, destination }]
+    const key = [origin.station_id, destination.station_id, fewerChanges, withoutBus].join('>')
+    return [{ id: journey.id, key, origin, destination }]
   })
 }
 
@@ -46,10 +50,12 @@ function wantedOf(journeys: FavoriteJourney[], stations: Station[] | null): Want
  * The next departure of the first saved journeys, by journey id. They are asked for one at a
  * time while `enabled` and the page is visible; what is known is also returned otherwise.
  */
-export function useNextDepartures({ client, journeys, stations, scheduleHash, reload, enabled, now }: {
+export function useNextDepartures({ client, journeys, stations, options, scheduleHash, reload, enabled, now }: {
   client: Pick<PlannerClient, 'planStationJourneys'>
   journeys: FavoriteJourney[]
   stations: Station[] | null
+  /** As for the person's own searches. */
+  options: SearchOptions
   /** The schedule of the station list, and how to load the list anew. */
   scheduleHash: string | undefined
   reload(): void
@@ -68,7 +74,7 @@ export function useNextDepartures({ client, journeys, stations, scheduleHash, re
   /** The other schedules for which the list was already asked for again. */
   const reloadedFor = useRef(new Set<string>())
 
-  const wanted = wantedOf(journeys, stations)
+  const wanted = wantedOf(journeys, stations, options)
   const upcoming = new Map<number, JourneyItem>()
   for (const { id, key } of wanted) {
     const answer = answers.get(id)
@@ -92,8 +98,8 @@ export function useNextDepartures({ client, journeys, stations, scheduleHash, re
     // Not sent yet when React, in development, takes the effects down right after mounting.
     await Promise.resolve()
     if (signal.aborted) return
-    const body = searchRequest(origin, destination, { kind: 'now' })
     const askedAt = Date.now()
+    const body = searchRequest(origin, destination, { kind: 'now' }, options, new Date(askedAt))
     const soonAfterReturn = askedAt - returnedAt.current < BUSY_AFTER_RETURN_MS
     const timer = setTimeout(() => {
       if (soonAfterReturn) pausedUntil.current = Date.now() + PAUSE_MS
@@ -118,7 +124,7 @@ export function useNextDepartures({ client, journeys, stations, scheduleHash, re
       reloadedFor.current.add(answered)
       reload()
     }
-    const serviceDate = body.service_date
+    const { serviceDate } = berlinNow(new Date(askedAt))
     const empty = !response || !upcomingJourney(response, serviceDate, new Date())
     setAnswers((all) => new Map(all).set(id, { key, response, serviceDate, askedAt, empty }))
   }

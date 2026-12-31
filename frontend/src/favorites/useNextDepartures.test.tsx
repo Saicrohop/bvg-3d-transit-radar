@@ -7,6 +7,7 @@ import { timesOf } from '../planner/journeyFormat'
 import { PlannerApiError, type PlannerClient } from '../planner/plannerClient'
 import { directJourneyFixture } from '../planner/testFixtures'
 import type { JourneySearchResponse, Station } from '../planner/types'
+import { NO_OPTIONS } from '../planner/useJourneySearch'
 import type { FavoriteJourney } from './favorites'
 import { useNextDepartures } from './useNextDepartures'
 
@@ -46,7 +47,7 @@ const settle = () => wait(0)
 
 async function setup(changes: Partial<Props> = {}, plan = vi.fn<Plan>().mockResolvedValue(answer('08:06:00', '08:16:00')), strict = false) {
   let props: Props = {
-    client: { planStationJourneys: plan }, journeys: FIVE, stations: STATIONS, enabled: true, now: NOW,
+    client: { planStationJourneys: plan }, journeys: FIVE, stations: STATIONS, options: NO_OPTIONS, enabled: true, now: NOW,
     scheduleHash: directJourneyFixture.snapshot.schedule_hash, reload: () => {}, ...changes,
   }
   const hook = renderHook((next: Props) => useNextDepartures(next), {
@@ -276,7 +277,7 @@ describe('useNextDepartures', () => {
     await tick(at('08:17:00'))
 
     expect(plan).toHaveBeenCalledTimes(2)
-    expect(plan.mock.calls[1][0].departure_after).toBe('08:17:00')
+    expect(plan.mock.calls[1][0]).toMatchObject({ departure_after: '08:17:00' })
     expect(shown()).toEqual([[1, '08:26:00']])
   })
 
@@ -325,6 +326,61 @@ describe('useNextDepartures', () => {
     expect(destinations(plan)).toEqual(['de:b', 'de:f'])
     // The old answer is for other stations.
     expect(shown()).toEqual([])
+  })
+
+  it('asks again with the options when they change, and keeps nothing found without them', async () => {
+    const { plan, update, shown } = await setup({ journeys: [FIVE[0]] })
+    expect(shown()).toEqual([[1, '08:06:00']])
+    const pending: ((response: JourneySearchResponse) => void)[] = []
+    plan.mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
+
+    await update({ options: { fewerChanges: false, withoutBus: true } })
+    expect(plan.mock.lastCall![0]).toEqual({
+      origin_station_id: 'de:a', destination_station_id: 'de:b',
+      service_date: '2026-11-03', departure_after: '08:00:00', direct_limit: 5, without_bus: true,
+    })
+    expect(shown()).toEqual([])
+
+    // Once more while that one is running: its answer is for the other options.
+    await update({ options: { fewerChanges: true, withoutBus: false } })
+    expect(plan.mock.calls[1][1]?.aborted).toBe(true)
+    expect(plan.mock.lastCall![0]).toMatchObject({ fewer_changes: true })
+    expect(plan.mock.lastCall![0]).not.toHaveProperty('without_bus')
+    await act(async () => pending[0](answer('08:09:00')))
+    expect(shown()).toEqual([])
+    await act(async () => pending[1](answer('08:12:00')))
+
+    expect(shown()).toEqual([[1, '08:12:00']])
+    expect(plan).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not ask again for the same options in another object', async () => {
+    const { plan, update } = await setup({ journeys: [FIVE[0]] })
+
+    await update({ options: { ...NO_OPTIONS } })
+
+    expect(plan).toHaveBeenCalledOnce()
+  })
+
+  it('marks days from the day on the clock, also when another service day was sent', async () => {
+    // 00:10 on the night with 25 hours, which belongs to the service day before.
+    const now = new Date('2026-10-24T22:10:00Z')
+    vi.setSystemTime(now)
+    const plan = vi.fn<Plan>().mockResolvedValue({
+      ...directJourneyFixture,
+      direct_journeys: [{
+        ...directJourneyFixture.direct_journeys[0],
+        service_date: '2026-10-24', departure_time: '24:20:00', arrival_time: '24:36:00',
+      }],
+    })
+    const { result } = renderHook(() => useNextDepartures({
+      client: { planStationJourneys: plan }, journeys: [FIVE[0]], stations: STATIONS, options: NO_OPTIONS,
+      scheduleHash: directJourneyFixture.snapshot.schedule_hash, reload: () => {}, enabled: true, now,
+    }))
+    await settle()
+
+    expect(plan.mock.calls[0][0]).toMatchObject({ service_date: '2026-10-24', departure_after: '24:10:00' })
+    expect(result.current.get(1)).toMatchObject({ searchedServiceDate: '2026-10-25' })
   })
 
   it('aborts and drops a deleted journey', async () => {

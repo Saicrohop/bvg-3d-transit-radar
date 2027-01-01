@@ -70,6 +70,7 @@ async def _run_update(
     max_feed_age_seconds: int,
     max_future_skew_seconds: int,
     sample_limit: int,
+    realtime_gate: bool,
 ) -> StaticGtfsUpdateResult:
     timeout = aiohttp.ClientTimeout(total=300)
     async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -86,6 +87,7 @@ async def _run_update(
             max_feed_age_seconds=max_feed_age_seconds,
             max_future_skew_seconds=max_future_skew_seconds,
             sample_limit=sample_limit,
+            realtime_gate=realtime_gate,
         )
 
 
@@ -152,6 +154,14 @@ def cli_main(
         ),
     )
     parser.add_argument("--sample-limit", type=int, default=5)
+    parser.add_argument(
+        "--skip-realtime-gate",
+        action="store_true",
+        help=(
+            "Do not request the GTFS-RT feed. Install after the offline staging "
+            "checks only and record compatibility as not_checked."
+        ),
+    )
     parser.add_argument("--keep-archive", action="store_true")
     parser.add_argument("--json", action="store_true")
     arguments = parser.parse_args(argv)
@@ -233,20 +243,32 @@ def cli_main(
                 max_feed_age_seconds=arguments.max_feed_age_seconds,
                 max_future_skew_seconds=arguments.max_future_skew_seconds,
                 sample_limit=arguments.sample_limit,
+                realtime_gate=not arguments.skip_realtime_gate,
             )
         )
         exit_code = 0
-        payload = {
-            "compatibility_policy": compatibility_policy,
-            "compatibility_report": asdict(result.compatibility_report),
-            "manifest": result.manifest,
-            "minimum_scheduled_match": arguments.minimum_scheduled_match,
-            "status": "installed",
-        }
-        plain_message = (
-            "Installed compatible VBB static GTFS snapshot: "
-            f"{result.compatibility_report.scheduled_match_ratio:.2%}"
-        )
+        if result.compatibility_report is None:
+            payload = {
+                "compatibility_report": None,
+                "manifest": result.manifest,
+                "status": "installed_unverified",
+            }
+            plain_message = (
+                "Installed VBB static GTFS snapshot; "
+                "realtime compatibility not checked (--skip-realtime-gate)"
+            )
+        else:
+            payload = {
+                "compatibility_policy": compatibility_policy,
+                "compatibility_report": asdict(result.compatibility_report),
+                "manifest": result.manifest,
+                "minimum_scheduled_match": arguments.minimum_scheduled_match,
+                "status": "installed",
+            }
+            plain_message = (
+                "Installed compatible VBB static GTFS snapshot: "
+                f"{result.compatibility_report.scheduled_match_ratio:.2%}"
+            )
     except StaticGtfsCompatibilityError as error:
         exit_code = 1
         payload = {

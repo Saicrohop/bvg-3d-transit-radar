@@ -4,10 +4,12 @@ from typing import Protocol
 from google.protobuf.message import DecodeError
 from google.transit import gtfs_realtime_pb2
 
+from ..http_identity import USER_AGENT
 from .models import GtfsRealtimeFetchResult, GtfsRealtimeFetchStatus
 from .normalization import snapshot_from_feed
 
 MAX_GTFS_REALTIME_BYTES = 64 * 1024 * 1024
+MAX_ERROR_DETAIL_BYTES = 600
 
 SUPPORTED_PROTOBUF_MEDIA_TYPES = frozenset(
     {
@@ -20,7 +22,22 @@ SUPPORTED_PROTOBUF_MEDIA_TYPES = frozenset(
 
 
 class GtfsRealtimeFetchError(RuntimeError):
-    """The upstream feed could not be retrieved as a usable Protobuf payload."""
+    """The upstream feed could not be retrieved as a usable Protobuf payload.
+
+    ``status`` is set when the server refused the request, and ``detail`` holds
+    the start of its explanation when that could be read.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int | None = None,
+        detail: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        self.detail = detail
 
 
 class _HttpContent(Protocol):
@@ -41,6 +58,20 @@ class _HttpSession(Protocol):
     def get(self, url: str, *, headers: dict[str, str]) -> _HttpResponse: ...
 
 
+async def _read_error_detail(response: _HttpResponse) -> str | None:
+    """Return the start of a refusal body as printable text, if readable."""
+    body = bytearray()
+    try:
+        async for chunk in response.content.iter_chunked(MAX_ERROR_DETAIL_BYTES):
+            body.extend(chunk)
+            if len(body) >= MAX_ERROR_DETAIL_BYTES:
+                break
+    except Exception:  # The HTTP status is the error worth reporting.
+        return None
+    text = body[:MAX_ERROR_DETAIL_BYTES].decode("utf-8", errors="replace")
+    return "".join(char if char.isprintable() else " " for char in text)
+
+
 class AiohttpGtfsRealtimeSource:
     """Fetches and decodes VBB GTFS-RT while reusing a caller-owned session."""
 
@@ -59,7 +90,7 @@ class AiohttpGtfsRealtimeSource:
         self._etag: str | None = None
 
     async def fetch(self) -> GtfsRealtimeFetchResult:
-        headers = {"User-Agent": "bvg-3d-radar/1.0"}
+        headers = {"User-Agent": USER_AGENT}
         if self._etag is not None:
             headers["If-None-Match"] = self._etag
         async with self._session.get(self._url, headers=headers) as response:
@@ -70,7 +101,9 @@ class AiohttpGtfsRealtimeSource:
                 )
             if response.status != 200:
                 raise GtfsRealtimeFetchError(
-                    f"GTFS-RT request failed with HTTP {response.status}"
+                    f"GTFS-RT request failed with HTTP {response.status}",
+                    status=response.status,
+                    detail=await _read_error_detail(response),
                 )
             content_type = response.headers.get("Content-Type", "").split(";", 1)[0]
             if content_type.strip().lower() not in SUPPORTED_PROTOBUF_MEDIA_TYPES:

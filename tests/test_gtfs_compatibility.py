@@ -593,7 +593,7 @@ def test_fetch_gtfs_realtime_payload_preserves_schedule_hash() -> None:
     assert session.calls == [
         (
             "https://example.test/feed",
-            {"User-Agent": "bvg-3d-radar/1.0"},
+            {"User-Agent": "bvg-3d-radar/1.0 (+https://github.com/Saicrohop/bvg-3d-transit-radar)"},
         )
     ]
 

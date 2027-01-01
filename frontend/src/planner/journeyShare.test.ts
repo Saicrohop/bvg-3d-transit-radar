@@ -102,14 +102,14 @@ describe('journeyAsText', () => {
 })
 
 describe('a journey with an estimated change', () => {
-  const estimated = (): JourneyItem => {
+  const estimated = (estimated_transfer_seconds = 420): JourneyItem => {
     const item = journey() as Extract<JourneyItem, { kind: 'transfer' }>
     const [transfer] = item.suggestion.transfers
     return {
       ...item,
       suggestion: {
         ...item.suggestion,
-        transfers: [{ ...transfer, pathway_traversal_seconds: null, estimated_transfer_seconds: 420 }],
+        transfers: [{ ...transfer, pathway_traversal_seconds: null, estimated_transfer_seconds }],
       },
     }
   }
@@ -124,6 +124,13 @@ describe('a journey with an estimated change', () => {
 
     expect(lines.indexOf(line)).toBe(5)
     expect(lines).toHaveLength(TEXT.length + 1)
+  })
+
+  it('rounds the time up to whole minutes in the copied text and the calendar event', () => {
+    const line = 'allow about 8 min to change (our estimate)'
+
+    expect(journeyAsText(estimated(437), t, 'en').split('\n')).toContain(line)
+    expect(property(ics(estimated(437)), 'DESCRIPTION')).toContain(`\\n${line}\\n`)
   })
 
   it('says so in the calendar event', () => {

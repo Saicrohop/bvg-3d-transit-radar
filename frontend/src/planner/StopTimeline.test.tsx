@@ -115,6 +115,15 @@ describe('StopTimeline', () => {
     expect(box.textContent).not.toMatch(/walk|Fußweg|a pé|caminhada/)
   })
 
+  it.each([
+    [437, 8],
+    [763, 13],
+  ])('rounds an estimate of %i s up to %i whole minutes', (seconds, minutes) => {
+    renderTimeline(withTransfer({ estimated_transfer_seconds: seconds }))
+
+    expect(screen.getByText(`allow about ${minutes} min to change (our estimate)`)).toBeTruthy()
+  })
+
   it('says nothing of an estimate for a change that the planner did not estimate', () => {
     renderTimeline(withTransfer({ estimated_transfer_seconds: null }))
 

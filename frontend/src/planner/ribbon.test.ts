@@ -27,6 +27,11 @@ describe('ribbonOf', () => {
     expect(ribbonOf(item)).toEqual([u2, ...between, s25])
   })
 
+  it('draws the walk of the timetable when the change also has an estimate', () => {
+    expect(ribbonOf(u2S25Item({ estimated_transfer_seconds: 300 })))
+      .toEqual([u2, { kind: 'walk', seconds: 236 }, { kind: 'wait', seconds: 112 }, s25])
+  })
+
   it('shows a direct journey as one ride', () => {
     expect(ribbonOf({ kind: 'direct', journey: directJourneyFixture.direct_journeys[0] }))
       .toEqual([{ kind: 'ride', seconds: 990, mode: 'u_bahn', shortName: 'U2', color: '#9C2D91' }])

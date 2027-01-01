@@ -76,6 +76,16 @@ describe('TripView', () => {
     expect(step()[1]).toBe(sentence)
   })
 
+  it('rounds the time of an estimated change up to whole minutes', () => {
+    const { suggestion } = item
+    const estimated = {
+      ...suggestion.transfers[0], pathway_traversal_seconds: null, estimated_transfer_seconds: 437,
+    }
+    show({ ...item, suggestion: { ...suggestion, transfers: [estimated] } }, '2026-12-11T19:05:00Z')
+
+    expect(step()[1]).toContain('allow about 8 min (estimate) · ')
+  })
+
   it.each([
     ['en', '2026-12-11T18:51:00Z', '6 min', ['Take the U2', '19:57 Nollendorfplatz · Platform 2 · → Potsdamer Platz'], null],
     ['de', '2026-12-11T18:51:00Z', '6 min', ['Nimm die U2', '19:57 Nollendorfplatz · Gleis 2 · → Potsdamer Platz'], null],

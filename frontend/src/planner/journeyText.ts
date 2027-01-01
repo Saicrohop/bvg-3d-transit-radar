@@ -54,10 +54,10 @@ function walkMinutes(seconds: number): number {
   return Math.max(1, Math.ceil(seconds / 60))
 }
 
-/** The minutes of an estimated change, which the planner gives whole; null for any other change. */
+/** The time of an estimated change in whole minutes, rounded up; null for any other change. */
 export function estimatedMinutes(transfer: ScheduledTransfer | undefined): number | null {
   const seconds = transfer?.estimated_transfer_seconds
-  return seconds == null ? null : seconds / 60
+  return seconds == null ? null : Math.ceil(seconds / 60)
 }
 
 function hasEstimatedChange(transfers: ScheduledTransfer[]): boolean {

@@ -955,6 +955,7 @@ def test_journey_route_serializes_one_non_exhaustive_multileg_suggestion() -> No
                 "pathway_stop_ids": [],
                 "pathway_ids": [],
                 "pathway_modes": [],
+                "estimated_transfer_seconds": None,
             }
         ],
         "operation_confirmed": False,
@@ -995,6 +996,170 @@ def _write_change_snapshot(directory: Path, first_legs: list[str], second_legs: 
     ]
     (gtfs / "stop_times.txt").write_text("\n".join(rows + stop_times) + "\n", encoding="utf-8")
     return gtfs
+
+
+def _write_estimate_snapshot(
+    directory: Path, *trips: tuple[str, str], official: tuple[str, ...] = ("S3,S3,2,300",)
+) -> Path:
+    """A copy of the fixture with these trips, each a route and its "stop time" calls.
+
+    S6 is another platform of the station of S3, about 100 m away; S7 and S8 are the
+    same at another station. The timetable links only what ``official`` says.
+    """
+    shutil.copytree(GTFS_DIRECTORY.parent, directory)
+    gtfs = directory / "GTFS"
+    _write_rows(
+        gtfs / "routes.txt",
+        ["route_id", "route_short_name", "route_type"],
+        [
+            {"route_id": f"R{line}", "route_short_name": f"U{line}", "route_type": "400"}
+            for line in (1, 2, 3)
+        ],
+    )
+    (gtfs / "stops.txt").write_text(
+        "stop_id,stop_name,location_type,parent_station,platform_code,stop_lat,stop_lon\n"
+        "TRANSFER_STATION,Transfer Station,1,,,,\n"
+        "MIDDLE_STATION,Middle Station,1,,,,\n"
+        "S3,Transfer Platform,0,TRANSFER_STATION,3,52.5000,13.4\n"
+        "S6,Transfer Platform,0,TRANSFER_STATION,,52.5009,13.4\n"
+        "S4,Destination Platform,0,,1,52.6000,13.4\n"
+        "S5,Origin Platform,0,,1,52.4000,13.4\n"
+        "S7,Middle Platform,0,MIDDLE_STATION,,52.5500,13.4\n"
+        "S8,Middle Platform,0,MIDDLE_STATION,,52.5509,13.4\n",
+        encoding="utf-8",
+    )
+    trip_rows = ["route_id,service_id,trip_id,trip_headsign,direction_id"]
+    stop_times = [
+        "trip_id,stop_id,stop_sequence,arrival_time,departure_time,pickup_type,drop_off_type"
+    ]
+    for number, (route_id, calls) in enumerate(trips):
+        trip_rows.append(f"{route_id},WEEKDAY,trip-{number},Destination,0")
+        for sequence, call in enumerate(calls.split(", "), start=1):
+            stop_id, time = call.split()
+            stop_times.append(f"trip-{number},{stop_id},{sequence},{time}:00,{time}:00,0,0")
+    (gtfs / "trips.txt").write_text("\n".join(trip_rows) + "\n", encoding="utf-8")
+    (gtfs / "stop_times.txt").write_text("\n".join(stop_times) + "\n", encoding="utf-8")
+    (gtfs / "transfers.txt").write_text(
+        "\n".join(["from_stop_id,to_stop_id,transfer_type,min_transfer_time", *official]) + "\n",
+        encoding="utf-8",
+    )
+    return gtfs
+
+
+FIRST_RIDE = ("R1", "S5 08:05, S3 08:15")
+ESTIMATE_REQUEST = {**JOURNEY_REQUEST, "origin_stop_id": "S5"}
+ESTIMATES_ASKED = {**ESTIMATE_REQUEST, "estimated_transfers": True}
+
+
+def _changes_of(body: dict) -> list[tuple[str, str, int | None]]:
+    suggestion = body["transfer_suggestion"]
+    return [
+        (suggestion["arrival_time"], change["to_stop_id"], change["estimated_transfer_seconds"])
+        for change in suggestion["transfers"]
+    ]
+
+
+def test_estimated_changes_come_only_when_asked_for(tmp_path: Path) -> None:
+    gtfs = _write_estimate_snapshot(
+        tmp_path / "snapshot",
+        FIRST_RIDE,
+        ("R2", "S6 08:20, S4 08:30"),
+        ("R2", "S3 08:40, S4 08:50"),
+    )
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    def answer(request: dict[str, object]) -> dict:
+        response = _post(app, "/api/planner/journeys", json=request)
+        assert response.status_code == 200
+        return response.json()
+
+    plain = answer(ESTIMATE_REQUEST)
+
+    assert _changes_of(plain) == [("08:50:00", "S3", None)]
+    # The second time the kept searches answer: each kind of request has its own.
+    for _ in range(2):
+        assert answer({**ESTIMATE_REQUEST, "estimated_transfers": False}) == plain
+        asked = answer(ESTIMATES_ASKED)
+        assert _changes_of(asked) == [("08:30:00", "S6", 240)]
+    # Nothing of the estimate takes the place of an official value.
+    [change] = asked["transfer_suggestion"]["transfers"]
+    assert change["transfer_type"] is None
+    assert change["min_transfer_time_seconds"] is None
+    assert change["pathway_traversal_seconds"] is None
+
+
+def test_the_first_request_by_platform_already_has_the_estimates(tmp_path: Path) -> None:
+    gtfs = _write_estimate_snapshot(
+        tmp_path / "snapshot", FIRST_RIDE, ("R2", "S6 08:20, S4 08:30")
+    )
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    body = _post(app, "/api/planner/journeys", json=ESTIMATES_ASKED).json()
+
+    assert _changes_of(body) == [("08:30:00", "S6", 240)]
+
+
+def test_a_new_timetable_has_estimates_of_its_own(tmp_path: Path) -> None:
+    gtfs = _write_estimate_snapshot(
+        tmp_path / "snapshot", FIRST_RIDE, ("R2", "S6 08:30, S4 08:40")
+    )
+    manifest_path = gtfs.parent / "manifest.json"
+    app = create_planner_app(gtfs, manifest_path)
+    first = _post(app, "/api/planner/journeys", json=ESTIMATES_ASKED).json()
+
+    stops_path = gtfs / "stops.txt"
+    stops_path.write_text(
+        stops_path.read_text(encoding="utf-8").replace("52.5009", "52.5025"), encoding="utf-8"
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["archive_sha256"] = "b" * 64
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    second = _post(app, "/api/planner/journeys", json=ESTIMATES_ASKED).json()
+
+    assert _changes_of(first) == [("08:40:00", "S6", 240)]
+    assert _changes_of(second) == [("08:40:00", "S6", 420)]
+
+
+@pytest.mark.parametrize(
+    ("next_trips", "official", "from_stop_id", "is_estimated"),
+    [
+        # The next one leaves from another platform, which only an estimate reaches...
+        ([("R2", "S6 08:35, S4 08:45")], ("S3,S3,2,300",), "S6", True),
+        # ...or needs an estimated change later on...
+        (
+            [("R3", "S3 08:35, S7 08:40"), ("R2", "S8 08:50, S4 09:00")],
+            ("S3,S3,2,300",),
+            "S3",
+            True,
+        ),
+        # ...or the timetable has the way to that platform...
+        ([("R2", "S6 08:35, S4 08:45")], ("S3,S3,2,300", "S3,S6,2,240"), "S6", False),
+        # ...or it leaves from the same one, where changing lines has an estimate too.
+        ([("R2", "S3 08:35, S4 08:45")], (), "S3", False),
+    ],
+)
+def test_the_way_on_after_a_missed_connection_says_if_it_has_an_estimated_change(
+    tmp_path: Path,
+    next_trips: list[tuple[str, str]],
+    official: tuple[str, ...],
+    from_stop_id: str,
+    is_estimated: bool,
+) -> None:
+    gtfs = _write_estimate_snapshot(
+        tmp_path / "snapshot",
+        FIRST_RIDE,
+        ("R2", "S3 08:20, S4 08:30"),
+        *next_trips,
+        official=official,
+    )
+    app = create_planner_app(gtfs, gtfs.parent / "manifest.json")
+
+    body = _post(
+        app, "/api/planner/journeys", json={**ESTIMATES_ASKED, "include_alternatives": True}
+    ).json()
+
+    after = body["transfer_suggestion"]["transfers"][0]["if_missed"]
+    assert (after["from_stop_id"], after["has_estimated_transfer"]) == (from_stop_id, is_estimated)
 
 
 def _change_times(body: dict) -> list[tuple[str, str]]:
@@ -1083,6 +1248,7 @@ def test_a_change_says_what_comes_next_if_its_connection_is_missed(tmp_path: Pat
                 for key in ("route_short_name", "route_mode", "route_color")
             }
         ],
+        "has_estimated_transfer": False,
     }
 
 
@@ -1232,7 +1398,7 @@ def test_the_alternatives_of_an_arrival_reuse_its_search(
     assert departing["transfer_suggestion"] is None
 
 
-@pytest.mark.parametrize("field", ["fewer_changes", "without_bus"])
+@pytest.mark.parametrize("field", ["fewer_changes", "without_bus", "estimated_transfers"])
 @pytest.mark.parametrize("value", ["true", 1, None])
 def test_journey_request_takes_the_options_only_as_booleans(field: str, value: object) -> None:
     app = create_planner_app(GTFS_DIRECTORY, MANIFEST_PATH)

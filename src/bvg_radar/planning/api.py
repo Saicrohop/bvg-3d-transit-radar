@@ -29,6 +29,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from bvg_radar.planning.catalog import StopCatalog
 from bvg_radar.planning.departure_board import BoardRow, departure_board
+from bvg_radar.planning.estimated_transfers import estimate_transfers
 from bvg_radar.planning.journey_search import FoundJourneys, JourneySearch, SearchOptions
 from bvg_radar.planning.local_gtfs import (
     DirectScheduledJourney,
@@ -164,6 +165,7 @@ class _JourneyRequest(BaseModel):
     include_alternatives: bool = Field(default=False, strict=True)
     fewer_changes: bool = Field(default=False, strict=True)
     without_bus: bool = Field(default=False, strict=True)
+    estimated_transfers: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def require_one_id_per_side(self) -> _JourneyRequest:
@@ -217,9 +219,10 @@ def create_planner_app(
 ) -> _SanitizedServerErrorBoundary:
     """Create the planner API without starting realtime or database services.
 
-    With ``warm_on_startup`` the catalog, planner, stop-time index and station
-    directory are loaded before the server accepts connections. A missing or
-    corrupt snapshot does not stop startup; requests then answer 503.
+    With ``warm_on_startup`` the catalog, planner, stop-time index, station
+    directory and estimated changes are loaded before the server accepts
+    connections. A missing or corrupt snapshot does not stop startup; requests
+    then answer 503.
     """
 
     @asynccontextmanager
@@ -279,26 +282,43 @@ def create_planner_app(
                 catalog = StopCatalog(app.state.gtfs_directory / "stops.txt")
             return catalog
 
-    def get_planner(schedule_hash: str) -> LocalGtfsSchedulePlanner:
+    def cached_station_directory() -> _StationDirectory:
+        # Caller holds cache_lock. The planner gets the estimated changes with its
+        # directory, for they are made from the stations.
+        nonlocal station_directory
+        if station_directory is None:
+            schedule_planner = cached_planner()
+            stops = schedule_planner.stop_records()
+            served_route_ids = schedule_planner.served_route_ids_by_stop()
+            stations = build_station_directory(
+                stops, served_route_ids, schedule_planner.route_details
+            )
+            schedule_planner.set_estimated_transfers(
+                estimate_transfers(
+                    stations,
+                    stops,
+                    served_route_ids,
+                    schedule_planner.route_details,
+                    schedule_planner.official_transfers_from,
+                )
+            )
+            station_directory = _StationDirectory(stations)
+        return station_directory
+
+    def get_planner(
+        schedule_hash: str, *, with_estimates: bool = False
+    ) -> LocalGtfsSchedulePlanner:
         with cache_lock:
             forget_other_snapshot(schedule_hash)
+            if with_estimates:
+                cached_station_directory()
             return cached_planner()
 
     def get_station_directory(schedule_hash: str) -> _StationDirectory:
         """One directory per snapshot serves /stations and station-id lookups."""
-        nonlocal station_directory
         with cache_lock:
             forget_other_snapshot(schedule_hash)
-            if station_directory is None:
-                schedule_planner = cached_planner()
-                station_directory = _StationDirectory(
-                    build_station_directory(
-                        schedule_planner.stop_records(),
-                        schedule_planner.served_route_ids_by_stop(),
-                        schedule_planner.route_details,
-                    )
-                )
-            return station_directory
+            return cached_station_directory()
 
     def warm_caches() -> None:
         try:
@@ -472,14 +492,18 @@ def create_planner_app(
         assert isinstance(origin, tuple) and isinstance(destination, tuple)
         service_date = date.fromisoformat(payload.service_date)
         try:
-            schedule_planner = get_planner(metadata.schedule_hash)
+            schedule_planner = get_planner(
+                metadata.schedule_hash, with_estimates=payload.estimated_transfers
+            )
             search = JourneySearch(
                 schedule_planner,
                 metadata,
                 origin=origin,
                 destination=destination,
                 options=SearchOptions(
-                    fewer_changes=payload.fewer_changes, without_bus=payload.without_bus
+                    fewer_changes=payload.fewer_changes,
+                    without_bus=payload.without_bus,
+                    estimated_transfers=payload.estimated_transfers,
                 ),
             )
             search_key = (
@@ -513,6 +537,7 @@ def create_planner_app(
                     for leg_index, transfer in enumerate(serialized["transfers"], start=1):
                         transfer["if_missed"] = _serialize_after_missed(
                             search.after_missed(journey, leg_index),
+                            journey.legs[leg_index].from_stop_id,
                             catalog_instance,
                             schedule_planner,
                         )
@@ -781,6 +806,7 @@ def _serialize_transfer_suggestion(
 
 def _serialize_after_missed(
     journey: ScheduledJourney | None,
+    missed_stop_id: str,
     catalog: StopCatalog,
     planner: LocalGtfsSchedulePlanner,
 ) -> dict[str, Any] | None:
@@ -806,6 +832,14 @@ def _serialize_after_missed(
         "from_stop_name": first.from_stop_name,
         "from_platform_code": from_stop.platform_code if from_stop is not None else None,
         "lines": lines,
+        # The change to another platform to board first is not one of the transfers.
+        # Only a pair without a pathway and without a rule for every line has an estimate.
+        "has_estimated_transfer": (
+            first.from_stop_id != missed_stop_id
+            and planner.estimated_transfer_seconds(missed_stop_id, first.from_stop_id)
+            is not None
+        )
+        or any(transfer.estimated_seconds is not None for transfer in journey.transfers),
     }
 
 
@@ -857,4 +891,5 @@ def _serialize_transfer(transfer: ScheduledTransfer) -> dict[str, Any]:
         "pathway_stop_ids": list(transfer.pathway_stop_ids),
         "pathway_ids": list(transfer.pathway_ids),
         "pathway_modes": list(transfer.pathway_modes),
+        "estimated_transfer_seconds": transfer.estimated_seconds,
     }

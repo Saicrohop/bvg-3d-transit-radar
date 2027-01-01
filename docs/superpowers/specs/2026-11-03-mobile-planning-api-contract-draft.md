@@ -134,6 +134,114 @@ O usuário aprovou os schemas, limites, semântica de erros e caminhos sem vers�
 
 Não expor este serviço pela API BVG/VBB; não chamar serviços externos. Não usar GPS nem incluir endpoint de observação colaborativa. Qualquer futura coleta de localização exige decisão e aprovação formal separadas; este contrato não a autoriza.
 
+## 6. Extensões aditivas — planejador utilizável (etapa 2B, 2026-12)
+
+Todas as extensões abaixo são **aditivas**: nenhum campo ou código de erro existente mudou de nome, tipo ou significado. O serviço continua privado, read-only, sobre GTFS estático, restrito a loopback (`127.0.0.1:8012`), sem docs/OpenAPI e com caminhos sem versão; versionar antes de qualquer distribuição continua obrigatório. Design: `docs/superpowers/specs/2026-12-10-mobile-usable-planner-design.md`.
+
+### 6.1 Lista de estações — `GET /api/planner/stations`
+
+Devolve a lista completa de estações do snapshot de uma vez; o app a guarda só em memória (sem cache em disco) e filtra localmente, de modo que as digitações não saem do aparelho. Sem parâmetros e sem body.
+
+```json
+{
+  "snapshot": {
+    "schedule_hash": "7c93c04b",
+    "downloaded_at": "2026-10-18T18:07:48Z",
+    "calendar_min_date": "2026-10-15",
+    "calendar_max_date": "2026-12-12"
+  },
+  "stations": [
+    {
+      "station_id": "de:11000:900056102",
+      "name": "S+U Nollendorfplatz (Berlin)",
+      "child_stop_ids": ["de:11000:900056102::1", "de:11000:900056102::4"],
+      "lines": [{"short_name": "U2", "mode": "u_bahn", "color": "#DA421E"}]
+    }
+  ]
+}
+```
+
+- `station_id` é o prefixo DHID da área (`país:distrito:lugar`), ou o próprio `stop_id` quando não há prefixo DHID. Texto opaco para o client.
+- Áreas do mesmo lugar são juntadas em uma estação (2026-12-29): mesmo nome, ou `lugar/detalhe` ao lado de uma estação com trem ou metrô, a até 300 m da área principal. A principal é a que tem trem ou metrô, depois a de nome sem detalhe, depois a de mais linhas. Só as estações juntadas trazem `other_station_ids` (ids das outras áreas) e `other_names` (nomes diferentes do principal); os dois campos são opcionais. `POST /api/planner/journeys` aceita qualquer um desses ids e busca no lugar inteiro.
+- `name` vem da estação-pai cujo `stop_id` é a área, se existir; senão, do nome mais frequente das plataformas.
+- `child_stop_ids` lista só plataformas embarcáveis (`location_type=0`) com pelo menos um embarque ou desembarque regular programado; estações sem plataforma servida não aparecem.
+- `lines[]`: `short_name`, `mode` e `color` (nullable, `#RRGGBB` quando `routes.txt` traz cor válida). `mode` vem de `route_type`, nunca do nome curto: `400→u_bahn`, `109→s_bahn`, `900→tram`, `3/700→bus`, `2/100/106→regional`, `4/1000→ferry`, demais/ausente→`other`. Ordem: modo (u_bahn, s_bahn, tram, bus, regional, ferry, other) e depois nome natural.
+- `snapshot` traz a cobertura do calendário, para a UI limitar datas antes da primeira busca.
+- A lista é calculada uma vez por `schedule_hash` e mantida em memória; muda quando o hash muda. A mesma instância resolve os `station_id` em `POST /api/planner/journeys`.
+- Erros: `503 snapshot_unavailable` (manifesto ou GTFS ausente/corrompido), `500 internal_error` genérico.
+- Orçamento: ≤ 1,5 MB comprimido com gzip no snapshot real. Medido em 2026-12-11 (`tests/test_planning_real_snapshot.py`, opt-in): 13.492 estações, 3.500.494 bytes sem compressão, 348.811 bytes em gzip.
+
+### 6.2 Consulta por estação — `POST /api/planner/journeys`
+
+Cada lado aceita **ou** `*_stop_id` (plataforma, como antes) **ou** `*_station_id` (estação de §6.1); exatamente um por lado. Misturar lados é permitido (por exemplo `origin_stop_id` + `destination_station_id`).
+
+```json
+{
+  "origin_station_id": "de:11000:900056102",
+  "destination_station_id": "de:11000:900100003",
+  "service_date": "2026-11-03",
+  "departure_after": "08:00:00",
+  "direct_limit": 5
+}
+```
+
+- Os dois IDs num mesmo lado, ou nenhum, ou ID em branco → `422 invalid_request`.
+- `station_id` desconhecido → `404 stop_not_found` (mesmo código e mensagem do `stop_id` desconhecido; o ID não é ecoado).
+- A estação é expandida para `child_stop_ids`; um `stop_id` vira um conjunto de uma plataforma. O serviço chama `find_direct_journeys_between(...)` e `find_next_journeys_between(...)` com esses conjuntos, num único caminho para os dois formatos de requisição.
+- Viagens diretas: uma por viagem (o melhor par embarque/desembarque entre as plataformas), ordenadas por partida absoluta, limitadas por `direct_limit` (antes das 06:00 incluem o serviço noturno do dia anterior, §6.5). `origin_stop_id`/`destination_stop_id` e os códigos de plataforma de cada item dizem qual plataforma foi escolhida.
+- Lados que se sobrepõem (mesma estação nos dois lados, ou plataforma contida na estação do outro lado) → `200` com `direct_journeys: []` e `transfer_suggestion: null`, igual ao comportamento existente de origem == destino.
+- Requisições só com `*_stop_id` continuam válidas e com os mesmos campos de antes, mais os campos aditivos de §6.3.
+
+**`transfer_suggestion` nula tem significado limitado.** A sugestão vem da busca de chegada mais cedo, que só considera jornadas que chegam até **4 h** após `departure_after`. `null` significa "nenhuma sugestão dentro de 4 h" (ou sugestão de perna única, já coberta por `direct_journeys`), **não** "não existe rota". `direct_journeys` pode listar uma viagem posterior a essa janela enquanto `transfer_suggestion` é `null`; o app não deve dizer que não há conexão.
+
+**`later_transfer_suggestions[]`** (2026-12-29): as próximas viagens com troca depois de `transfer_suggestion`, com os mesmos campos, no máximo 3 (4 no total). Só são buscadas quando `direct_journeys` está vazia; ao lado de viagens diretas a lista vem vazia. Cada uma parte e chega depois da anterior, então uma saída mais cedo que só espera mais pela mesma conexão não aparece. A janela de 4 h vale para todas, e por isso podem vir menos de 3. Um client deve aceitar a resposta de um serviço anterior, sem o campo.
+
+**`include_alternatives`** (2026-12-29): campo opcional da requisição, booleano, padrão `false`. Com `true`, a resposta é a mesma e ganha dois campos. O client pede primeiro sem ele, mostra as viagens, e só então repete a consulta com ele, porque estas buscas podem demorar mais do que a principal. O serviço guarda em memória as 8 últimas buscas principais, então a repetição não as refaz; nada é gravado em disco. Sem o campo, ou com `false`, a resposta não muda. Um serviço anterior responde `422` à requisição com o campo; o client fica só com o que já mostrou.
+
+- **`other_ways[]`**: outros caminhos com troca, por outras linhas, com os mesmos campos de `transfer_suggestion`, no máximo 2, por chegada. Para cada uma das duas pernas mais longas da melhor viagem, é a chegada mais cedo sem nenhuma linha que ligue as mesmas duas estações: trocar S25 por S1 no mesmo trecho não é outro caminho. Fica de fora o que chega mais tarde do que a melhor viagem mais 15 min ou mais metade da duração dela (vale o maior dos dois), o que usa mais de uma viagem a mais, o que não tem troca e o que repete a sequência de linhas de uma viagem já dada. Também vem ao lado de viagens diretas.
+- **`transfers[].if_missed`**: o que pegar quando se perde essa conexão, em todas as viagens com troca da resposta: `{service_date, departure_time, arrival_time, from_stop_id, from_stop_name, from_platform_code, lines: [{route_short_name, route_mode, route_color}]}`. Supõe a pessoa na plataforma da conexão na hora em que ela parte; vale a chegada mais cedo ao destino com partida em um minuto posterior, contando o tempo da troca quando a partida é de outra plataforma. Perto da meia-noite olha também o dia de serviço vizinho. Usa no máximo duas viagens a mais do que as que faltavam. `null` quer dizer que nada assim foi encontrado em 4 h, **não** que não há como seguir.
+
+### 6.3 Campos aditivos em viagens diretas e pernas
+
+Cada item de `direct_journeys` e cada `transfer_suggestion.legs[]` ganha:
+
+- `route_mode`: modo derivado de `route_type` (mesmo mapeamento de §6.1).
+- `route_color`: `#RRGGBB` ou `null`.
+- `agency_id`: empresa da linha, o `agency_id` de `routes.txt`, como texto opaco; `null` quando a coluna está ausente ou vazia. `agency.txt` não é lido. O mesmo `route_short_name` é usado por várias empresas, então uma linha se identifica por `agency_id`, `route_mode`, `route_short_name` e `direction_id`.
+- `direction_id` (nas pernas; as viagens diretas já o traziam): `0`, `1` ou `null`, de `trips.txt`.
+- `path_stops[]`: paradas programadas da viagem entre embarque e desembarque, **incluindo** as duas pontas, em ordem: `{stop_id, stop_name, lat, lon, arrival_time, departure_time}`. `lat`/`lon` são WGS84 de `stops.txt` e nullable quando ausentes; horários são GTFS programados (podem passar de 24:00). `path_stops[0].stop_id` é a plataforma de embarque e `path_stops[-1].stop_id` a de desembarque.
+
+Um client deve aceitar a resposta de um serviço anterior sem `agency_id` e, nas pernas, sem `direction_id`.
+
+`path_stops` é a sequência programada de paradas, não o traçado (`shapes.txt` não é lido) nem posição observada; o mapa deve ligar as paradas como aproximação e manter o rótulo "programado". Nenhum desses campos implica `operation_confirmed=true`.
+
+### 6.4 Compressão e aquecimento
+
+- Respostas com mais de 1024 bytes são comprimidas com gzip quando o client envia `Accept-Encoding: gzip` (`GZipMiddleware(minimum_size=1024)`).
+- O launcher local (`python -m bvg_radar.planning.serve`) cria a app com `warm_on_startup=True`: antes de aceitar conexões carrega catálogo, planner, índice de horários (`warm_up()`) e lista de estações, para que a primeira consulta não pague a carga. Se o snapshot estiver ausente ou corrompido, a inicialização continua e as requisições respondem `503 snapshot_unavailable`. Bind `127.0.0.1:8012` e `access_log=False` inalterados; nenhum body ou resultado é registrado.
+
+### 6.5 Serviço noturno do dia de serviço anterior
+
+Em GTFS, uma viagem da madrugada pode pertencer ao dia de serviço **anterior** com horário acima de 24:00 (por exemplo `24:40:00` do dia 2 = 00:40 do dia 3). Para que "Agora" depois da meia-noite não esconda esse serviço:
+
+- Quando `departure_after` é anterior a `06:00:00` e o dia de serviço anterior a `service_date` está dentro da cobertura do snapshot (`calendar_min_date`..`calendar_max_date`), o serviço também consulta o dia anterior com `departure_after` + 24 h (por exemplo `00:30:00` → `24:30:00`).
+- `direct_journeys`: os resultados dos dois dias são unidos, ordenados pelo instante absoluto de partida (`service_date` + horário GTFS, medido a partir de "meio-dia menos 12 h" em `Europe/Berlin`) e só então limitados por `direct_limit`.
+- `transfer_suggestion`: a busca de chegada mais cedo roda nos dois dias; fica a jornada com a chegada absoluta mais cedo. Se ela tiver uma só perna, `transfer_suggestion` continua `null`, como antes. `later_transfer_suggestions` junta os dois dias do mesmo modo, por chegada absoluta.
+- Cada item mantém o seu próprio `service_date`; o client calcula horários absolutos (contagem regressiva, ordenação) a partir de `service_date` + horário, e não pode supor que todos os itens têm o `service_date` pedido.
+- A verificação de cobertura de `service_date` não muda (`422 service_date_out_of_coverage`); se só o dia anterior estiver fora da cobertura, a consulta extra é omitida sem erro.
+- A partir de `06:00:00` nada muda.
+
+### 6.6 Origens aceitas (site local)
+
+O site local passa a chamar o serviço pelo navegador. O CORS aceita somente estas origens (`PLANNER_CORS_ORIGINS`):
+
+- `http://localhost:5173`
+- `http://127.0.0.1:5173`
+- `http://localhost:5175`
+- `http://127.0.0.1:5175`
+
+Métodos `GET` e `POST`, cabeçalhos `Accept` e `Content-Type`, sem credenciais. Outras origens (inclusive `null`) não recebem `Access-Control-Allow-Origin`. O `500 internal_error` das origens aceitas também leva `Access-Control-Allow-Origin` e `Vary: Origin`, para o site o distinguir de um serviço desligado. Formato e códigos de erro não mudam; o bind continua em loopback.
+
 ## Referências locais
 
 - Design Stage 2 GPS-free: `docs/superpowers/specs/2026-11-02-mobile-stage-2-gps-free-design.md`

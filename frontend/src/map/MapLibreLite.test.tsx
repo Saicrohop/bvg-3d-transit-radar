@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { I18nProvider } from '../i18n'
 import { createEstimatedVehiclePosition } from '../test/estimatedVehiclePositionFixture'
 import { urbanContextStyleFixture } from '../test/urbanContextStyleFixture'
 
@@ -44,6 +45,7 @@ vi.mock('maplibre-gl', () => ({ default: {
 // A runtime import of Deck in Lite would fail this test before rendering.
 vi.mock('@deck.gl/mapbox', () => { throw new Error('Deck must not load in Lite') })
 import { MapLibreLite } from './MapLibreLite'
+import { LanguageSelector } from '../ui/LanguageSelector'
 
 const vehicle = createEstimatedVehiclePosition()
 beforeEach(() => {
@@ -77,6 +79,26 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
     view.unmount()
   })
 
+  it('changes the language without creating the map again or sending it new data', () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() })
+    render(<I18nProvider locale="en"><LanguageSelector /><MapLibreLite vehicles={[vehicle]} selectedRouteId={vehicle.route_id} /></I18nProvider>)
+    act(() => runtime.listeners.get('load')?.())
+    act(() => runtime.listeners.get('error')?.())
+    const element = screen.getByLabelText('Map of Berlin with estimated vehicle positions')
+    const activity = () => [
+      runtime.construct, runtime.remove, runtime.addSource, runtime.addLayer, runtime.addControl, runtime.easeTo,
+      runtime.source.setData, runtime.setPaintProperty, vi.mocked(fetch),
+    ].map(mock => mock.mock.calls.length)
+    const before = activity()
+    expect(before[0]).toBe(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
+
+    expect(screen.getByLabelText('Karte von Berlin mit geschätzten Fahrzeugpositionen')).toBe(element)
+    expect(screen.getByText('Einige Teile der Karte wurden nicht geladen. Die Infobereiche funktionieren weiter.')).toBeTruthy()
+    expect(activity()).toEqual(before)
+  })
+
   it('applies urban-context paint only at load and keeps Lite free of extrusions', () => {
     const view = render(<MapLibreLite vehicles={[vehicle]} />)
     act(() => runtime.listeners.get('load')?.())
@@ -93,7 +115,7 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
     runtime.setPaintProperty.mockImplementationOnce(() => { throw new Error('synthetic styling failure') })
     const view = render(<MapLibreLite vehicles={[vehicle]} />)
     act(() => runtime.listeners.get('load')?.())
-    expect(screen.getByText(/Alguns recursos do mapa não carregaram/)).toBeTruthy()
+    expect(screen.getByText(/Some parts of the map did not load/)).toBeTruthy()
     expect(runtime.addSource.mock.calls.some(([id]) => id === 'estimated-vehicles-lite')).toBe(true)
     expect(runtime.remove).not.toHaveBeenCalled()
     view.unmount()
@@ -113,7 +135,7 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
       act(() => { visibility = 'hidden'; document.dispatchEvent(new Event('visibilitychange')) })
       act(() => { visibility = 'visible'; document.dispatchEvent(new Event('visibilitychange')) })
       expect(runtime.options).toHaveLength(1)
-      expect(screen.getByRole('alert').textContent).toContain('Contexto gráfico perdido')
+      expect(screen.getByRole('alert').textContent).toContain('graphics problem')
       view.unmount()
       expect(runtime.remove).toHaveBeenCalledTimes(1)
     } finally {
@@ -129,8 +151,8 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
       <MapLibreLite vehicles={vehicles} />
     </>
     const view = render(shell())
-    expect(screen.getByRole('alert').textContent).toContain('Use Sem mapa')
-    expect(screen.queryByLabelText('Mapa Lite de Berlim')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('Choose “No map”')
+    expect(screen.queryByLabelText('Map of Berlin with estimated vehicle positions')).toBeNull()
     act(() => screen.getByRole('button', { name: 'Shell action' }).click())
     expect(shellAction).toHaveBeenCalledTimes(1)
     expect(runtime.remove).toHaveBeenCalledTimes(operation === 'construct' ? 0 : 1)
@@ -163,8 +185,8 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
         // Disposal must happen in the callback, not wait for React cleanup.
         expect(runtime.remove).toHaveBeenCalledTimes(1)
       })).not.toThrow()
-      expect(screen.getByRole('alert').textContent).toContain('Use Sem mapa')
-      expect(screen.queryByLabelText('Mapa Lite de Berlim')).toBeNull()
+      expect(screen.getByRole('alert').textContent).toContain('Choose “No map”')
+      expect(screen.queryByLabelText('Map of Berlin with estimated vehicle positions')).toBeNull()
       act(() => screen.getByRole('button', { name: 'Shell action' }).click())
       expect(shellAction).toHaveBeenCalledTimes(1)
       const initializationCalls = [runtime.addSource.mock.calls.length, runtime.addLayer.mock.calls.length, runtime.easeTo.mock.calls.length]
@@ -181,7 +203,7 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
       expect(runtime.query).not.toHaveBeenCalled()
       expect(select).not.toHaveBeenCalled()
       expect(screen.queryByRole('status')).toBeNull()
-      expect(screen.getByRole('alert').textContent).not.toContain('Contexto gráfico perdido')
+      expect(screen.getByRole('alert').textContent).not.toContain('graphics problem')
       expect(runtime.options).toHaveLength(1)
       view.unmount()
       expect(runtime.remove).toHaveBeenCalledTimes(1)
@@ -211,10 +233,10 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
   it('warns on resource failure and stops the map after context loss without losing the shell', () => {
     render(<MapLibreLite vehicles={[vehicle]} />)
     act(() => runtime.listeners.get('error')?.())
-    expect(screen.getByRole('status').textContent).toContain('recursos do mapa')
+    expect(screen.getByRole('status').textContent).toContain('parts of the map')
     expect(runtime.remove).not.toHaveBeenCalled()
     act(() => runtime.listeners.get('webglcontextlost')?.())
-    expect(screen.getByRole('alert').textContent).toContain('Contexto gráfico perdido')
+    expect(screen.getByRole('alert').textContent).toContain('graphics problem')
     expect(runtime.remove).toHaveBeenCalledTimes(1)
     act(() => runtime.listeners.get('load')?.())
     expect(runtime.addSource).not.toHaveBeenCalled()
@@ -350,14 +372,14 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
     await waitFor(() => expect(runtime.stopSource.setData.mock.lastCall?.[0].features).toHaveLength(1))
     runtime.bounds = { west: 13.25, south: 52.35, east: 13.55, north: 52.65 }
     act(() => runtime.listeners.get('moveend')?.())
-    await waitFor(() => expect(screen.getByText(/Ícones de paradas e estações indisponíveis/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/Stations and stops cannot be shown/)).toBeTruthy())
     expect(runtime.stopSource.setData.mock.lastCall?.[0].features).toEqual([])
 
     runtime.bounds = { west: 13.3, south: 52.4, east: 13.5, north: 52.6 }
     act(() => runtime.listeners.get('moveend')?.())
     await waitFor(() => expect(fetchStops).toHaveBeenCalledTimes(3))
     await waitFor(() => expect(runtime.stopSource.setData.mock.lastCall?.[0].features).toHaveLength(1))
-    expect(screen.queryByText(/Ícones de paradas e estações indisponíveis/)).toBeNull()
+    expect(screen.queryByText(/Stations and stops cannot be shown/)).toBeNull()
     view.unmount()
   })
 
@@ -383,16 +405,16 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
     vi.stubGlobal('fetch', request)
     const view = render(<MapLibreLite vehicles={[]} selectedRouteId="route-s41" />)
     act(() => runtime.listeners.get('load')?.())
-    await waitFor(() => expect(screen.getByText(/Percurso de uma ou mais linhas selecionadas indisponível/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/The route of one or more selected lines is not available/)).toBeTruthy())
 
     view.rerender(<MapLibreLite vehicles={[]} selectedRouteId="route-u8" />)
     await waitFor(() => expect(pathCalls).toBe(2))
-    expect(screen.queryByText(/Percurso de uma ou mais linhas selecionadas indisponível/)).toBeNull()
-    expect(screen.getByText(/Carregando percursos das linhas selecionadas/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Tentar novamente' })).toBeNull()
+    expect(screen.queryByText(/The route of one or more selected lines is not available/)).toBeNull()
+    expect(screen.getByText(/Loading the routes of the selected lines/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
 
     resolveSecondPath({ ok: true, json: async () => secondPath } as Response)
-    await waitFor(() => expect(screen.queryByText(/Carregando percursos das linhas selecionadas/)).toBeNull())
+    await waitFor(() => expect(screen.queryByText(/Loading the routes of the selected lines/)).toBeNull())
     expect(runtime.source.setData.mock.lastCall?.[0].features[0].properties.route_color).toBe('#224f86')
     view.unmount()
   })
@@ -411,8 +433,8 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
     const view = render(<MapLibreLite vehicles={[]} selectedRouteId="route-s41" />)
     act(() => runtime.listeners.get('load')?.())
 
-    await waitFor(() => expect(screen.getByText(/Uma ou mais linhas selecionadas não têm geometria/)).toBeTruthy())
-    expect(screen.queryByRole('button', { name: 'Tentar novamente' })).toBeNull()
+    await waitFor(() => expect(screen.getByText(/No route is known for one or more selected lines/)).toBeTruthy())
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     expect(runtime.source.setData.mock.lastCall?.[0].features).toEqual([])
     view.unmount()
   })
@@ -424,8 +446,8 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
     const view = render(<MapLibreLite vehicles={[]} selectedRouteId="route-s41" />)
     act(() => runtime.listeners.get('load')?.())
 
-    expect(screen.getByText(/Camada do percurso não pôde ser instalada/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Tentar novamente' })).toBeNull()
+    expect(screen.getByText(/The routes could not be drawn/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
     view.unmount()
   })
 
@@ -452,13 +474,13 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
     const view = render(<MapLibreLite vehicles={[]} selectedRouteId="route-s41" />)
     act(() => runtime.listeners.get('load')?.())
 
-    await waitFor(() => expect(screen.getByText(/Percurso de uma ou mais linhas selecionadas indisponível/)).toBeTruthy())
-    const retryButton = screen.getByRole('button', { name: 'Tentar novamente' })
+    await waitFor(() => expect(screen.getByText(/The route of one or more selected lines is not available/)).toBeTruthy())
+    const retryButton = screen.getByRole('button', { name: 'Try again' })
     expect(retryButton.classList.contains('map-resource-retry')).toBe(true)
     expect(mapStyles).toMatch(/\.map-resource-warning\s*\{[^}]*pointer-events:\s*none/)
     expect(mapStyles).toMatch(/\.map-resource-warning\s+\.map-resource-retry\s*\{[^}]*pointer-events:\s*auto/)
     fireEvent.click(retryButton)
-    await waitFor(() => expect(screen.queryByText(/Percurso de uma ou mais linhas selecionadas indisponível/)).toBeNull())
+    await waitFor(() => expect(screen.queryByText(/The route of one or more selected lines is not available/)).toBeNull())
 
     expect(pathCalls).toBe(2)
     expect(runtime.source.setData.mock.lastCall?.[0].features[0].properties.route_color).toBe('#ad5937')
@@ -476,8 +498,8 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
     act(() => runtime.listeners.get('error')?.())
 
     await waitFor(() => expect(runtime.stopSource.setData).toHaveBeenCalled())
-    expect(screen.getByText(/Alguns recursos do mapa não carregaram/)).toBeTruthy()
-    expect(screen.queryByText(/Ícones de paradas e estações indisponíveis/)).toBeNull()
+    expect(screen.getByText(/Some parts of the map did not load/)).toBeTruthy()
+    expect(screen.queryByText(/Stations and stops cannot be shown/)).toBeNull()
     view.unmount()
   })
 
@@ -487,9 +509,9 @@ describe('MapLibre Lite lifecycle (mocked renderer)', () => {
     const view = render(<MapLibreLite vehicles={[]} selectedRouteId="route-s41" />)
     act(() => runtime.listeners.get('load')?.())
 
-    await waitFor(() => expect(screen.getByText(/Ícones de paradas e estações indisponíveis/)).toBeTruthy())
-    const stopWarning = screen.getByText(/Ícones de paradas e estações indisponíveis/)
-    const routeWarning = screen.getByText(/Percurso de uma ou mais linhas selecionadas indisponível/)
+    await waitFor(() => expect(screen.getByText(/Stations and stops cannot be shown/)).toBeTruthy())
+    const stopWarning = screen.getByText(/Stations and stops cannot be shown/)
+    const routeWarning = screen.getByText(/The route of one or more selected lines is not available/)
     const notices = stopWarning.closest('.map-resource-notices')
     expect(notices).not.toBeNull()
     expect(routeWarning.closest('.map-resource-notices')).toBe(notices)

@@ -13,17 +13,37 @@ from array import array
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 from heapq import heappop, heappush
+from operator import le
 from pathlib import Path
 import threading
-from typing import Iterator
+from typing import Iterable, Iterator, Mapping, Sequence
+from zoneinfo import ZoneInfo
+
+from bvg_radar.planning.shapes import (
+    Point,
+    ShapeStore,
+    Stretch,
+    join_stretches,
+    trip_stretches,
+)
 
 OPERATION_UNCONFIRMED_MESSAGE = (
     "Há previsão de passagem, mas não conseguimos confirmar se o serviço está operando."
 )
 MAX_JOURNEY_RESULTS = 100
 MAX_DEPARTURE_RESULTS = 100
+# The earliest-journey search only returns journeys arriving at most this long
+# after departure_after.
+EARLIEST_JOURNEY_MAX_HORIZON_SECONDS = 4 * 3600
+# Another way may arrive this much after the best one, or leave this much before
+# it: half of its duration, or this when that is more.
+_OTHER_WAY_LEAST_DELAY_SECONDS = 15 * 60
+_SERVICE_TIME_ZONE = ZoneInfo("Europe/Berlin")
+# 999:59:59, the last time that parse_gtfs_time reads and a request can ask for.
+_LAST_GTFS_SECONDS = 1000 * 3600 - 1
 _WEEKDAY_FIELDS = (
     "monday",
     "tuesday",
@@ -97,6 +117,17 @@ class ScheduledLeg:
     departure_time: str
     arrival_time: str
     duration_seconds: int
+    direction_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduledPathStop:
+    stop_id: str
+    stop_name: str
+    lat: float | None
+    lon: float | None
+    arrival_time: str
+    departure_time: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +177,26 @@ class _Trip:
     service_id: str
     headsign: str | None
     direction_id: int | None
+    shape_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RouteDetails:
+    route_id: str
+    short_name: str | None
+    route_type: int | None
+    color: str | None
+    agency_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StopRecord:
+    stop_id: str
+    name: str
+    location_type: int
+    parent_station: str | None
+    lat: float | None
+    lon: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +206,8 @@ class _Stop:
     location_type: int
     parent_station: str | None
     stop_access: int | None
+    lat: float | None
+    lon: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,6 +256,12 @@ class _SearchLabel:
     origin_departure_seconds: int
 
 
+def _label_state(label: _SearchLabel, every_departure: bool) -> tuple[int, int, int]:
+    """The place in a trip that one label is kept for; for every departure, one per
+    number of changes."""
+    return label.trip_index, label.position, label.transfer_count if every_departure else 0
+
+
 class _TripTimeColumns:
     """Flat event columns ordered by trip, then stop_sequence."""
 
@@ -215,6 +274,8 @@ class _TripTimeColumns:
         "drop_off_types",
         "stop_headsign_indexes",
         "trip_offsets",
+        "lanes",
+        "lane_ranks",
     )
 
     def __init__(self, trip_offsets: list[int]) -> None:
@@ -226,6 +287,10 @@ class _TripTimeColumns:
         self.drop_off_types = array("I")
         self.stop_headsign_indexes = array("I")
         self.trip_offsets = array("I", trip_offsets)
+        # Trips of one lane serve the same stops in the same way, and a higher
+        # rank is never earlier at any of them: see _assign_trip_lanes.
+        self.lanes = array("I")
+        self.lane_ranks = array("I")
 
 
 class _StopTimeColumns:
@@ -297,6 +362,30 @@ def parse_gtfs_time(value: str) -> int:
     return hours * 3600 + minutes * 60 + seconds
 
 
+def service_day_start(service_date: date) -> datetime:
+    """The UTC instant GTFS times count from: noon minus 12 h in Berlin."""
+    noon = datetime(
+        service_date.year,
+        service_date.month,
+        service_date.day,
+        12,
+        tzinfo=_SERVICE_TIME_ZONE,
+    ).astimezone(timezone.utc)
+    # UTC arithmetic: aware-datetime arithmetic in one zone is wall-clock time.
+    return noon - timedelta(hours=12)
+
+
+def scheduled_instant(service_date: date, gtfs_time: str) -> datetime:
+    """GTFS time measured from noon minus 12 h of the service date in Berlin."""
+    return service_day_start(service_date) + timedelta(seconds=parse_gtfs_time(gtfs_time))
+
+
+def gtfs_time_on(service_date: date, instant: datetime) -> str:
+    """The GTFS time of an instant on a service day; before the day begins, its start."""
+    seconds = int((instant - service_day_start(service_date)).total_seconds())
+    return _format_gtfs_time(min(max(0, seconds), _LAST_GTFS_SECONDS))
+
+
 def _parse_gtfs_date(value: str, *, filename: str) -> date:
     try:
         return datetime.strptime(value, "%Y%m%d").date()
@@ -343,6 +432,78 @@ def _optional_text(value: str | None) -> str | None:
     return value if value else None
 
 
+def _optional_coordinate(
+    value: str | None, *, field: str, limit: float
+) -> float | None:
+    if value is None or value.strip() == "":
+        return None
+    try:
+        coordinate = float(value)
+    except ValueError as error:
+        raise LocalGtfsDataError(f"Invalid {field} in stops.txt") from error
+    if not -limit <= coordinate <= limit:
+        raise LocalGtfsDataError(f"Invalid {field} in stops.txt")
+    return coordinate
+
+
+def _normalised_route_color(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = value.strip().lstrip("#")
+    if len(text) != 6 or any(char not in "0123456789abcdefABCDEF" for char in text):
+        return None
+    return f"#{text.upper()}"
+
+
+def _require_stop_id(value: object, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be non-empty text")
+    return value
+
+
+def _stop_id_tuple(values: object, field: str) -> tuple[str, ...]:
+    if isinstance(values, str) or not isinstance(values, Sequence):
+        raise ValueError(f"{field} must be a sequence of stop ids")
+    if not values:
+        raise ValueError(f"{field} must not be empty")
+    return tuple(
+        dict.fromkeys(_require_stop_id(value, f"{field} entries") for value in values)
+    )
+
+
+def _disjoint_stop_id_sets(
+    origin_stop_ids: object, destination_stop_ids: object
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    origins = _stop_id_tuple(origin_stop_ids, "origin_stop_ids")
+    destinations = _stop_id_tuple(destination_stop_ids, "destination_stop_ids")
+    if not set(origins).isdisjoint(destinations):
+        raise ValueError("origin_stop_ids and destination_stop_ids must not overlap")
+    return origins, destinations
+
+
+def _growing_spans(whole_seconds: int, least_seconds: int) -> Iterator[int]:
+    """The lengths of the windows to search one after the other, the whole one last.
+
+    Where a short window is much faster, it starts with an hour and adds one at a time,
+    up to four. Those shorter than ``least_seconds`` cannot hold a journey, and for
+    the last few minutes alone it is not worth stopping before the end.
+    """
+    for span_seconds in range(3600, EARLIEST_JOURNEY_MAX_HORIZON_SECONDS + 1, 3600):
+        if least_seconds <= span_seconds <= whole_seconds - 3600:
+            yield span_seconds
+    yield whole_seconds
+
+
+def _present_columns(
+    stop_time_index: Mapping[str, _StopTimeColumns], stop_ids: Iterable[str]
+) -> list[_StopTimeColumns]:
+    return [
+        columns
+        for stop_id in stop_ids
+        if (columns := stop_time_index.get(stop_id)) is not None
+    ]
+
+
 def _transfer_specificity(
     from_trip_id: str | None,
     to_trip_id: str | None,
@@ -364,6 +525,13 @@ def _transfer_specificity(
     return 6
 
 
+_GENERAL_TRANSFER = _transfer_specificity(None, None, None, None)
+
+
+class _NoShape(Exception):
+    """A shape without points; raised so that the cache does not keep the failure."""
+
+
 class LocalGtfsSchedulePlanner:
     """Find schedule-only departures and journeys from selected platforms.
 
@@ -374,6 +542,7 @@ class LocalGtfsSchedulePlanner:
 
     def __init__(self, gtfs_directory: Path) -> None:
         self._directory = Path(gtfs_directory)
+        self._route_details: dict[str, RouteDetails] = {}
         self._routes = self._load_routes()
         self._stops = self._load_stops()
         self._stops_by_index = tuple(self._stops.values())
@@ -397,6 +566,7 @@ class LocalGtfsSchedulePlanner:
         self._frequency_service_present: bool | None = None
         self._stop_time_index: dict[str, _StopTimeColumns] | None = None
         self._trip_time_index: _TripTimeColumns | None = None
+        self._least_seconds_into: tuple[tuple[tuple[int, int], ...], ...] = ()
         self._transfer_rules_by_pair = self._load_transfers()
         transfer_rules_by_from: dict[
             str, list[tuple[str, tuple[_TransferRule, ...]]]
@@ -409,7 +579,65 @@ class LocalGtfsSchedulePlanner:
         }
         self._pathways_by_from = self._load_pathways()
         self._pathway_transfer_cache: dict[str, dict[str, _PathwayPath]] = {}
-        self._index_lock = threading.Lock()
+        self._index_lock = threading.RLock()
+        self._served_route_ids: dict[str, frozenset[str]] | None = None
+        # One request searches the same day and destination several times.
+        self._active_trips = lru_cache(maxsize=4)(self._load_active_trips)
+        self._least_seconds_to = lru_cache(maxsize=4)(self._load_least_seconds_to)
+        self._shapes = ShapeStore(self._directory / "shapes.txt")
+        # Many journeys share a line and the stops of its trips.
+        self._trip_stretches = lru_cache(maxsize=512)(self._load_trip_stretches)
+
+    def warm_up(self) -> None:
+        """Build the indexes now so the first query is not slow."""
+        self._ensure_stop_time_index()
+        self._shapes.warm_up()
+
+    def route_details(self, route_id: str) -> RouteDetails:
+        details = self._route_details.get(route_id)
+        if details is None:
+            raise ValueError(f"Unknown GTFS route_id: {route_id}")
+        return details
+
+    def route_ids(self) -> tuple[str, ...]:
+        return tuple(self._routes)
+
+    def stop_records(self) -> tuple[StopRecord, ...]:
+        return tuple(
+            StopRecord(
+                stop_id=stop.stop_id,
+                name=stop.name,
+                location_type=stop.location_type,
+                parent_station=stop.parent_station,
+                lat=stop.lat,
+                lon=stop.lon,
+            )
+            for stop in self._stops_by_index
+        )
+
+    def served_route_ids_by_stop(self) -> Mapping[str, frozenset[str]]:
+        """Route ids with at least one boardable or alightable event per stop."""
+        served = self._served_route_ids
+        if served is not None:
+            return served
+        _, trip_events = self._ensure_stop_time_index()
+        with self._index_lock:
+            if self._served_route_ids is None:
+                collected: dict[str, set[str]] = defaultdict(set)
+                offsets = trip_events.trip_offsets
+                for trip_index, trip in enumerate(self._trips_by_index):
+                    for event in range(offsets[trip_index], offsets[trip_index + 1]):
+                        if (
+                            trip_events.pickup_types[event] == 0
+                            or trip_events.drop_off_types[event] == 0
+                        ):
+                            stop = self._stops_by_index[trip_events.stop_indexes[event]]
+                            collected[stop.stop_id].add(trip.route_id)
+                self._served_route_ids = {
+                    stop_id: frozenset(route_ids)
+                    for stop_id, route_ids in collected.items()
+                }
+            return self._served_route_ids
 
     def _ensure_stop_time_index(
         self,
@@ -424,6 +652,141 @@ class LocalGtfsSchedulePlanner:
             if self._trip_time_index is None:
                 raise LocalGtfsDataError("The local stop-time index was not initialized")
             return self._stop_time_index, self._trip_time_index
+
+    def scheduled_path(
+        self,
+        *,
+        trip_id: str,
+        from_stop_id: str,
+        to_stop_id: str,
+        departure_time: str,
+    ) -> tuple[ScheduledPathStop, ...]:
+        """List the scheduled stops a trip passes between boarding and alighting.
+
+        The boarding event is the one at `from_stop_id` whose formatted
+        departure equals `departure_time`; the path ends at the first later
+        event at `to_stop_id`. Both endpoints are included.
+        """
+        _, board_event, alight_event = self._ride_events(
+            trip_id=trip_id,
+            from_stop_id=from_stop_id,
+            to_stop_id=to_stop_id,
+            departure_time=departure_time,
+        )
+        _, trip_events = self._ensure_stop_time_index()
+        path: list[ScheduledPathStop] = []
+        for event in range(board_event, alight_event + 1):
+            stop = self._stops_by_index[trip_events.stop_indexes[event]]
+            path.append(
+                ScheduledPathStop(
+                    stop_id=stop.stop_id,
+                    stop_name=stop.name,
+                    lat=stop.lat,
+                    lon=stop.lon,
+                    arrival_time=_format_gtfs_time(trip_events.arrival_seconds[event]),
+                    departure_time=_format_gtfs_time(trip_events.departure_seconds[event]),
+                )
+            )
+        return tuple(path)
+
+    def ride_shape(
+        self,
+        *,
+        trip_id: str,
+        from_stop_id: str,
+        to_stop_id: str,
+        departure_time: str,
+    ) -> tuple[Point, ...] | None:
+        """The track of the ride that `scheduled_path` lists, or None without one."""
+        trip_index, board_event, alight_event = self._ride_events(
+            trip_id=trip_id,
+            from_stop_id=from_stop_id,
+            to_stop_id=to_stop_id,
+            departure_time=departure_time,
+        )
+        shape_id = self._trips_by_index[trip_index].shape_id
+        if shape_id is None:
+            return None
+        _, trip_events = self._ensure_stop_time_index()
+        start = trip_events.trip_offsets[trip_index]
+        end = trip_events.trip_offsets[trip_index + 1]
+        # All stops of the trip: the ones before the ride tell the passes of a loop apart.
+        stop_indexes = tuple(trip_events.stop_indexes[start:end])
+        try:
+            stretches = self._trip_stretches(shape_id, stop_indexes)
+        except _NoShape:
+            return None
+        return join_stretches(
+            stretches,
+            self._stop_points(stop_indexes),
+            board_event - start,
+            alight_event - start,
+        )
+
+    def _load_trip_stretches(
+        self, shape_id: str, stop_indexes: tuple[int, ...]
+    ) -> tuple[Stretch, ...]:
+        shape = self._shapes.points(shape_id)
+        if shape is None:
+            raise _NoShape
+        return trip_stretches(shape, self._stop_points(stop_indexes))
+
+    def _stop_points(self, stop_indexes: tuple[int, ...]) -> list[Point | None]:
+        stops = (self._stops_by_index[index] for index in stop_indexes)
+        return [
+            None if stop.lat is None or stop.lon is None else (stop.lat, stop.lon)
+            for stop in stops
+        ]
+
+    def _ride_events(
+        self,
+        *,
+        trip_id: str,
+        from_stop_id: str,
+        to_stop_id: str,
+        departure_time: str,
+    ) -> tuple[int, int, int]:
+        """The trip index and the boarding and alighting events of a ride."""
+        for name, value in (
+            ("trip_id", trip_id),
+            ("from_stop_id", from_stop_id),
+            ("to_stop_id", to_stop_id),
+            ("departure_time", departure_time),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty text")
+        trip_index = self._trip_index_by_id.get(trip_id)
+        if trip_index is None:
+            raise ValueError(f"Unknown GTFS trip_id: {trip_id}")
+        from_index = self._stop_index_by_id.get(from_stop_id)
+        if from_index is None:
+            raise ValueError(f"Unknown GTFS stop_id: {from_stop_id}")
+        to_index = self._stop_index_by_id.get(to_stop_id)
+        if to_index is None:
+            raise ValueError(f"Unknown GTFS stop_id: {to_stop_id}")
+
+        _, trip_events = self._ensure_stop_time_index()
+        start = trip_events.trip_offsets[trip_index]
+        end = trip_events.trip_offsets[trip_index + 1]
+        stop_indexes = trip_events.stop_indexes
+        board_event = next(
+            (
+                event
+                for event in range(start, end)
+                if stop_indexes[event] == from_index
+                and _format_gtfs_time(trip_events.departure_seconds[event]) == departure_time
+            ),
+            None,
+        )
+        if board_event is None:
+            raise ValueError("No scheduled boarding matches the trip, stop and departure time")
+        alight_event = next(
+            (event for event in range(board_event + 1, end) if stop_indexes[event] == to_index),
+            None,
+        )
+        if alight_event is None:
+            raise ValueError("The trip does not reach to_stop_id after boarding")
+        return trip_index, board_event, alight_event
 
 
     def find_next_scheduled_departures(
@@ -447,21 +810,16 @@ class LocalGtfsSchedulePlanner:
         if type(limit) is not int or not 1 <= limit <= MAX_DEPARTURE_RESULTS:
             raise ValueError(f"limit must be between 1 and {MAX_DEPARTURE_RESULTS}")
         departure_after_seconds = parse_gtfs_time(departure_after)
-        stop = self._boardable_stop(stop_id)
+        self._boardable_stop(stop_id)
         if self._has_frequency_rows():
             raise UnsupportedFrequencyService(
                 "The local departure board does not expand frequencies.txt service"
             )
 
-        active_services = self._active_service_ids(service_date)
-        active_trip_indexes = {
-            index
-            for index, trip in enumerate(self._trips_by_index)
-            if trip.service_id in active_services
-        }
+        active_trip_indexes = self._active_trips(service_date)
         if not active_trip_indexes:
             return ()
-        stop_time_index, trip_events = self._ensure_stop_time_index()
+        stop_time_index, _ = self._ensure_stop_time_index()
         events = stop_time_index.get(stop_id)
         if events is None:
             return ()
@@ -478,30 +836,113 @@ class LocalGtfsSchedulePlanner:
             pickup_type = events.pickup_types[row_index]
             if trip_index not in active_trip_indexes or pickup_type == 1:
                 continue
-            trip = self._trips_by_index[trip_index]
-            event_index = events.event_indexes[row_index]
-            headsign_index = trip_events.stop_headsign_indexes[event_index]
-            stop_headsign = self._stop_headsign_texts[headsign_index]
-            departure_seconds = events.departure_seconds[row_index]
             departures.append(
-                ScheduledDeparture(
-                    stop_id=stop.stop_id,
-                    stop_name=stop.name,
-                    trip_id=trip.trip_id,
-                    route_id=trip.route_id,
-                    route_short_name=self._routes[trip.route_id],
-                    trip_headsign=stop_headsign or trip.headsign,
-                    direction_id=trip.direction_id,
-                    service_date=service_date,
-                    departure_time=_format_gtfs_time(departure_seconds),
-                    stop_sequence=events.sequences[row_index],
-                    pickup_type=pickup_type,
-                    scheduled_wait_seconds=departure_seconds - departure_after_seconds,
+                self._scheduled_departure(
+                    events, row_index, service_date, departure_after_seconds
                 )
             )
             if len(departures) == limit:
                 break
         return tuple(departures)
+
+    def departures_between(
+        self,
+        *,
+        stop_ids: Sequence[str],
+        service_date: date,
+        from_time: str,
+        until_time: str,
+    ) -> tuple[ScheduledDeparture, ...]:
+        """All departures of one station's platforms in the window, both ends included.
+
+        They come by departure. Only what the journey search would board counts:
+        `pickup_type` 0, and never the last call of a trip. Nor is there one for a
+        trip that only goes on to these platforms: for the passenger it ends here.
+        """
+        stop_ids = _stop_id_tuple(stop_ids, "stop_ids")
+        if type(service_date) is not date:
+            raise ValueError("service_date must be a date, not a datetime")
+        from_seconds = parse_gtfs_time(from_time)
+        until_seconds = parse_gtfs_time(until_time)
+        for stop_id in stop_ids:
+            self._boardable_stop(stop_id)
+        if self._has_frequency_rows():
+            raise UnsupportedFrequencyService(
+                "The local departure board does not expand frequencies.txt service"
+            )
+
+        active_trip_indexes = self._active_trips(service_date)
+        if not active_trip_indexes:
+            return ()
+        stop_time_index, trip_events = self._ensure_stop_time_index()
+        station_stop_indexes = {self._stop_index_by_id[stop_id] for stop_id in stop_ids}
+        found: list[tuple[int, ScheduledDeparture]] = []
+        for events in _present_columns(stop_time_index, stop_ids):
+            # A trip may call here twice at the same time.
+            seen: set[tuple[int, int]] = set()
+            first_ordered_position = bisect_left(
+                events.departure_order,
+                from_seconds,
+                key=events.departure_seconds.__getitem__,
+            )
+            for ordered_position in range(first_ordered_position, len(events.departure_order)):
+                row_index = events.departure_order[ordered_position]
+                departure_seconds = events.departure_seconds[row_index]
+                if departure_seconds > until_seconds:
+                    break
+                trip_index = events.trip_indexes[row_index]
+                if trip_index not in active_trip_indexes or events.pickup_types[row_index] != 0:
+                    continue
+                later_events = range(
+                    events.event_indexes[row_index] + 1, trip_events.trip_offsets[trip_index + 1]
+                )
+                if (
+                    # True for the last call of a trip too: it has no later one.
+                    all(
+                        trip_events.stop_indexes[event] in station_stop_indexes
+                        for event in later_events
+                    )
+                    or trip_events.arrival_seconds[later_events[0]] < departure_seconds
+                    or (trip_index, departure_seconds) in seen
+                ):
+                    continue
+                seen.add((trip_index, departure_seconds))
+                found.append(
+                    (
+                        departure_seconds,
+                        self._scheduled_departure(events, row_index, service_date, from_seconds),
+                    )
+                )
+        found.sort(key=lambda timed: timed[0])
+        return tuple(departure for _, departure in found)
+
+    def _scheduled_departure(
+        self,
+        events: _StopTimeColumns,
+        row_index: int,
+        service_date: date,
+        wanted_seconds: int,
+    ) -> ScheduledDeparture:
+        _, trip_events = self._ensure_stop_time_index()
+        event_index = events.event_indexes[row_index]
+        stop = self._stops_by_index[trip_events.stop_indexes[event_index]]
+        trip = self._trips_by_index[events.trip_indexes[row_index]]
+        stop_headsign = self._stop_headsign_texts[trip_events.stop_headsign_indexes[event_index]]
+        departure_seconds = events.departure_seconds[row_index]
+        return ScheduledDeparture(
+            stop_id=stop.stop_id,
+            stop_name=stop.name,
+            trip_id=trip.trip_id,
+            route_id=trip.route_id,
+            route_short_name=self._routes[trip.route_id],
+            trip_headsign=stop_headsign or trip.headsign,
+            direction_id=trip.direction_id,
+            service_date=service_date,
+            departure_time=_format_gtfs_time(departure_seconds),
+            stop_sequence=events.sequences[row_index],
+            pickup_type=events.pickup_types[row_index],
+            scheduled_wait_seconds=departure_seconds - wanted_seconds,
+        )
 
     def find_direct_journeys(
         self,
@@ -518,75 +959,133 @@ class LocalGtfsSchedulePlanner:
         booking or driver coordination and are not surfaced as itineraries;
         type 1 does not allow boarding.
         """
-        if not isinstance(origin_stop_id, str) or not origin_stop_id.strip():
-            raise ValueError("origin_stop_id must be non-empty text")
-        if not isinstance(destination_stop_id, str) or not destination_stop_id.strip():
-            raise ValueError("destination_stop_id must be non-empty text")
+        _require_stop_id(origin_stop_id, "origin_stop_id")
+        _require_stop_id(destination_stop_id, "destination_stop_id")
+        return self._direct_journeys_between(
+            (origin_stop_id,),
+            (destination_stop_id,),
+            service_date=service_date,
+            departure_after=departure_after,
+            limit=limit,
+        )
+
+    def find_direct_journeys_between(
+        self,
+        *,
+        origin_stop_ids: Sequence[str],
+        destination_stop_ids: Sequence[str],
+        service_date: date,
+        departure_after: str,
+        arrive_by: str | None = None,
+        limit: int = 5,
+        latest_first: bool = False,
+        without_route_ids: frozenset[str] = frozenset(),
+    ) -> tuple[DirectScheduledJourney, ...]:
+        """Direct journeys from any origin platform to any destination platform.
+
+        One entry per trip (its best boarding/alighting pair), ordered by
+        departure. Sets must be non-empty, disjoint boardable platforms.
+        An arrival at ``arrive_by`` itself still counts. ``latest_first`` gives
+        the last ``limit`` departures in place of the first, the latest first.
+        """
+        origins, destinations = _disjoint_stop_id_sets(
+            origin_stop_ids, destination_stop_ids
+        )
+        return self._direct_journeys_between(
+            origins,
+            destinations,
+            service_date=service_date,
+            departure_after=departure_after,
+            arrive_by=arrive_by,
+            limit=limit,
+            latest_first=latest_first,
+            without_route_ids=without_route_ids,
+        )
+
+    def _direct_journeys_between(
+        self,
+        origin_stop_ids: tuple[str, ...],
+        destination_stop_ids: tuple[str, ...],
+        *,
+        service_date: date,
+        departure_after: str,
+        arrive_by: str | None = None,
+        limit: int,
+        latest_first: bool = False,
+        without_route_ids: frozenset[str] = frozenset(),
+    ) -> tuple[DirectScheduledJourney, ...]:
         if type(service_date) is not date:
             raise ValueError("service_date must be a date, not a datetime")
         if type(limit) is not int or not 1 <= limit <= MAX_JOURNEY_RESULTS:
             raise ValueError(f"limit must be between 1 and {MAX_JOURNEY_RESULTS}")
         departure_after_seconds = parse_gtfs_time(departure_after)
-        origin = self._boardable_stop(origin_stop_id)
-        destination = self._boardable_stop(destination_stop_id)
+        arrive_by_seconds = parse_gtfs_time(arrive_by) if arrive_by is not None else None
+        for stop_id in origin_stop_ids + destination_stop_ids:
+            self._boardable_stop(stop_id)
         if self._has_frequency_rows():
             raise UnsupportedFrequencyService(
                 "The local direct-journey search does not expand frequencies.txt service"
             )
-        if origin_stop_id == destination_stop_id:
+        # Only the single-stop entry point can reach this with shared stops.
+        if not set(origin_stop_ids).isdisjoint(destination_stop_ids):
             return ()
 
-        active_services = self._active_service_ids(service_date)
-        active_trip_indexes = {
-            index
-            for index, trip in enumerate(self._trips_by_index)
-            if trip.service_id in active_services
-        }
+        active_trip_indexes = self._active_trips_without(service_date, without_route_ids)
         if not active_trip_indexes:
             return ()
 
         stop_time_index, trip_events = self._ensure_stop_time_index()
-        origin_events = stop_time_index.get(origin_stop_id)
-        destination_events = stop_time_index.get(destination_stop_id)
-        if origin_events is None or destination_events is None:
+        origin_columns = _present_columns(stop_time_index, origin_stop_ids)
+        destination_columns = _present_columns(stop_time_index, destination_stop_ids)
+        if not origin_columns or not destination_columns:
             return ()
 
-        destination_by_trip: dict[int, list[tuple[int, int, int]]] = defaultdict(list)
-        for index, trip_index in enumerate(destination_events.trip_indexes):
-            if trip_index in active_trip_indexes:
-                destination_by_trip[trip_index].append(
-                    (
-                        destination_events.sequences[index],
-                        destination_events.arrival_seconds[index],
-                        destination_events.drop_off_types[index],
+        destination_by_trip: dict[int, list[tuple[int, int, int, int]]] = defaultdict(list)
+        for destination_events in destination_columns:
+            for index, trip_index in enumerate(destination_events.trip_indexes):
+                if trip_index in active_trip_indexes and (
+                    arrive_by_seconds is None
+                    or destination_events.arrival_seconds[index] <= arrive_by_seconds
+                ):
+                    destination_by_trip[trip_index].append(
+                        (
+                            destination_events.sequences[index],
+                            destination_events.arrival_seconds[index],
+                            destination_events.drop_off_types[index],
+                            destination_events.event_indexes[index],
+                        )
                     )
-                )
         for events in destination_by_trip.values():
             events.sort(key=lambda event: event[0])
 
         origin_by_trip: dict[int, list[tuple[int, int, int]]] = defaultdict(list)
-        for index, trip_index in enumerate(origin_events.trip_indexes):
-            departure_seconds = origin_events.departure_seconds[index]
-            if (
-                trip_index in active_trip_indexes
-                and departure_seconds >= departure_after_seconds
-                and origin_events.pickup_types[index] == 0
-            ):
-                origin_by_trip[trip_index].append(
-                    (
-                        origin_events.sequences[index],
-                        departure_seconds,
-                        origin_events.event_indexes[index],
+        for origin_events in origin_columns:
+            for index, trip_index in enumerate(origin_events.trip_indexes):
+                departure_seconds = origin_events.departure_seconds[index]
+                if (
+                    trip_index in active_trip_indexes
+                    and departure_seconds >= departure_after_seconds
+                    and origin_events.pickup_types[index] == 0
+                ):
+                    origin_by_trip[trip_index].append(
+                        (
+                            origin_events.sequences[index],
+                            departure_seconds,
+                            origin_events.event_indexes[index],
+                        )
                     )
-                )
 
         journeys: list[DirectScheduledJourney] = []
         for trip_index, origin_events_for_trip in origin_by_trip.items():
-            best_journey: tuple[int, int, int, int, int] | None = None
+            best_journey: tuple[int, int, int, int, int, int] | None = None
+            best_order: tuple[int, ...] = ()
             for origin_sequence, departure_seconds, origin_event_index in origin_events_for_trip:
-                for destination_sequence, arrival_seconds, drop_off_type in (
-                    destination_by_trip.get(trip_index, ())
-                ):
+                for (
+                    destination_sequence,
+                    arrival_seconds,
+                    drop_off_type,
+                    destination_event_index,
+                ) in destination_by_trip.get(trip_index, ()):
                     if (
                         destination_sequence <= origin_sequence
                         or arrival_seconds < departure_seconds
@@ -599,12 +1098,26 @@ class LocalGtfsSchedulePlanner:
                         destination_sequence,
                         origin_sequence,
                         origin_event_index,
+                        destination_event_index,
                     )
-                    if best_journey is None or candidate < best_journey:
-                        best_journey = candidate
+                    # A trip that calls here twice counts from its last call.
+                    order = (-departure_seconds, *candidate) if latest_first else candidate
+                    if best_journey is None or order < best_order:
+                        best_journey, best_order = candidate, order
             if best_journey is None:
                 continue
-            arrival_seconds, departure_seconds, _, _, origin_event_index = best_journey
+            (
+                arrival_seconds,
+                departure_seconds,
+                _,
+                _,
+                origin_event_index,
+                destination_event_index,
+            ) = best_journey
+            origin = self._stops_by_index[trip_events.stop_indexes[origin_event_index]]
+            destination = self._stops_by_index[
+                trip_events.stop_indexes[destination_event_index]
+            ]
             trip = self._trips_by_index[trip_index]
             headsign_index = trip_events.stop_headsign_indexes[origin_event_index]
             stop_headsign = self._stop_headsign_texts[headsign_index]
@@ -630,7 +1143,7 @@ class LocalGtfsSchedulePlanner:
             sorted(
                 journeys,
                 key=lambda journey: (
-                    parse_gtfs_time(journey.departure_time),
+                    parse_gtfs_time(journey.departure_time) * (-1 if latest_first else 1),
                     parse_gtfs_time(journey.arrival_time),
                     journey.route_id,
                     journey.trip_id,
@@ -646,99 +1159,573 @@ class LocalGtfsSchedulePlanner:
         service_date: date,
         departure_after: str,
     ) -> ScheduledJourney | None:
-        """Find a schedule-only route, considering only regular pickup_type 0."""
-        if not isinstance(origin_stop_id, str) or not origin_stop_id.strip():
-            raise ValueError("origin_stop_id must be non-empty text")
-        if not isinstance(destination_stop_id, str) or not destination_stop_id.strip():
-            raise ValueError("destination_stop_id must be non-empty text")
+        """Find a schedule-only route, considering only regular pickup_type 0.
+
+        Returns None when no journey arrives within
+        EARLIEST_JOURNEY_MAX_HORIZON_SECONDS of departure_after.
+        """
+        _require_stop_id(origin_stop_id, "origin_stop_id")
+        _require_stop_id(destination_stop_id, "destination_stop_id")
+        journeys = self._next_journeys_between(
+            (origin_stop_id,),
+            (destination_stop_id,),
+            service_date=service_date,
+            departure_after=departure_after,
+            limit=1,
+        )
+        return journeys[0] if journeys else None
+
+    def find_earliest_journey_between(
+        self,
+        *,
+        origin_stop_ids: Sequence[str],
+        destination_stop_ids: Sequence[str],
+        service_date: date,
+        departure_after: str,
+    ) -> ScheduledJourney | None:
+        """Earliest-arrival route from any origin platform to any destination one.
+
+        One label-setting pass seeds every origin platform; sets must be
+        non-empty, disjoint boardable platforms. Returns None when no journey
+        arrives within EARLIEST_JOURNEY_MAX_HORIZON_SECONDS of departure_after.
+        """
+        journeys = self.find_next_journeys_between(
+            origin_stop_ids=origin_stop_ids,
+            destination_stop_ids=destination_stop_ids,
+            service_date=service_date,
+            departure_after=departure_after,
+            limit=1,
+        )
+        return journeys[0] if journeys else None
+
+    def find_next_journeys_between(
+        self,
+        *,
+        origin_stop_ids: Sequence[str],
+        destination_stop_ids: Sequence[str],
+        service_date: date,
+        departure_after: str,
+        arrive_by: str | None = None,
+        limit: int,
+        least_transfers: int = 0,
+        most_transfers: int | None = None,
+        without_route_ids: frozenset[str] = frozenset(),
+        first_arrival: str | None = None,
+        with_variants: bool = False,
+    ) -> tuple[ScheduledJourney, ...]:
+        """The earliest-arrival route and the ones worth taking after it.
+
+        Each next journey departs later and arrives later than the one before
+        it. Of those that arrive at the same time it is the one with the fewest
+        changes, and of these the last to leave. None is given that another one
+        beats, even one not given: leaving no earlier, arriving no later and with
+        no more changes. The first is find_earliest_journey_between's; the same
+        arrival window applies to all, so there may be fewer than ``limit``.
+        ``arrive_by``, itself included, takes the place of that window, and
+        journeys with fewer than ``least_transfers`` are passed over. Those with
+        more than ``most_transfers`` are not looked for. ``first_arrival``, when it
+        is known that none arrives before it, only saves time.
+        ``with_variants`` adds after each journey but the last of ``limit``, and does not
+        count, those that arrive at the same time and leave later, with more changes.
+        """
+        if type(limit) is not int or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        origins, destinations = _disjoint_stop_id_sets(
+            origin_stop_ids, destination_stop_ids
+        )
+        journeys = self._next_journeys_between(
+            origins,
+            destinations,
+            service_date=service_date,
+            departure_after=departure_after,
+            arrive_by=arrive_by,
+            limit=limit,
+            least_transfers=least_transfers,
+            most_transfers=most_transfers,
+            without_route_ids=without_route_ids,
+            first_arrival=first_arrival,
+        )
+        if with_variants:
+            return journeys
+        return tuple(
+            journey
+            for index, journey in enumerate(journeys)
+            if index == 0 or journey.arrival_time != journeys[index - 1].arrival_time
+        )
+
+    def _next_journeys_between(
+        self,
+        origin_stop_ids: tuple[str, ...],
+        destination_stop_ids: tuple[str, ...],
+        *,
+        service_date: date,
+        departure_after: str,
+        arrive_by: str | None = None,
+        limit: int,
+        least_transfers: int = 0,
+        most_transfers: int | None = None,
+        without_route_ids: frozenset[str] = frozenset(),
+        first_arrival: str | None = None,
+    ) -> tuple[ScheduledJourney, ...]:
+        departure_after_seconds = parse_gtfs_time(departure_after)
+        whole_seconds = (
+            parse_gtfs_time(arrive_by) - departure_after_seconds
+            if arrive_by is not None
+            else EARLIEST_JOURNEY_MAX_HORIZON_SECONDS
+        )
+        # Several are found faster in one search, which ends with the last one.
+        spans: Iterable[int] = (whole_seconds,)
+        if limit == 1:
+            least_seconds = self._least_seconds_between(origin_stop_ids, destination_stop_ids)
+            if first_arrival is not None:
+                least_seconds = max(
+                    least_seconds, parse_gtfs_time(first_arrival) - departure_after_seconds
+                )
+            spans = _growing_spans(whole_seconds, least_seconds)
+        journeys: tuple[ScheduledJourney, ...] = ()
+        for span_seconds in spans:
+            journeys = self._search(
+                # In stop_id order so equal-cost ties do not depend on caller order.
+                {stop_id: departure_after_seconds for stop_id in sorted(origin_stop_ids)},
+                destination_stop_ids,
+                service_date=service_date,
+                arrive_by_seconds=departure_after_seconds + span_seconds,
+                limit=limit,
+                least_transfers=least_transfers,
+                most_transfers=most_transfers,
+                without_route_ids=without_route_ids,
+            )
+            if journeys:
+                break
+        return journeys
+
+    def _least_seconds_between(
+        self, origin_stop_ids: Sequence[str], destination_stop_ids: Sequence[str]
+    ) -> int:
+        """No journey between these stops takes less, however good the connections."""
+        self._ensure_stop_time_index()
+        try:
+            origins = [self._stop_index_by_id[stop_id] for stop_id in origin_stop_ids]
+            destinations = frozenset(
+                self._stop_index_by_id[stop_id] for stop_id in destination_stop_ids
+            )
+        except KeyError:
+            # The search itself refuses an unknown stop.
+            return 0
+        least_seconds = self._least_seconds_to(destinations)
+        return min(
+            least_seconds.get(origin, EARLIEST_JOURNEY_MAX_HORIZON_SECONDS) for origin in origins
+        )
+
+    def find_latest_journeys_between(
+        self,
+        *,
+        origin_stop_ids: Sequence[str],
+        destination_stop_ids: Sequence[str],
+        service_date: date,
+        arrive_by: str,
+        limit: int,
+        depart_from: str | None = None,
+        most_transfers: int | None = None,
+        without_route_ids: frozenset[str] = frozenset(),
+        last_departure: str | None = None,
+    ) -> tuple[ScheduledJourney, ...]:
+        """Journeys that arrive by then, the latest departure first; each next one
+        leaves and arrives earlier.
+
+        An arrival at ``arrive_by`` itself still counts. None leaves before
+        ``depart_from`` or more than EARLIEST_JOURNEY_MAX_HORIZON_SECONDS before
+        ``arrive_by``. With fewer than ``limit``, these are all there are.
+        ``last_departure``, when it is known that none leaves after it, only saves time.
+        """
+        if type(limit) is not int or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        origins, destinations = _disjoint_stop_id_sets(origin_stop_ids, destination_stop_ids)
+        arrive_by_seconds = parse_gtfs_time(arrive_by)
+        earliest_start = max(
+            0,
+            arrive_by_seconds - EARLIEST_JOURNEY_MAX_HORIZON_SECONDS,
+            parse_gtfs_time(depart_from) if depart_from is not None else 0,
+        )
+        latest: list[ScheduledJourney] = []
+        whole_seconds = arrive_by_seconds - earliest_start
+        least_seconds = self._least_seconds_between(origins, destinations)
+        if last_departure is not None:
+            least_seconds = max(
+                least_seconds, arrive_by_seconds - parse_gtfs_time(last_departure)
+            )
+        # One search when depart_from is given.
+        spans = (
+            _growing_spans(whole_seconds, least_seconds)
+            if depart_from is None
+            else (whole_seconds,)
+        )
+        for span_seconds in spans:
+            start = arrive_by_seconds - span_seconds
+            journeys = self._search(
+                {stop_id: start for stop_id in sorted(origins)},
+                destinations,
+                service_date=service_date,
+                arrive_by_seconds=arrive_by_seconds,
+                limit=None,
+                most_transfers=most_transfers,
+                without_route_ids=without_route_ids,
+            )
+            # They leave later and later, two of them perhaps with the same arrival.
+            latest = []
+            for journey in reversed(journeys):
+                if not latest or parse_gtfs_time(journey.arrival_time) < parse_gtfs_time(
+                    latest[-1].arrival_time
+                ):
+                    latest.append(journey)
+            if len(latest) >= limit:
+                break
+        return tuple(latest[:limit])
+
+    def find_journey_after_missed_connection(
+        self,
+        *,
+        stop_id: str,
+        missed_departure_time: str,
+        destination_stop_ids: Sequence[str],
+        service_date: date,
+        most_legs: int,
+        without_route_ids: frozenset[str] = frozenset(),
+    ) -> ScheduledJourney | None:
+        """The earliest arrival for someone at a platform whose trip has just left.
+
+        Leaving from another platform takes the time of its transfer rule or
+        pathway. The usual arrival window counts from the missed departure.
+        """
+        _require_stop_id(stop_id, "stop_id")
+        destinations = _stop_id_tuple(destination_stop_ids, "destination_stop_ids")
+        missed_seconds = parse_gtfs_time(missed_departure_time)
+        # Times are shown in minutes: the next one leaves in a later minute.
+        departures_from = {stop_id: (missed_seconds // 60 + 1) * 60}
+        for to_stop_id, rules, pathway in self._transfer_options_from(stop_id):
+            if to_stop_id == stop_id or to_stop_id in destinations:
+                continue
+            # Without a trip on either side, only the rules for everyone apply.
+            general = [rule for rule in rules if rule.specificity == _GENERAL_TRANSFER]
+            transfer_type = general[0].transfer_type if general else None
+            if transfer_type in (3, 4, 5) or (pathway is None and transfer_type in (None, 0)):
+                continue
+            seconds = max(
+                (general[0].min_transfer_time_seconds or 0) if general else 0,
+                pathway.traversal_seconds if pathway is not None else 0,
+            )
+            departures_from[to_stop_id] = max(departures_from[stop_id], missed_seconds + seconds)
+        journeys = self._search(
+            dict(sorted(departures_from.items())),
+            destinations,
+            service_date=service_date,
+            arrive_by_seconds=missed_seconds + EARLIEST_JOURNEY_MAX_HORIZON_SECONDS,
+            limit=1,
+            most_transfers=most_legs - 1,
+            without_route_ids=without_route_ids,
+            # They are there already: leaving later is no advantage.
+            prefer_later_departure=False,
+        )
+        return journeys[0] if journeys else None
+
+    def find_other_ways_between(
+        self,
+        *,
+        origin_stop_ids: Sequence[str],
+        destination_stop_ids: Sequence[str],
+        service_date: date,
+        departure_after: str,
+        window_end: str | None = None,
+        arrive_by: str | None = None,
+        best: ScheduledJourney,
+        most_transfers: int | None = None,
+        without_route_ids: frozenset[str] = frozenset(),
+    ) -> tuple[ScheduledJourney, ...]:
+        """Journeys that do a part of ``best`` differently, by arrival.
+
+        For each of its two longest rides, the earliest arrival without any line
+        that covers the same two stations, unless it arrives much later than ``best`` or
+        takes more than one ride more, or more than ``most_transfers`` changes. None
+        arrives after ``window_end``, the usual window from ``departure_after`` when
+        not given.
+
+        With ``arrive_by``, given in place of ``window_end``, it is the latest departure
+        that arrives by then, unless it leaves much earlier than ``best``, and the
+        latest departure comes first.
+        """
+        origins, destinations = _disjoint_stop_id_sets(origin_stop_ids, destination_stop_ids)
+        departure_after_seconds = parse_gtfs_time(departure_after)
+        most_delay_seconds = max(_OTHER_WAY_LEAST_DELAY_SECONDS, best.duration_seconds // 2)
+        if arrive_by is not None:
+            departure_after_seconds = max(
+                departure_after_seconds, parse_gtfs_time(best.departure_time) - most_delay_seconds
+            )
+            arrive_by_seconds = parse_gtfs_time(arrive_by)
+        else:
+            arrive_by_seconds = min(
+                parse_gtfs_time(best.arrival_time) + most_delay_seconds,
+                parse_gtfs_time(window_end)
+                if window_end is not None
+                else departure_after_seconds + EARLIEST_JOURNEY_MAX_HORIZON_SECONDS,
+            )
+        if most_transfers is None or most_transfers > len(best.legs):
+            most_transfers = len(best.legs)
+        ways: list[ScheduledJourney] = []
+        longest = sorted(best.legs, key=lambda leg: leg.duration_seconds, reverse=True)[:2]
+        for leg in longest:
+            # Each one found leaves later than the one before it.
+            for journey in self._search(
+                {stop_id: departure_after_seconds for stop_id in sorted(origins)},
+                destinations,
+                service_date=service_date,
+                arrive_by_seconds=arrive_by_seconds,
+                limit=1 if arrive_by is None else None,
+                most_transfers=most_transfers,
+                without_route_ids=without_route_ids
+                | self._route_ids_linking(leg.from_stop_id, leg.to_stop_id, service_date),
+            )[-1:]:
+                if journey not in ways:
+                    ways.append(journey)
+        if arrive_by is not None:
+            ways.sort(
+                key=lambda journey: (
+                    -parse_gtfs_time(journey.departure_time),
+                    parse_gtfs_time(journey.arrival_time),
+                )
+            )
+        else:
+            ways.sort(key=lambda journey: parse_gtfs_time(journey.arrival_time))
+        return tuple(ways)
+
+    def _route_ids_linking(
+        self, from_stop_id: str, to_stop_id: str, service_date: date
+    ) -> frozenset[str]:
+        """Routes that call at the station of the first stop and later at that of the second."""
+        stop_time_index, _ = self._ensure_stop_time_index()
+        active_trip_indexes = self._active_trips(service_date)
+        first_event_by_trip: dict[int, int] = {}
+        for events in _present_columns(stop_time_index, self._station_stop_ids(from_stop_id)):
+            for trip_index, event_index in zip(events.trip_indexes, events.event_indexes):
+                if trip_index in active_trip_indexes:
+                    first_event_by_trip[trip_index] = min(
+                        event_index, first_event_by_trip.get(trip_index, event_index)
+                    )
+        return frozenset(
+            self._trips_by_index[trip_index].route_id
+            for events in _present_columns(stop_time_index, self._station_stop_ids(to_stop_id))
+            for trip_index, event_index in zip(events.trip_indexes, events.event_indexes)
+            if event_index > first_event_by_trip.get(trip_index, event_index)
+        )
+
+    def _station_stop_ids(self, stop_id: str) -> Sequence[str]:
+        parent_station = self._stops[stop_id].parent_station
+        return self._station_platforms_by_id[parent_station] if parent_station else (stop_id,)
+
+    def _load_active_trips(self, service_date: date) -> frozenset[int]:
+        active_services = self._active_service_ids(service_date)
+        return frozenset(
+            index
+            for index, trip in enumerate(self._trips_by_index)
+            if trip.service_id in active_services
+        )
+
+    def _active_trips_without(
+        self, service_date: date, without_route_ids: frozenset[str]
+    ) -> frozenset[int]:
+        active_trip_indexes = self._active_trips(service_date)
+        if not without_route_ids:
+            return active_trip_indexes
+        return frozenset(
+            index
+            for index in active_trip_indexes
+            if self._trips_by_index[index].route_id not in without_route_ids
+        )
+
+    def _search(
+        self,
+        departures_from: Mapping[str, int],
+        destination_stop_ids: tuple[str, ...],
+        *,
+        service_date: date,
+        arrive_by_seconds: int,
+        limit: int | None,
+        without_route_ids: frozenset[str] = frozenset(),
+        most_transfers: int | None = None,
+        least_transfers: int = 0,
+        prefer_later_departure: bool = True,
+    ) -> tuple[ScheduledJourney, ...]:
+        """Journeys that board first at one of these stops, each from its own time on.
+
+        They come by arrival, of the same arrival those with fewer changes first, and
+        leave later and later. Without a ``limit``, that is all in time.
+
+        A ``limit`` counts one for each arrival, the first: the next one leaves and
+        arrives later than that. The others of its arrival come too, and may leave
+        after the next one, which none of them beats. The search ends with the last
+        one counted.
+        """
         if type(service_date) is not date:
             raise ValueError("service_date must be a date, not a datetime")
-        departure_after_seconds = parse_gtfs_time(departure_after)
-        origin = self._boardable_stop(origin_stop_id)
-        destination = self._boardable_stop(destination_stop_id)
+        # For the earliest arrival alone, of two ways to the same train the one with fewer
+        # changes is enough. It hides later departures, and what is too few changes.
+        every_departure = limit != 1 or least_transfers > 0
+        origin_stop_ids = tuple(departures_from)
+        departure_after_seconds = min(departures_from.values())
+        for stop_id in origin_stop_ids + destination_stop_ids:
+            self._boardable_stop(stop_id)
         if self._has_frequency_rows():
             raise UnsupportedFrequencyService(
                 "The local journey search does not expand frequencies.txt service"
             )
-        if origin_stop_id == destination_stop_id:
-            return None
+        # Only the single-stop entry point can reach this with shared stops.
+        if not set(origin_stop_ids).isdisjoint(destination_stop_ids):
+            return ()
 
-        active_services = self._active_service_ids(service_date)
-        active_trip_indexes = {
-            index
-            for index, trip in enumerate(self._trips_by_index)
-            if trip.service_id in active_services
-        }
+        active_trip_indexes = self._active_trips_without(service_date, without_route_ids)
         if not active_trip_indexes:
-            return None
+            return ()
 
         stop_time_index, trip_events = self._ensure_stop_time_index()
-        origin_events = stop_time_index.get(origin_stop_id)
-        if origin_events is None:
-            return None
-
-        labels: list[_SearchLabel] = []
-        best_label_by_state: dict[tuple[int, int], int] = {}
-        queue: list[tuple[int, int, int, int, int, int]] = []
-        first_origin_row = bisect_left(
-            origin_events.departure_order,
-            departure_after_seconds,
-            key=origin_events.departure_seconds.__getitem__,
+        origin_columns = [
+            (columns, first_departure_seconds)
+            for stop_id, first_departure_seconds in departures_from.items()
+            if (columns := stop_time_index.get(stop_id)) is not None
+        ]
+        if not origin_columns:
+            return ()
+        destination_stop_indexes = frozenset(
+            self._stop_index_by_id[stop_id] for stop_id in destination_stop_ids
         )
-        for ordered_position in range(first_origin_row, len(origin_events.departure_order)):
-            row_index = origin_events.departure_order[ordered_position]
-            trip_index = origin_events.trip_indexes[row_index]
-            event_index = origin_events.event_indexes[row_index]
-            if (
-                trip_index not in active_trip_indexes
-                or origin_events.pickup_types[row_index] != 0
-            ):
-                continue
-            position = event_index - trip_events.trip_offsets[trip_index]
-            next_position = position + 1
-            if next_position >= (
-                trip_events.trip_offsets[trip_index + 1]
-                - trip_events.trip_offsets[trip_index]
-            ):
-                continue
-            next_event = event_index + 1
-            departure_seconds = origin_events.departure_seconds[row_index]
-            if trip_events.arrival_seconds[next_event] < departure_seconds:
-                continue
-            self._enqueue_search_label(
-                _SearchLabel(
-                    trip_index=trip_index,
-                    position=next_position,
-                    parent_label_id=None,
-                    board_position=position,
-                    transfer_from_parent=None,
-                    transfer_count=0,
-                    origin_departure_seconds=departure_seconds,
-                ),
-                labels,
-                best_label_by_state,
-                queue,
+
+        # Labels are popped by the arrival at the destination they could still
+        # make at best. That is never later than the real one, so destinations
+        # are popped in arrival order: the first is the earliest overall, and
+        # going on finds the next ones.
+        least_seconds = self._least_seconds_to(destination_stop_indexes)
+        horizon_seconds = arrive_by_seconds
+        # Per stop, the (transfers, origin departure) of the labels that
+        # already changed there.
+        changed_at: dict[tuple[int, object], list[tuple[int, int]]] = {}
+        changes_by_stop: dict[
+            int,
+            tuple[
+                tuple[tuple[str, tuple[_TransferRule, ...], _PathwayPath | None], ...],
+                bool,
+                bool,
+            ],
+        ] = {}
+        lanes_by_stop: dict[int, tuple[list[tuple[int, int, int, int]], ...]] = {}
+        found: list[ScheduledJourney] = []
+        # Of the journey that the next one has to leave after, and the latest of its arrival.
+        last_departure_seconds = -1
+        latest_variant_seconds = -1
+        last_arrival_seconds = -1
+        # The (transfers, origin departure) of those that do not count.
+        variants: list[tuple[int, int]] = []
+        arrivals_found = 0
+        labels: list[_SearchLabel] = []
+        best_label_by_state: dict[tuple[int, int, int], int] = {}
+        queue: list[tuple[int, int, int, int, int, int, int]] = []
+        for origin_events, first_departure_seconds in origin_columns:
+            first_origin_row = bisect_left(
+                origin_events.departure_order,
+                first_departure_seconds,
+                key=origin_events.departure_seconds.__getitem__,
             )
+            for ordered_position in range(
+                first_origin_row, len(origin_events.departure_order)
+            ):
+                row_index = origin_events.departure_order[ordered_position]
+                # Departure > horizon implies arrival > horizon.
+                if origin_events.departure_seconds[row_index] > horizon_seconds:
+                    break
+                trip_index = origin_events.trip_indexes[row_index]
+                event_index = origin_events.event_indexes[row_index]
+                if (
+                    trip_index not in active_trip_indexes
+                    or origin_events.pickup_types[row_index] != 0
+                ):
+                    continue
+                position = event_index - trip_events.trip_offsets[trip_index]
+                next_position = position + 1
+                if next_position >= (
+                    trip_events.trip_offsets[trip_index + 1]
+                    - trip_events.trip_offsets[trip_index]
+                ):
+                    continue
+                next_event = event_index + 1
+                departure_seconds = origin_events.departure_seconds[row_index]
+                if trip_events.arrival_seconds[next_event] < departure_seconds:
+                    continue
+                self._enqueue_search_label(
+                    _SearchLabel(
+                        trip_index=trip_index,
+                        position=next_position,
+                        parent_label_id=None,
+                        board_position=position,
+                        transfer_from_parent=None,
+                        transfer_count=0,
+                        origin_departure_seconds=departure_seconds,
+                    ),
+                    labels,
+                    best_label_by_state,
+                    queue,
+                    horizon_seconds,
+                    least_seconds,
+                    every_departure,
+                    least_transfers,
+                )
 
         while queue:
-            _, _, _, _, _, label_id = heappop(queue)
+            *_, label_id = heappop(queue)
             label = labels[label_id]
-            state = (label.trip_index, label.position)
+            state = _label_state(label, every_departure)
             if best_label_by_state.get(state) != label_id:
+                continue
+            # What leaves no later than a journey found before arrives later too.
+            if every_departure and label.origin_departure_seconds <= last_departure_seconds:
+                continue
+            # Nor is it any better than a variant with no more changes that leaves no earlier.
+            if any(
+                transfer_count <= label.transfer_count
+                and origin_departure >= label.origin_departure_seconds
+                for transfer_count, origin_departure in variants
+            ):
                 continue
             event_index = trip_events.trip_offsets[label.trip_index] + label.position
             current_arrival = trip_events.arrival_seconds[event_index]
             current_stop_index = trip_events.stop_indexes[event_index]
             current_stop = self._stops_by_index[current_stop_index]
             if (
-                current_stop.stop_id == destination_stop_id
+                current_stop_index in destination_stop_indexes
                 and trip_events.drop_off_types[event_index] == 0
             ):
-                return self._journey_from_search_labels(
-                    label_id,
-                    labels,
-                    service_date,
+                if label.transfer_count < least_transfers:
+                    continue
+                is_next_arrival = current_arrival > last_arrival_seconds
+                # Leaving no later than the journey before it, this one
+                # only arrives later or changes more: nobody would choose it.
+                if label.origin_departure_seconds <= (
+                    last_departure_seconds if is_next_arrival else latest_variant_seconds
+                ):
+                    continue
+                found.append(
+                    self._journey_from_search_labels(
+                        label_id,
+                        labels,
+                        service_date,
+                    )
                 )
+                arrivals_found += is_next_arrival
+                if arrivals_found == limit:
+                    break
+                latest_variant_seconds = label.origin_departure_seconds
+                last_arrival_seconds = current_arrival
+                if is_next_arrival or limit is None:
+                    last_departure_seconds = label.origin_departure_seconds
+                else:
+                    variants.append((label.transfer_count, label.origin_departure_seconds))
+                continue
 
             next_position = label.position + 1
             if next_position < (
@@ -761,38 +1748,70 @@ class LocalGtfsSchedulePlanner:
                         labels,
                         best_label_by_state,
                         queue,
+                        horizon_seconds,
+                        least_seconds,
+                        every_departure,
+                        least_transfers,
                     )
 
-            if trip_events.drop_off_types[event_index] != 0:
+            if (
+                trip_events.drop_off_types[event_index] != 0
+                or label.transfer_count == most_transfers
+            ):
                 continue
-            transfer_options = self._transfer_options_from(current_stop.stop_id)
+            current_trip = self._trips_by_index[label.trip_index]
+            changes = changes_by_stop.get(current_stop_index)
+            if changes is None:
+                options = self._transfer_options_from(current_stop.stop_id)
+                rules_here = [rule for _, rules, _ in options for rule in rules]
+                changes = (
+                    options,
+                    any(rule.from_trip_id for rule in rules_here),
+                    any(rule.from_route_id for rule in rules_here),
+                )
+                changes_by_stop[current_stop_index] = changes
+            transfer_options, by_trip, by_route = changes
+            # Someone who got here no later, with no more changes and without
+            # having left earlier, can catch all that this one can. Where rules
+            # depend on the arriving trip or route, that holds only among
+            # people arriving with the same one.
+            arrived_with = (
+                label.trip_index if by_trip else current_trip.route_id if by_route else None
+            )
+            earlier = changed_at.setdefault((current_stop_index, arrived_with), [])
+            if any(
+                transfer_count <= label.transfer_count
+                and (
+                    not prefer_later_departure
+                    or origin_departure >= label.origin_departure_seconds
+                )
+                for transfer_count, origin_departure in earlier
+            ):
+                continue
+            earlier.append((label.transfer_count, label.origin_departure_seconds))
             for to_stop_id, rules, pathway in transfer_options:
                 target_events = stop_time_index.get(to_stop_id)
                 if target_events is None:
                     continue
-                first_departure = bisect_left(
-                    target_events.departure_order,
-                    current_arrival,
-                    key=target_events.departure_seconds.__getitem__,
-                )
-                for ordered_position in range(
-                    first_departure,
-                    len(target_events.departure_order),
-                ):
-                    row_index = target_events.departure_order[ordered_position]
-                    next_trip_index = target_events.trip_indexes[row_index]
-                    if (
-                        next_trip_index not in active_trip_indexes
-                        or next_trip_index == label.trip_index
-                        or target_events.pickup_types[row_index] != 0
-                    ):
-                        continue
-                    next_trip = self._trips_by_index[next_trip_index]
-                    current_trip = self._trips_by_index[label.trip_index]
+                to_stop_index = self._stop_index_by_id[to_stop_id]
+                lanes = lanes_by_stop.get(to_stop_index)
+                if lanes is None:
+                    lanes = self._boardable_lanes(
+                        target_events,
+                        trip_events,
+                        active_trip_indexes,
+                        departure_after_seconds,
+                        horizon_seconds - least_seconds.get(to_stop_index, horizon_seconds),
+                    )
+                    lanes_by_stop[to_stop_index] = lanes
+                pathway_seconds = pathway.traversal_seconds if pathway is not None else 0
+                for lane in lanes:
+                    # Trips with a transfer rule of their own are alone in
+                    # their lane, so one rule holds for the whole lane.
                     transfer_rule = self._select_transfer_rule(
                         rules,
                         current_trip,
-                        next_trip,
+                        self._trips_by_index[lane[0][2]],
                     ) if rules else None
                     if transfer_rule is None and pathway is None:
                         continue
@@ -809,34 +1828,23 @@ class LocalGtfsSchedulePlanner:
                         if transfer_rule is not None
                         else 0
                     )
-                    pathway_seconds = (
-                        pathway.traversal_seconds if pathway is not None else 0
-                    )
                     # The transfer minimum covers the connection as a whole;
                     # do not add the same in-station traversal a second time.
                     minimum_seconds = max(rule_minimum, pathway_seconds)
-                    departure_seconds = target_events.departure_seconds[row_index]
-                    if departure_seconds - current_arrival < minimum_seconds:
+                    # Only the first trip to catch: later ones of the lane get
+                    # nowhere sooner.
+                    first = bisect_left(lane, (current_arrival + minimum_seconds,))
+                    if first < len(lane) and lane[first][2] == label.trip_index:
+                        first += 1
+                    if first == len(lane):
                         continue
-
-                    board_event = target_events.event_indexes[row_index]
-                    next_position = board_event - trip_events.trip_offsets[next_trip_index] + 1
-                    trip_length = (
-                        trip_events.trip_offsets[next_trip_index + 1]
-                        - trip_events.trip_offsets[next_trip_index]
-                    )
-                    if next_position >= trip_length:
-                        continue
-                    next_event = board_event + 1
-                    if trip_events.arrival_seconds[next_event] < departure_seconds:
-                        continue
+                    _, _, next_trip_index, board_position = lane[first]
                     self._enqueue_search_label(
                         _SearchLabel(
                             trip_index=next_trip_index,
-                            position=next_position,
+                            position=board_position + 1,
                             parent_label_id=label_id,
-                            board_position=board_event
-                            - trip_events.trip_offsets[next_trip_index],
+                            board_position=board_position,
                             transfer_from_parent=_TransferInfo(transfer_rule, pathway),
                             transfer_count=label.transfer_count + 1,
                             origin_departure_seconds=label.origin_departure_seconds,
@@ -844,20 +1852,84 @@ class LocalGtfsSchedulePlanner:
                         labels,
                         best_label_by_state,
                         queue,
+                        horizon_seconds,
+                        least_seconds,
+                        every_departure,
+                        least_transfers,
                     )
-        return None
+        return tuple(found)
+
+    def _boardable_lanes(
+        self,
+        stop_events: _StopTimeColumns,
+        trip_events: _TripTimeColumns,
+        active_trip_indexes: frozenset[int],
+        departure_after_seconds: int,
+        departure_until_seconds: int,
+    ) -> tuple[list[tuple[int, int, int, int]], ...]:
+        """The stop's departures in the window as (departure, rank, trip, position).
+
+        One list per lane and position in the trip, which may call here twice.
+        """
+        lanes: dict[tuple[int, int], list[tuple[int, int, int, int]]] = defaultdict(list)
+        first_departure = bisect_left(
+            stop_events.departure_order,
+            departure_after_seconds,
+            key=stop_events.departure_seconds.__getitem__,
+        )
+        for ordered_position in range(first_departure, len(stop_events.departure_order)):
+            row_index = stop_events.departure_order[ordered_position]
+            departure_seconds = stop_events.departure_seconds[row_index]
+            if departure_seconds > departure_until_seconds:
+                break
+            trip_index = stop_events.trip_indexes[row_index]
+            if trip_index not in active_trip_indexes or stop_events.pickup_types[row_index] != 0:
+                continue
+            next_event = stop_events.event_indexes[row_index] + 1
+            if (
+                next_event >= trip_events.trip_offsets[trip_index + 1]
+                or trip_events.arrival_seconds[next_event] < departure_seconds
+            ):
+                continue
+            position = next_event - 1 - trip_events.trip_offsets[trip_index]
+            lanes[trip_events.lanes[trip_index], position].append(
+                (departure_seconds, trip_events.lane_ranks[trip_index], trip_index, position)
+            )
+        for lane in lanes.values():
+            lane.sort()
+        return tuple(lanes.values())
 
     def _enqueue_search_label(
         self,
         label: _SearchLabel,
         labels: list[_SearchLabel],
-        best_label_by_state: dict[tuple[int, int], int],
-        queue: list[tuple[int, int, int, int, int, int]],
+        best_label_by_state: dict[tuple[int, int, int], int],
+        queue: list[tuple[int, int, int, int, int, int, int]],
+        horizon_seconds: int,
+        least_seconds: Mapping[int, int],
+        every_departure: bool,
+        least_transfers: int,
     ) -> None:
+        """Queue a label unless it cannot reach a destination by the horizon."""
         trip_events = self._trip_time_index
         if trip_events is None:
             raise LocalGtfsDataError("The local stop-time index was not initialized")
-        state = (label.trip_index, label.position)
+        event_index = trip_events.trip_offsets[label.trip_index] + label.position
+        arrival_seconds = trip_events.arrival_seconds[event_index]
+        seconds_left = least_seconds.get(trip_events.stop_indexes[event_index])
+        if seconds_left is None or arrival_seconds + seconds_left > horizon_seconds:
+            return
+        state = _label_state(label, every_departure)
+        if every_departure:
+            # Too few changes are no way at all, so they hide nothing.
+            for fewer_transfers in range(least_transfers, label.transfer_count):
+                better_id = best_label_by_state.get((*state[:2], fewer_transfers))
+                if (
+                    better_id is not None
+                    and labels[better_id].origin_departure_seconds
+                    >= label.origin_departure_seconds
+                ):
+                    return
         existing_id = best_label_by_state.get(state)
         candidate_cost = (label.transfer_count, -label.origin_departure_seconds)
         if existing_id is not None:
@@ -871,11 +1943,11 @@ class LocalGtfsSchedulePlanner:
         label_id = len(labels)
         labels.append(label)
         best_label_by_state[state] = label_id
-        event_index = trip_events.trip_offsets[label.trip_index] + label.position
         heappush(
             queue,
             (
-                trip_events.arrival_seconds[event_index],
+                arrival_seconds + seconds_left,
+                arrival_seconds,
                 label.transfer_count,
                 -label.origin_departure_seconds,
                 label.trip_index,
@@ -1029,6 +2101,7 @@ class LocalGtfsSchedulePlanner:
             departure_time=_format_gtfs_time(departure_seconds),
             arrival_time=_format_gtfs_time(arrival_seconds),
             duration_seconds=arrival_seconds - departure_seconds,
+            direction_id=trip.direction_id,
         )
 
     def _load_stop_time_index(self) -> dict[str, _StopTimeColumns]:
@@ -1118,8 +2191,126 @@ class LocalGtfsSchedulePlanner:
             trip_events.trip_offsets[offset_index] = event_count
         for columns in index.values():
             columns.sort_by_departure()
+        self._assign_trip_lanes(trip_events)
+        self._least_seconds_into = self._load_least_seconds(index, trip_events)
         self._trip_time_index = trip_events
         return index
+
+    def _assign_trip_lanes(self, trip_events: _TripTimeColumns) -> None:
+        """Group the trips among which only the first one to catch matters.
+
+        A lane holds trips of one route with the same stops and the same
+        boarding rules, ordered so that none overtakes the one before it.
+        """
+        trips_with_own_rules = {
+            trip_id
+            for rules in self._transfer_rules_by_pair.values()
+            for rule in rules
+            for trip_id in (rule.from_trip_id, rule.to_trip_id)
+            if trip_id is not None
+        }
+        trips_by_pattern: dict[tuple[object, ...], list[int]] = defaultdict(list)
+        times: list[tuple[array[int], array[int]]] = []
+        for trip_index, trip in enumerate(self._trips_by_index):
+            events = slice(
+                trip_events.trip_offsets[trip_index],
+                trip_events.trip_offsets[trip_index + 1],
+            )
+            departures = trip_events.departure_seconds[events]
+            arrivals = trip_events.arrival_seconds[events]
+            times.append((departures, arrivals))
+            runs_forward = all(map(le, arrivals, departures)) and all(
+                map(le, departures, arrivals[1:])
+            )
+            alone = not runs_forward or trip.trip_id in trips_with_own_rules
+            trips_by_pattern[
+                (
+                    trip.route_id,
+                    trip_events.stop_indexes[events].tobytes(),
+                    trip_events.pickup_types[events].tobytes(),
+                    trip_events.drop_off_types[events].tobytes(),
+                    trip_index if alone else None,
+                )
+            ].append(trip_index)
+
+        trip_events.lanes = array("I", bytes(4 * len(self._trips_by_index)))
+        trip_events.lane_ranks = array("I", bytes(4 * len(self._trips_by_index)))
+        lane_count = 0
+        for trip_indexes in trips_by_pattern.values():
+            trip_indexes.sort(key=times.__getitem__)
+            open_lanes: list[tuple[int, int, int]] = []
+            for trip_index in trip_indexes:
+                departures, arrivals = times[trip_index]
+                for position, (lane, rank, last_trip_index) in enumerate(open_lanes):
+                    last_departures, last_arrivals = times[last_trip_index]
+                    if all(map(le, last_departures, departures)) and all(
+                        map(le, last_arrivals, arrivals)
+                    ):
+                        rank += 1
+                        open_lanes[position] = (lane, rank, trip_index)
+                        break
+                else:
+                    lane, rank = lane_count, 0
+                    lane_count += 1
+                    open_lanes.append((lane, rank, trip_index))
+                trip_events.lanes[trip_index] = lane
+                trip_events.lane_ranks[trip_index] = rank
+
+    def _load_least_seconds(
+        self,
+        stop_time_index: Mapping[str, _StopTimeColumns],
+        trip_events: _TripTimeColumns,
+    ) -> tuple[tuple[tuple[int, int], ...], ...]:
+        """Per stop, the stops one step before it and the least time that takes.
+
+        A step is a ride to the next stop of a trip, on any day, or a change.
+        """
+        least: list[dict[int, int]] = [{} for _ in self._stops_by_index]
+        for trip_index in range(len(self._trips_by_index)):
+            for event in range(
+                trip_events.trip_offsets[trip_index],
+                trip_events.trip_offsets[trip_index + 1] - 1,
+            ):
+                seconds = trip_events.arrival_seconds[event + 1] - max(
+                    trip_events.arrival_seconds[event],
+                    trip_events.departure_seconds[event],
+                )
+                into = least[trip_events.stop_indexes[event + 1]]
+                from_stop_index = trip_events.stop_indexes[event]
+                if seconds < into.get(from_stop_index, seconds + 1):
+                    into[from_stop_index] = max(seconds, 0)
+        for from_stop_id in stop_time_index:
+            from_stop_index = self._stop_index_by_id[from_stop_id]
+            for to_stop_id, rules, pathway in self._transfer_options_from(from_stop_id):
+                seconds = max(
+                    min((rule.min_transfer_time_seconds or 0 for rule in rules), default=0),
+                    pathway.traversal_seconds if pathway is not None else 0,
+                )
+                into = least[self._stop_index_by_id[to_stop_id]]
+                if seconds < into.get(from_stop_index, seconds + 1):
+                    into[from_stop_index] = seconds
+        return tuple(tuple(into.items()) for into in least)
+
+    def _load_least_seconds_to(self, destination_stop_indexes: frozenset[int]) -> dict[int, int]:
+        """Least time from each stop to a destination, however good the connections.
+
+        Stops from which none can be reached within the search window are left out.
+        """
+        least = dict.fromkeys(destination_stop_indexes, 0)
+        queue = [(0, stop_index) for stop_index in sorted(destination_stop_indexes)]
+        while queue:
+            seconds, stop_index = heappop(queue)
+            if seconds > least[stop_index]:
+                continue
+            for from_stop_index, step_seconds in self._least_seconds_into[stop_index]:
+                candidate = seconds + step_seconds
+                if (
+                    candidate <= EARLIEST_JOURNEY_MAX_HORIZON_SECONDS
+                    and candidate < least.get(from_stop_index, candidate + 1)
+                ):
+                    least[from_stop_index] = candidate
+                    heappush(queue, (candidate, from_stop_index))
+        return least
 
     def _boardable_stop(self, stop_id: str) -> _Stop:
         stop = self._stops.get(stop_id)
@@ -1137,7 +2328,17 @@ class LocalGtfsSchedulePlanner:
             route_id = row.get("route_id", "")
             if not route_id or route_id in routes:
                 raise LocalGtfsDataError("Blank or duplicate route_id in routes.txt")
-            routes[route_id] = _optional_text(row.get("route_short_name"))
+            short_name = _optional_text(row.get("route_short_name"))
+            routes[route_id] = short_name
+            self._route_details[route_id] = RouteDetails(
+                route_id=route_id,
+                short_name=short_name,
+                route_type=_optional_integer(
+                    row.get("route_type"), field="route_type", filename="routes.txt"
+                ),
+                color=_normalised_route_color(row.get("route_color")),
+                agency_id=_optional_text(row.get("agency_id")),
+            )
         return routes
 
     def _load_stops(self) -> dict[str, _Stop]:
@@ -1168,6 +2369,8 @@ class LocalGtfsSchedulePlanner:
                 location_type=0 if location_type is None else location_type,
                 parent_station=_optional_text(row.get("parent_station")),
                 stop_access=stop_access,
+                lat=_optional_coordinate(row.get("stop_lat"), field="stop_lat", limit=90),
+                lon=_optional_coordinate(row.get("stop_lon"), field="stop_lon", limit=180),
             )
         return stops
 
@@ -1341,9 +2544,12 @@ class LocalGtfsSchedulePlanner:
                 field="traversal_time",
                 filename="pathways.txt",
             )
-            if traversal_seconds is None:
+            # GTFS requires a positive traversal_time. A zero value carries no
+            # usable timing, so it is skipped like a missing one instead of
+            # making the whole snapshot unavailable; negative values still fail.
+            if traversal_seconds is None or traversal_seconds == 0:
                 continue
-            if traversal_seconds <= 0:
+            if traversal_seconds < 0:
                 raise LocalGtfsDataError("traversal_time must be positive")
             adjacency[from_stop_id].append(
                 _PathwayEdge(
@@ -1541,6 +2747,7 @@ class LocalGtfsSchedulePlanner:
                 service_id=service_id,
                 headsign=_optional_text(row.get("trip_headsign")),
                 direction_id=direction_id,
+                shape_id=_optional_text(row.get("shape_id")),
             )
         return trips
 

@@ -5,30 +5,59 @@ export interface SnapshotMetadata {
   calendar_max_date?: string;
 }
 
-export interface StopMatch {
+export type TransitMode =
+  | 'u_bahn' | 's_bahn' | 'tram' | 'bus' | 'regional' | 'ferry' | 'other';
+
+export interface StationLine {
+  short_name: string;
+  mode: TransitMode;
+  color: string | null;
+}
+
+export interface Station {
+  station_id: string;
+  name: string;
+  child_stop_ids: string[];
+  /** Ids and names of nearby stops of the same place that were joined in this station. */
+  other_station_ids?: string[];
+  other_names?: string[];
+  lines: StationLine[];
+}
+
+export interface StationListResponse {
+  snapshot: SnapshotMetadata & {
+    calendar_min_date: string;
+    calendar_max_date: string;
+  };
+  stations: Station[];
+}
+
+export interface PathStop {
   stop_id: string;
   stop_name: string;
-  location_type: number;
-  parent_station_id?: string | null;
-  platform_code?: string | null;
+  lat: number | null;
+  lon: number | null;
+  arrival_time: string;
+  departure_time: string;
 }
 
-export interface StopSearchResponse {
-  snapshot: SnapshotMetadata;
-  matches: StopMatch[];
-}
-
-export interface StopSearchRequest {
-  query: string;
-  limit: number;
-}
-
-export interface JourneySearchRequest {
-  origin_stop_id: string;
-  destination_stop_id: string;
+export interface StationJourneySearchRequest {
+  origin_station_id: string;
+  destination_station_id: string;
   service_date: string;
   departure_after: string;
   direct_limit: number;
+}
+
+/** How to go on from a platform whose trip has just left. */
+export interface AfterMissedConnection {
+  service_date: string;
+  departure_time: string;
+  arrival_time: string;
+  from_stop_id: string;
+  from_stop_name: string;
+  from_platform_code: string | null;
+  lines: { route_short_name: string | null; route_mode: TransitMode; route_color: string | null }[];
 }
 
 export interface ScheduledJourney {
@@ -36,6 +65,7 @@ export interface ScheduledJourney {
   route_id: string;
   route_short_name: string | null;
   trip_headsign: string | null;
+  agency_id?: string | null;
   direction_id: number | null;
   service_date: string;
   origin_stop_id: string;
@@ -47,6 +77,9 @@ export interface ScheduledJourney {
   departure_time: string;
   arrival_time: string;
   duration_seconds: number;
+  route_mode: TransitMode;
+  route_color: string | null;
+  path_stops: PathStop[];
   operation_confirmed: false;
 }
 
@@ -55,6 +88,8 @@ export interface ScheduledLeg {
   route_id: string;
   route_short_name: string | null;
   trip_headsign: string | null;
+  agency_id?: string | null;
+  direction_id?: number | null;
   from_stop_id: string;
   from_stop_name: string;
   from_platform_code?: string | null;
@@ -64,6 +99,9 @@ export interface ScheduledLeg {
   departure_time: string;
   arrival_time: string;
   duration_seconds: number;
+  route_mode: TransitMode;
+  route_color: string | null;
+  path_stops: PathStop[];
 }
 
 export interface ScheduledTransfer {
@@ -78,6 +116,8 @@ export interface ScheduledTransfer {
   pathway_stop_ids: string[];
   pathway_ids: string[];
   pathway_modes: number[];
+  /** Only with the alternatives; null when no good way to go on was found. */
+  if_missed?: AfterMissedConnection | null;
 }
 
 export interface TransferSuggestion {
@@ -99,6 +139,10 @@ export interface JourneySearchResponse {
   operation_message: string;
   direct_journeys: ScheduledJourney[];
   transfer_suggestion: TransferSuggestion | null;
+  /** The next ones after it, when there is no direct journey. Absent from an older service. */
+  later_transfer_suggestions?: TransferSuggestion[];
+  /** Journeys by other lines, a little slower. Only with the alternatives. */
+  other_ways?: TransferSuggestion[];
 }
 
 export interface PlannerErrorEnvelope {

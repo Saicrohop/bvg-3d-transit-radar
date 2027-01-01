@@ -2,7 +2,7 @@
 import { dateLocale, type Locale, type Translator } from '../i18n'
 import { berlinNow, gtfsTimeToEpochMs } from './berlinTime'
 import { formatGtfsTime, timesOf, timelineOf, type JourneyItem } from './journeyFormat'
-import { clockOf, lineLabel, platformLabel } from './journeyText'
+import { clockOf, estimatedMinutes, lineLabel, platformLabel } from './journeyText'
 import { shortStopName, shownPair } from './stopName'
 
 /** `stop` is where to board, when it is not at the main stop of the chosen station. */
@@ -10,10 +10,10 @@ function boardingName(item: JourneyItem, stop: string | null): string {
   return stop ?? shortStopName(timelineOf(item).legs[0].stops[0].name)
 }
 
-/** The date, the lines and their times, and that they are those of the timetable. */
+/** The date, the lines and their times, which changes are estimated, and that the times are those of the timetable. */
 export function journeyAsText(item: JourneyItem, t: Translator, locale: Locale, stop: string | null = null): string {
   const { service_date, departure_time, arrival_time } = timesOf(item)
-  const { legs } = timelineOf(item)
+  const { legs, transfers } = timelineOf(item)
   // The day it leaves, which after midnight is not the service date. Later days are marked against it.
   const { date: day } = clockOf(departure_time, service_date)
   const time = (value: string) => formatGtfsTime(value, service_date, day)
@@ -32,7 +32,9 @@ export function journeyAsText(item: JourneyItem, t: Translator, locale: Locale, 
       const name = index === 0 ? boardingName(item, stop) : shortStopName(from.name)
       const platform = platformLabel(from.platform, mode, t)
       const line = lineLabel(lineName, mode, t)
+      const estimate = estimatedMinutes(transfers[index - 1])
       return [
+        ...(estimate === null ? [] : [t('estimatedChange', { minutes: estimate })]),
         [`${time(from.time)} ${name}`, platform].filter(Boolean).join(', '),
         headsign ? `${line} → ${shortStopName(headsign)}` : line,
         `${time(to.time)} ${shortStopName(to.name)}`,

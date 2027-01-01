@@ -6,7 +6,7 @@ import { I18nProvider, type Locale } from '../i18n'
 import type { JourneyItem } from './journeyFormat'
 import { StopTimeline } from './StopTimeline'
 import { directJourneyFixture, transferItem, transferWithPathFixture } from './testFixtures'
-import type { ScheduledTransfer } from './types'
+import type { AfterMissedConnection, ScheduledTransfer } from './types'
 
 function renderTimeline(item: JourneyItem, locale: Locale = 'en') {
   return render(<I18nProvider locale={locale}><StopTimeline item={item} /></I18nProvider>)
@@ -101,6 +101,51 @@ describe('StopTimeline', () => {
     renderTimeline(withTransfer({ pathway_traversal_seconds: 61 }))
 
     expect(screen.getByText('walk about 2 min (timetable data)')).toBeTruthy()
+  })
+
+  it.each<[Locale, string]>([
+    ['en', 'allow about 7 min to change (our estimate)'],
+    ['de', 'plane etwa 7 min zum Umsteigen ein (unsere Schätzung)'],
+    ['pt', 'reserve cerca de 7 min para a troca (estimativa nossa)'],
+  ])('tells the time of an estimated change as an estimate, not as a walk (%s)', (locale, text) => {
+    const { container } = renderTimeline(withTransfer({ estimated_transfer_seconds: 420 }), locale)
+
+    const box = container.querySelector('.planner-transfer')!
+    expect([...box.children].map((line) => line.textContent).slice(2)).toEqual([text])
+    expect(box.textContent).not.toMatch(/walk|Fußweg|a pé|caminhada/)
+  })
+
+  it('says nothing of an estimate for a change that the planner did not estimate', () => {
+    renderTimeline(withTransfer({ estimated_transfer_seconds: null }))
+
+    expect(screen.queryByText(/estimate/)).toBeNull()
+  })
+
+  it.each<[Locale, string]>([
+    ['en', 'estimated change'],
+    ['de', 'Umstieg geschätzt'],
+    ['pt', 'troca estimada'],
+  ])('marks a way to go on that itself needs an estimated change (%s)', (locale, mark) => {
+    const after = {
+      service_date: '2026-11-03', departure_time: '24:14:00', arrival_time: '24:25:00',
+      from_stop_id: 'de:transfer-b', from_stop_name: 'S Potsdamer Platz', from_platform_code: '1',
+      lines: [{ route_short_name: 'S2', route_mode: 's_bahn' as const, route_color: null }],
+    }
+    const missed = () => document.querySelector('.planner-missed-connection')!.textContent!
+    const shown = (over: Partial<AfterMissedConnection>) => {
+      cleanup()
+      renderTimeline(withTransfer({ if_missed: { ...after, ...over } }), locale)
+      return missed()
+    }
+    const plain = shown({})
+
+    expect(shown({ has_estimated_transfer: false })).toBe(plain)
+    expect(shown({ has_estimated_transfer: true })).toBe(`${plain} · ${mark}`)
+    // After the stop and platform of another place to board.
+    const elsewhere = shown({ from_stop_id: 'x', from_platform_code: '4' })
+    expect(elsewhere).not.toBe(plain)
+    expect(shown({ from_stop_id: 'x', from_platform_code: '4', has_estimated_transfer: true }))
+      .toBe(`${elsewhere} · ${mark}`)
   })
 
   it.each<[Locale, string]>([

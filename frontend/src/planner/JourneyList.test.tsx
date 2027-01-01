@@ -212,6 +212,42 @@ describe('JourneyList', () => {
     expect(cards()[0].querySelector('.planner-card-facts')?.textContent).toContain(text)
   })
 
+  it.each([
+    ['en', '13 min, 2 changes, estimated change, Platform 2'],
+    ['de', '13 min, 2 Umstiege, Umstieg geschätzt, Gleis 2'],
+    ['pt', '13 min, 2 trocas, troca estimada, Plataforma 2'],
+  ] as const)('says once that changes are estimated, without a total on foot (%s)', (locale, facts) => {
+    const { transfers } = u2S25Item().suggestion
+    const estimated = { ...transfers[0], pathway_traversal_seconds: null, estimated_transfer_seconds: 420 }
+    const three = suggestion(['U2', 'U6', 'M10'])
+    three.legs[0].from_platform_code = '2'
+    renderList(response({
+      direct_journeys: [],
+      transfer_suggestion: {
+        ...three, departure_time: '19:57:00', arrival_time: '20:10:54', duration_seconds: 834,
+        transfers: [estimated, estimated],
+      },
+    }), { locale })
+
+    expect(cards()[0].querySelector('.planner-card-facts')?.textContent).toBe(facts)
+    expect(labels()[0]).toContain(`, ${facts}`)
+  })
+
+  it.each([
+    ['official', { pathway_traversal_seconds: 60, estimated_transfer_seconds: null }, '2 changes, about 5 min walk'],
+    ['estimated', { pathway_traversal_seconds: null, estimated_transfer_seconds: 420 }, '2 changes, estimated change'],
+  ])('shows no total on foot beside an estimated change, the other one being %s', (_, second, text) => {
+    const { transfers } = u2S25Item().suggestion
+    renderList(response({
+      direct_journeys: [],
+      transfer_suggestion: { ...suggestion(['U2', 'U6', 'M10']), transfers: [transfers[0], { ...transfers[0], ...second }] },
+    }))
+
+    const facts = cards()[0].querySelector('.planner-card-facts')?.textContent
+    expect(facts).toContain(text)
+    if (second.estimated_transfer_seconds !== null) expect(facts).not.toContain('walk')
+  })
+
   // The feed has seconds that are not shown: the duration has to match the times beside it.
   it.each([
     ['hidden seconds', '2026-12-11', '08:04:00', '08:20:30', 990, '08:04 – 08:20', 16],

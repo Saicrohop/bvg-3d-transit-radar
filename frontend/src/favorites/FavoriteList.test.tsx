@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider, type Locale } from '../i18n'
 import type { JourneyItem } from '../planner/journeyFormat'
-import { directJourneyFixture } from '../planner/testFixtures'
+import { directJourneyFixture, u2S25Item } from '../planner/testFixtures'
 import type { Station } from '../planner/types'
 import { FavoriteList } from './FavoriteList'
 import type { FavoriteJourney } from './favorites'
@@ -163,6 +163,16 @@ describe('FavoriteList', () => {
     const described = button('Find journeys for Work').getAttribute('aria-describedby')!
     expect(document.getElementById(described)!.textContent)
       .toContain('Platform 4, from Nollendorfplatz Tram, departs in 6 minutes')
+  })
+
+  it('says of a saved journey that a change is estimated, to the eye and to a screen reader', () => {
+    const item = u2S25Item({ pathway_traversal_seconds: null, estimated_transfer_seconds: 420 })
+    setup({ journeys: [WORK], upcoming: new Map([[WORK.id, item]]), now: new Date('2026-12-11T18:51:00Z') })
+    const card = screen.getByRole('article', { name: 'Work' })
+
+    expect(within(card).getByText('19:57 – 20:10, 13 min, 1 change, estimated change, Platform 2')).toBeTruthy()
+    const described = button('Find journeys for Work').getAttribute('aria-describedby')!
+    expect(document.getElementById(described)!.textContent).toContain(', 1 change, estimated change, ')
   })
 
   it.each([

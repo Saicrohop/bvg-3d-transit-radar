@@ -117,6 +117,21 @@ describe('messages', () => {
       .toBe('Falls du diese Verbindung verpasst: U2 um 08:12, Ankunft 08:28 (10 min später)')
   })
 
+  it('marks an estimated change in the approved words', () => {
+    const words = (locale: Locale) => (['estimatedChange', 'estimatedChangeShort', 'hasEstimatedChange'] as const)
+      .map((key) => createTranslator(locale)(key, { minutes: 7 }))
+
+    expect(words('en')).toEqual([
+      'allow about 7 min to change (our estimate)', 'allow about 7 min (estimate)', 'estimated change',
+    ])
+    expect(words('de')).toEqual([
+      'plane etwa 7 min zum Umsteigen ein (unsere Schätzung)', 'etwa 7 min einplanen (Schätzung)', 'Umstieg geschätzt',
+    ])
+    expect(words('pt')).toEqual([
+      'reserve cerca de 7 min para a troca (estimativa nossa)', 'reserve cerca de 7 min (estimativa)', 'troca estimada',
+    ])
+  })
+
   it('falls back to English when a key is missing at run time', () => {
     const original = de.from
     delete (de as Partial<typeof de>).from

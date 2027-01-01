@@ -54,7 +54,16 @@ function walkMinutes(seconds: number): number {
   return Math.max(1, Math.ceil(seconds / 60))
 }
 
-/** "13 min, 1 change, about 4 min walk, Platform 2"; the walk only when the timetable has all of it. */
+/** The minutes of an estimated change, which the planner gives whole; null for any other change. */
+export function estimatedMinutes(transfer: ScheduledTransfer | undefined): number | null {
+  const seconds = transfer?.estimated_transfer_seconds
+  return seconds == null ? null : seconds / 60
+}
+
+/**
+ * "13 min, 1 change, about 4 min walk, Platform 2"; the walk only when the timetable has all of it.
+ * A change that the planner estimated is said to be one.
+ */
 function journeyFacts(item: JourneyItem, t: Translator, locale: Locale): string {
   const { departure_time, arrival_time } = timesOf(item)
   const { duration_seconds } = item.kind === 'direct' ? item.journey : item.suggestion
@@ -66,6 +75,7 @@ function journeyFacts(item: JourneyItem, t: Translator, locale: Locale): string 
   return [
     t('durationMinutes', { minutes: displayedMinutes(departure_time, arrival_time, Math.round(duration_seconds / 60)) }),
     legs.length === 1 ? t('direct') : countText(t, locale, 'changes', legs.length - 1),
+    transfers.some((transfer) => estimatedMinutes(transfer) !== null) ? t('hasEstimatedChange') : null,
     walks.length > 0 ? t('walkMinutes', { minutes: walks.reduce((sum, minutes) => sum + minutes) }) : null,
     platformLabel(legs[0].stops[0].platform, legs[0].mode, t),
   ].filter(Boolean).join(', ')
@@ -110,7 +120,10 @@ export function missedText(item: JourneyItem, next: JourneyItem, t: Translator):
   })
 }
 
-/** "If you miss the S25: S2 at 20:14, arrives 20:15 · from another stop"; null while it is not known. Days count from `day`. */
+/**
+ * "If you miss the S25: S2 at 20:14, arrives 20:15 · from another stop · estimated change"; null while
+ * it is not known. Days count from `day`.
+ */
 export function missedConnectionText(
   transfer: ScheduledTransfer, line: string, day: string, t: Translator,
 ): string | null {
@@ -123,20 +136,29 @@ export function missedConnectionText(
     departure: formatGtfsTime(after.departure_time, after.service_date, day),
     arrival: formatGtfsTime(after.arrival_time, after.service_date, day),
   })
-  if (after.from_stop_id === transfer.to_stop_id) return text
-  const stop = after.from_stop_name === transfer.to_stop_name ? null : t('leavesFrom', { stop: after.from_stop_name })
-  return [text, stop, platformLabel(after.from_platform_code, after.lines[0].route_mode, t)].filter(Boolean).join(' · ')
+  const elsewhere = after.from_stop_id !== transfer.to_stop_id
+  const stop = elsewhere && after.from_stop_name !== transfer.to_stop_name
+    ? t('leavesFrom', { stop: after.from_stop_name }) : null
+  const platform = elsewhere ? platformLabel(after.from_platform_code, after.lines[0].route_mode, t) : null
+  const estimate = after.has_estimated_transfer ? t('hasEstimatedChange') : null
+  return [text, stop, platform, estimate].filter(Boolean).join(' · ')
 }
 
-/** "Transfer at X", the gap between the displayed `arrival` and next `departure` and, when the timetable has it, the walk; never an accessibility claim. */
+/**
+ * "Transfer at X", the gap between the displayed `arrival` and next `departure` and then the walk when
+ * the timetable has it, or else the time of an estimated change; never an accessibility claim.
+ */
 export function transferLines(transfer: ScheduledTransfer, arrival: string, departure: string, t: Translator): string[] {
   const gap = displayedMinutes(arrival, departure, Math.floor(transfer.scheduled_gap_seconds / 60))
   const lines = [
     t('transferAt', { station: shortStopName(transfer.from_stop_name) }),
     t('scheduledGap', { minutes: gap }),
   ]
+  const estimate = estimatedMinutes(transfer)
   if (transfer.pathway_traversal_seconds !== null) {
     lines.push(t('pathwayWalk', { minutes: walkMinutes(transfer.pathway_traversal_seconds) }))
+  } else if (estimate !== null) {
+    lines.push(t('estimatedChange', { minutes: estimate }))
   }
   return lines
 }
@@ -243,7 +265,9 @@ export function tripStepText(
     const name = shortStopName(last.name)
     return { title: t('getOffAt', { stop: name }), sentence: joined(`${time} ${name}`, platformLabel(last.platform, mode, t)) }
   }
-  const walk = step.kind === 'change' ? transfers[step.leg - 1]?.pathway_traversal_seconds ?? null : null
+  const change = step.kind === 'change' ? transfers[step.leg - 1] : undefined
+  const walk = change?.pathway_traversal_seconds ?? null
+  const estimate = estimatedMinutes(change)
   const [first] = stops
   const place = step.kind === 'board' && stop !== null
     ? `${time}, ${t('leavesFrom', { stop })}`
@@ -252,6 +276,7 @@ export function tripStepText(
     title: t(`${step.kind === 'board' ? 'take' : 'change'}${lineWords(lineName, mode)}`, { line: lineLabel(lineName, mode, t) }),
     sentence: joined(
       walk === null ? null : t('walkMinutes', { minutes: walkMinutes(walk) }),
+      estimate === null ? null : t('estimatedChangeShort', { minutes: estimate }),
       place,
       platformLabel(first.platform, mode, t),
       headsign && `→ ${shortStopName(headsign)}`,

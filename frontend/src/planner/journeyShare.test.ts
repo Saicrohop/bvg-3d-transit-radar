@@ -101,6 +101,38 @@ describe('journeyAsText', () => {
   })
 })
 
+describe('a journey with an estimated change', () => {
+  const estimated = (): JourneyItem => {
+    const item = journey() as Extract<JourneyItem, { kind: 'transfer' }>
+    const [transfer] = item.suggestion.transfers
+    return {
+      ...item,
+      suggestion: {
+        ...item.suggestion,
+        transfers: [{ ...transfer, pathway_traversal_seconds: null, estimated_transfer_seconds: 420 }],
+      },
+    }
+  }
+
+  it.each([
+    ['en', 'allow about 7 min to change (our estimate)'],
+    ['de', 'plane etwa 7 min zum Umsteigen ein (unsere Schätzung)'],
+    ['pt', 'reserve cerca de 7 min para a troca (estimativa nossa)'],
+  ] as const)('says so in the copied text between the arrival and the next departure (%s)', (locale, line) => {
+    const words = createTranslator(locale)
+    const lines = journeyAsText(estimated(), words, locale).split('\n')
+
+    expect(lines.indexOf(line)).toBe(5)
+    expect(lines).toHaveLength(TEXT.length + 1)
+  })
+
+  it('says so in the calendar event', () => {
+    const text = [...TEXT.slice(0, 5), 'allow about 7 min to change (our estimate)', ...TEXT.slice(5)]
+
+    expect(property(ics(estimated()), 'DESCRIPTION')).toBe(text.join('\\n').replaceAll(',', '\\,'))
+  })
+})
+
 const STAMP = new Date('2026-12-29T18:00:05.123Z')
 const ics = (item: JourneyItem, stop: string | null = null) => journeyAsIcs(item, t, 'en', STAMP, 'id-1', stop)
 const unfolded = (file: string) => file.replaceAll('\r\n ', '').split('\r\n')

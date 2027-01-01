@@ -195,7 +195,8 @@ troca proibida, regra só por linha, sentido único, estações vizinhas e plata
 ## 10. Construção e verificação
 
 Construída em 2027-01-01 na branch `feat/estimated-transfers`, só neste computador, com uma revisão por parte e uma
-do conjunto. No último commit de código, os 1 906 testes do site passam, com lint e build.
+do conjunto. No último commit de código, passam 1 341 testes em Python (45 foram
+pulados, por pedirem a tabela real ou um banco de dados) e os 1 906 do site, com lint e build.
 
 **Tempo com a tabela real.** Os mesmos 20 trajetos e o mesmo dia da etapa 2 (terça-feira 2027-01-12), uma busca por
 vez, da pergunta à resposta pronta, já com trocas estimadas. Duas rodadas completas, com o computador livre. Em segundos:
@@ -216,6 +217,8 @@ vez, da pergunta à resposta pronta, já com trocas estimadas. Duas rodadas comp
   0,2 s. **Rodada 2: 36 de 36**, e esse quadro levou 0,046 s. O código do quadro não mudou aqui. A causa provável, não
   provada, é a limpeza completa de memória do Python, que para tudo enquanto roda: foram 49 na rodada 2, a única em que
   as contei, a maioria de 0,23 a 0,33 s.
+- **Última rodada, no commit final de código: 36 de 36.** Nos 95%, na ordem do quadro: 1,07, 0,58, 0,55, 1,29, 1,12, 0,68 e
+  2,16 s.
 - As estimativas somam 0,44 s e cerca de 8 MB à abertura do planejador.
 - Para caber no alvo, a busca olha cada plataforma uma vez só, para quem chega primeiro, quando quem chega depois não
   ganha nada com isso.
@@ -251,7 +254,8 @@ vez, da pergunta à resposta pronta, já com trocas estimadas. Duas rodadas comp
 - **Busca comum à noite, a partir das 20:00.** Se hoje não há mais nada nesta noite, o site mostra as viagens diretas da
   manhã. Com uma estimativa pode aparecer uma viagem com troca ainda nesta noite, e então as diretas da manhã não são
   procuradas, mesmo que cheguem antes. A regra é da etapa 2; a estimativa só a aciona em mais casos. Vi isso em
-  uma tabela inventada. Não medi se acontece com a tabela real.
+  uma tabela inventada. Com a tabela real não aconteceu: em 305 trajetos da região, às 21:00 e às 23:50 (610 buscas), em 187
+  já não havia nada oficial naquela noite. Destas, 14 chegam antes com estimativas e nenhuma chega depois.
 
 Fora isso, pela leitura do código, as buscas comuns não chegam mais tarde (nem saem mais cedo, no "chegar até").
 
@@ -278,4 +282,4 @@ De Alt-Kladow à Hauptbahnhof, saindo às 07:55, aparecem X34 e S3, das 07:56 à
 - Estações sorteadas são mais lentas que os 20 trajetos medidos. Em 30 pares, ao lado de um jogo, algumas buscas passaram
   de 10 s, com e sem estimativas. Nenhum alvo cobre esse caso.
 - A limpeza de memória, que pode atrasar qualquer resposta em cerca de 0,25 s.
-- A busca da noite descrita acima, em que as viagens diretas da manhã ficam escondidas.
+- A busca da noite descrita acima continua possível, embora não tenha aparecido na medição.

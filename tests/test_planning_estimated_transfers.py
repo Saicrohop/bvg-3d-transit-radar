@@ -117,6 +117,16 @@ def test_a_platform_without_coordinates_gets_none() -> None:
     assert _estimates([["a", "b"]], [_stop("a"), _stop("b", None)]) == {}
 
 
+def test_a_platform_without_coordinates_still_has_its_own_change() -> None:
+    estimates = _estimates(
+        [["a", "b"]],
+        [_stop("a", None), _stop("b")],
+        routes={"a": {"bus-100", "bus-200"}},
+    )
+
+    assert estimates == {"a": {"a": 180}}
+
+
 def test_stations_that_nothing_links_get_none() -> None:
     assert _estimates([["a"], ["b"]], [_stop("a"), _stop("b", 50)]) == {}
 

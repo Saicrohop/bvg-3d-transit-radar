@@ -17,7 +17,8 @@ from bvg_radar.planning.stations import Station, metres_between
 _MOST_METRES = 500.0
 _LEAST_SECONDS = 120
 _SECONDS_PER_METRE = 1.0
-# On one platform: trains that run far apart in time get more slack.
+# On one platform: the most common values that the timetable itself gives there,
+# 180 s for buses and 300 s for the S-Bahn.
 _SAME_PLATFORM_SECONDS = 180
 _SAME_PLATFORM_LONG_SECONDS = 300
 _LONG_MODES = frozenset({"s_bahn", "regional"})
@@ -69,9 +70,6 @@ def estimate_transfers(
                 forward = official[from_stop_id].get(to_stop_id)
                 if forward is not None and forward.is_general:
                     continue
-                here, there = positions.get(from_stop_id), positions.get(to_stop_id)
-                if here is None or there is None:
-                    continue
                 if to_stop_id == from_stop_id:
                     seconds = _same_platform_seconds(
                         served_route_ids_by_stop.get(from_stop_id, frozenset()),
@@ -79,6 +77,9 @@ def estimate_transfers(
                     )
                     if seconds is not None:
                         found[to_stop_id] = seconds
+                    continue
+                here, there = positions.get(from_stop_id), positions.get(to_stop_id)
+                if here is None or there is None:
                     continue
                 metres = metres_between(here, there)
                 if metres > _MOST_METRES:

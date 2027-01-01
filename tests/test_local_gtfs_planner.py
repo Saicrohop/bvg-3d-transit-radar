@@ -2680,6 +2680,8 @@ def test_official_transfers_give_the_general_time_of_each_pair(tmp_path: Path) -
         [
             _pathway_row("to-s5", "S2", "S5", 90),
             _pathway_row("to-s1", "S2", "S1", 30),
+            # No row of transfers.txt speaks of this pair.
+            _pathway_row("only-a-pathway", "S4", "S3", 45),
         ],
     )
     planner = LocalGtfsSchedulePlanner(gtfs_directory)
@@ -2690,5 +2692,8 @@ def test_official_transfers_give_the_general_time_of_each_pair(tmp_path: Path) -
         "S3": OfficialTransfer(is_general=False, is_possible=True, seconds=0),
         "S4": OfficialTransfer(is_general=True, is_possible=False, seconds=0),
         "S5": OfficialTransfer(is_general=True, is_possible=True, seconds=90),
+    }
+    assert planner.official_transfers_from("S4") == {
+        "S3": OfficialTransfer(is_general=True, is_possible=True, seconds=45),
     }
     assert planner.official_transfers_from("S5") == {}

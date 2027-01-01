@@ -79,6 +79,7 @@ function requestAt(
     service_date: when.serviceDate,
     ...('arrivalBy' in when ? { arrival_by: when.arrivalBy } : { departure_after: when.departureAfter }),
     direct_limit: DIRECT_LIMIT,
+    estimated_transfers: true,
     ...(options.fewerChanges && { fewer_changes: true }),
     ...(options.withoutBus && { without_bus: true }),
   }

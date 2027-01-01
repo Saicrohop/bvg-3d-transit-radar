@@ -9,6 +9,7 @@ const STATION_REQUEST: StationJourneySearchRequest = {
   service_date: '2026-11-03',
   departure_after: '08:00:00',
   direct_limit: 5,
+  estimated_transfers: true,
 }
 
 describe('PlannerClient', () => {
@@ -153,6 +154,43 @@ describe('PlannerClient', () => {
     ]) {
       await expect(ways(bad)).rejects.toMatchObject({ code: 'invalid_response' })
     }
+  })
+
+  describe('estimated changes', () => {
+    const [transfer] = twoLegSuggestionFixture.transfers
+    const after = {
+      service_date: '2026-11-03', departure_time: '08:20:00', arrival_time: '08:30:00',
+      from_stop_id: 'a', from_stop_name: 'A', from_platform_code: null,
+      lines: [{ route_short_name: 'S2', route_mode: 's_bahn', route_color: null }],
+    }
+    const payloadWith = (transferFields: object, afterFields: object) => ({
+      ...directJourneyFixture,
+      transfer_suggestion: {
+        ...twoLegSuggestionFixture,
+        transfers: [{ ...transfer, ...transferFields, if_missed: { ...after, ...afterFields } }],
+      },
+    })
+    const search = (payload: unknown) => new PlannerClient({ transport: respondWith(payload) })
+      .planStationJourneys(STATION_REQUEST)
+
+    it.each([
+      ['absent, as from an older planner', {}, {}],
+      ['null and false', { estimated_transfer_seconds: null }, { has_estimated_transfer: false }],
+      ['filled in', { estimated_transfer_seconds: 300 }, { has_estimated_transfer: true }],
+    ])('accepts the marks when they are %s', async (_case, transferFields, afterFields) => {
+      const payload = payloadWith(transferFields, afterFields)
+
+      await expect(search(payload)).resolves.toEqual(payload)
+    })
+
+    it.each([
+      ['a textual time of a change', { estimated_transfer_seconds: '300' }, {}],
+      ['a time of a change that is not finite', { estimated_transfer_seconds: Number.POSITIVE_INFINITY }, {}],
+      ['a textual mark of a way to go on', {}, { has_estimated_transfer: 'yes' }],
+      ['a null mark of a way to go on', {}, { has_estimated_transfer: null }],
+    ])('rejects %s', async (_case, transferFields, afterFields) => {
+      await expect(search(payloadWith(transferFields, afterFields))).rejects.toMatchObject({ code: 'invalid_response' })
+    })
   })
 
   describe('agency and direction of a line', () => {
@@ -325,7 +363,7 @@ describe('PlannerClient', () => {
 
       await expect(client.planStationJourneys({
         origin_station_id: 'A', destination_station_id: 'B',
-        service_date: '2026-11-03', departure_after: '08:00:00', direct_limit: 5,
+        service_date: '2026-11-03', departure_after: '08:00:00', direct_limit: 5, estimated_transfers: true,
       })).rejects.toMatchObject({ code: 'invalid_response', status: 502 })
     })
 

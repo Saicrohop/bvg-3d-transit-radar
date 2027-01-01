@@ -47,7 +47,7 @@ const leave = (serviceDate: string, time: string): DepartureChoice => ({ kind: '
 const arrive = (serviceDate: string, time: string): DepartureChoice => ({ kind: 'arrive', serviceDate, time })
 
 describe('searchRequest', () => {
-  const stations = { origin_station_id: 'a', destination_station_id: 'b', direct_limit: 5 }
+  const stations = { origin_station_id: 'a', destination_station_id: 'b', direct_limit: 5, estimated_transfers: true }
 
   it('sends the time to leave or to arrive, never both', () => {
     expect(searchRequest(A, B, leave('2026-11-03', '08:00'), NO_OPTIONS))
@@ -191,7 +191,7 @@ describe('more journeys', () => {
 
     expect(client.planStationJourneys.mock.calls[1][0]).toEqual({
       origin_station_id: 'a', destination_station_id: 'b', direct_limit: 5,
-      service_date: '2026-11-03', arrival_by: '08:48:30', without_bus: true,
+      service_date: '2026-11-03', arrival_by: '08:48:30', without_bus: true, estimated_transfers: true,
     })
     expect(added()).toEqual(['2026-11-03 08:22:00', '2026-11-03 08:12:00'])
     expect(result.current.moreState).toBe('idle')
@@ -434,7 +434,7 @@ describe('more journeys', () => {
     expect(result.current.result?.response).toBe(LATER)
     expect(client.planStationJourneys.mock.lastCall![0]).toEqual({
       origin_station_id: 'a', destination_station_id: 'b', direct_limit: 5,
-      service_date: '2026-11-03', departure_after: '08:00:00',
+      service_date: '2026-11-03', departure_after: '08:00:00', estimated_transfers: true,
     })
   })
 })

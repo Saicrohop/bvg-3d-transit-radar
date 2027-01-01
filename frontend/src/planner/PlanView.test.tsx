@@ -201,6 +201,7 @@ describe('PlanView', () => {
         service_date: '2026-11-03',
         departure_after: '08:07:00',
         direct_limit: 5,
+        estimated_transfers: true,
       },
       expect.any(AbortSignal),
     )
@@ -1486,6 +1487,7 @@ describe('PlanView: later journeys', () => {
       service_date: '2026-11-03',
       departure_after: '08:13:00',
       direct_limit: 5,
+      estimated_transfers: true,
     })
     // Two direct ones, the new one, then the suggestion and the other way of the first search.
     expect(departures()).toEqual(['08:02', '08:12', '08:22', '08:02', '08:05'])
@@ -2298,6 +2300,7 @@ describe('PlanView: saving a journey', () => {
       service_date: '2026-11-03',
       departure_after: '17:00:00',
       direct_limit: 5,
+      estimated_transfers: true,
     })
     expect(line()!.textContent).toBe('Alexanderplatz → NollendorfplatzToday, 17:00')
     expect(screenName()).toBe('results')
@@ -3182,14 +3185,15 @@ describe('PlanView: arriving and options', () => {
     return rendered
   }
 
-  it('starts with none of them, and then sends none of the new fields', async () => {
+  it('starts with none of them, and then sends none of their fields', async () => {
     const { client } = setup()
     expect([isOn('Fewer changes'), isOn('Without buses')]).toEqual([false, false])
     chooseRoute()
     await search()
 
     expect(Object.keys(client.planStationJourneys.mock.calls[0][0]).sort()).toEqual([
-      'departure_after', 'destination_station_id', 'direct_limit', 'origin_station_id', 'service_date',
+      'departure_after', 'destination_station_id', 'direct_limit', 'estimated_transfers', 'origin_station_id',
+      'service_date',
     ])
   })
 

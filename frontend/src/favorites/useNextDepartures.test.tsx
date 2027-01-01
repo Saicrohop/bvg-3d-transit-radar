@@ -110,6 +110,7 @@ describe('useNextDepartures', () => {
       {
         origin_station_id: 'de:a', destination_station_id: 'de:b',
         service_date: '2026-11-03', departure_after: '08:00:00', direct_limit: 5,
+        estimated_transfers: true,
       },
       expect.any(AbortSignal),
     ])
@@ -342,6 +343,7 @@ describe('useNextDepartures', () => {
     expect(plan.mock.lastCall![0]).toEqual({
       origin_station_id: 'de:a', destination_station_id: 'de:b',
       service_date: '2026-11-03', departure_after: '08:00:00', direct_limit: 5, without_bus: true,
+      estimated_transfers: true,
     })
     expect(shown()).toEqual([])
 

@@ -24,8 +24,9 @@ export function ribbonOf(item: JourneyItem): RibbonPart[] {
     }
     if (index === 0) return [ride]
     const gap = seconds(legs[index - 1].stops.at(-1)!.time, leg.stops[0].time)
-    // Without a known walking time the whole gap is drawn as the walk.
-    const walk = Math.min(transfers[index - 1]?.pathway_traversal_seconds ?? gap, gap)
+    // A change has an official walking time or an estimate; without either the whole gap is drawn as the walk.
+    const transfer = transfers[index - 1]
+    const walk = Math.min(transfer?.pathway_traversal_seconds ?? transfer?.estimated_transfer_seconds ?? gap, gap)
     const between: RibbonPart[] = [{ kind: 'walk', seconds: walk }, { kind: 'wait', seconds: gap - walk }]
     return [...between.filter((part) => part.seconds > 0), ride]
   })

@@ -19,6 +19,14 @@ describe('ribbonOf', () => {
     expect(ribbonOf(u2S25Item({ pathway_traversal_seconds: 500 }))).toEqual([u2, { kind: 'walk', seconds: 348 }, s25])
   })
 
+  it.each([
+    ['inside the gap', 300, [{ kind: 'walk', seconds: 300 }, { kind: 'wait', seconds: 48 }]],
+    ['longer than the gap', 500, [{ kind: 'walk', seconds: 348 }]],
+  ])('takes an estimated time as the walk: %s', (_, estimated_transfer_seconds, between) => {
+    const item = u2S25Item({ pathway_traversal_seconds: null, estimated_transfer_seconds })
+    expect(ribbonOf(item)).toEqual([u2, ...between, s25])
+  })
+
   it('shows a direct journey as one ride', () => {
     expect(ribbonOf({ kind: 'direct', journey: directJourneyFixture.direct_journeys[0] }))
       .toEqual([{ kind: 'ride', seconds: 990, mode: 'u_bahn', shortName: 'U2', color: '#9C2D91' }])

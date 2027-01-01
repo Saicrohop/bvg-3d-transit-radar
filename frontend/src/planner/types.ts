@@ -41,12 +41,16 @@ export interface PathStop {
   departure_time: string
 }
 
-/** The time is that of the service day. An older service refuses the options, so they are only sent when used. */
+/**
+ * The time is that of the service day. An older service refuses the options, so they are only sent when used.
+ * `estimated_transfers` is always sent: it needs the planner of this version.
+ */
 export type StationJourneySearchRequest = {
   origin_station_id: string
   destination_station_id: string
   service_date: string
   direct_limit: number
+  estimated_transfers: true
   fewer_changes?: true
   without_bus?: true
 } & ({ departure_after: string } | { arrival_by: string })
@@ -98,6 +102,8 @@ export interface AfterMissedConnection {
   from_stop_name: string
   from_platform_code: string | null
   lines: { route_short_name: string | null; route_mode: TransitMode; route_color: string | null }[]
+  /** True when this way needs a change whose time is estimated. Absent from an older service. */
+  has_estimated_transfer?: boolean
 }
 
 export interface ScheduledJourney {
@@ -159,6 +165,8 @@ export interface ScheduledTransfer {
   pathway_stop_ids: string[]
   pathway_ids: string[]
   pathway_modes: number[]
+  /** The time of a change that the timetable lacks, which then has no official one; else null or absent. */
+  estimated_transfer_seconds?: number | null
   /** Only with the alternatives; null when no good way to go on was found. */
   if_missed?: AfterMissedConnection | null
 }

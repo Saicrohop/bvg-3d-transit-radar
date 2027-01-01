@@ -325,6 +325,7 @@ function validateScheduledTransfer(value: unknown): void {
   requireStringArray(transfer.pathway_stop_ids)
   requireStringArray(transfer.pathway_ids)
   requireNumberArray(transfer.pathway_modes)
+  validateOptionalNullableNumber(transfer, 'estimated_transfer_seconds')
   if (transfer.if_missed !== undefined && transfer.if_missed !== null) {
     validateAfterMissedConnection(transfer.if_missed)
   }
@@ -343,6 +344,9 @@ function validateAfterMissedConnection(value: unknown): void {
     requireTransitMode(line, 'route_mode')
     requireNullableString(line, 'route_color')
   })
+  if (after.has_estimated_transfer !== undefined && typeof after.has_estimated_transfer !== 'boolean') {
+    throw new TypeError('Expected true or false')
+  }
 }
 
 function validateTransferSuggestion(value: unknown): void {

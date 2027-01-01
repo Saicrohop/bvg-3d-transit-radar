@@ -10,6 +10,7 @@ from bvg_radar.planning.local_gtfs import (
     LocalGtfsDataError,
     OPERATION_UNCONFIRMED_MESSAGE,
     LocalGtfsSchedulePlanner,
+    OfficialTransfer,
     RouteDetails,
     ScheduledJourney,
     StopRecord,
@@ -2660,3 +2661,34 @@ def test_a_direct_ride_that_is_passed_over_hides_no_change_to_the_same_train(
     )
 
     assert [journey.departure_time for journey in journeys] == ["08:00:00"]
+
+
+def test_official_transfers_give_the_general_time_of_each_pair(tmp_path: Path) -> None:
+    gtfs_directory = _write_gtfs(tmp_path / "gtfs")
+    _write_transfers(
+        gtfs_directory,
+        [
+            _transfer_row("S2", "S5", 2, min_transfer_time=60),
+            _transfer_row("S2", "S3", 2, min_transfer_time=300, from_route_id="R1"),
+            _transfer_row("S2", "S1", 3),
+            _transfer_row("S2", "S4", 0),
+            _transfer_row("S2", "S2", 1),
+        ],
+    )
+    _write_pathways(
+        gtfs_directory,
+        [
+            _pathway_row("to-s5", "S2", "S5", 90),
+            _pathway_row("to-s1", "S2", "S1", 30),
+        ],
+    )
+    planner = LocalGtfsSchedulePlanner(gtfs_directory)
+
+    assert planner.official_transfers_from("S2") == {
+        "S1": OfficialTransfer(is_general=True, is_possible=False, seconds=0),
+        "S2": OfficialTransfer(is_general=True, is_possible=True, seconds=0),
+        "S3": OfficialTransfer(is_general=False, is_possible=True, seconds=0),
+        "S4": OfficialTransfer(is_general=True, is_possible=False, seconds=0),
+        "S5": OfficialTransfer(is_general=True, is_possible=True, seconds=90),
+    }
+    assert planner.official_transfers_from("S5") == {}

@@ -28,6 +28,14 @@ _RAIL_PREFIX_RE = re.compile(r"^(s\+u|s|u) ")
 _RAIL_SUFFIX_RE = re.compile(r" (bhf\.?|bahnhof)$")
 
 
+def metres_between(one: tuple[float, float], other: tuple[float, float]) -> float:
+    """The distance between two (latitude, longitude) points a short way apart."""
+    (lat, lon), (other_lat, other_lon) = one, other
+    north = (other_lat - lat) * _METRES_PER_DEGREE
+    east = (other_lon - lon) * _METRES_PER_DEGREE * math.cos(math.radians(lat))
+    return math.hypot(north, east)
+
+
 @dataclass(frozen=True, slots=True)
 class StationLine:
     short_name: str
@@ -64,10 +72,7 @@ class _Place:
     def is_near(self, other: _Place) -> bool:
         if self.position is None or other.position is None:
             return False
-        (lat, lon), (other_lat, other_lon) = self.position, other.position
-        north = (other_lat - lat) * _METRES_PER_DEGREE
-        east = (other_lon - lon) * _METRES_PER_DEGREE * math.cos(math.radians(lat))
-        return math.hypot(north, east) <= _SAME_PLACE_METRES
+        return metres_between(self.position, other.position) <= _SAME_PLACE_METRES
 
     def takes_in(self, other: _Place) -> bool:
         """Whether `other`, of the same town and place, belongs to this main area.

@@ -246,6 +246,15 @@ class _TransferInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class OfficialTransfer:
+    """What the timetable says about changing from one platform to another."""
+
+    is_general: bool  # a pathway, or a rule for every line, forbidding ones included
+    is_possible: bool  # a pathway not forbidden, or any rule of type 1 or 2
+    seconds: int  # the general time, 0 without one
+
+
+@dataclass(frozen=True, slots=True)
 class _SearchLabel:
     trip_index: int
     position: int
@@ -526,6 +535,27 @@ def _transfer_specificity(
 
 
 _GENERAL_TRANSFER = _transfer_specificity(None, None, None, None)
+
+
+def _general_rule(rules: tuple[_TransferRule, ...]) -> _TransferRule | None:
+    return next((rule for rule in rules if rule.specificity == _GENERAL_TRANSFER), None)
+
+
+def _general_transfer_seconds(
+    rules: tuple[_TransferRule, ...], pathway: _PathwayPath | None
+) -> int | None:
+    """The time to change with no trip on either side, None where that is not allowed.
+
+    Only the rules for everyone apply then.
+    """
+    rule = _general_rule(rules)
+    transfer_type = rule.transfer_type if rule is not None else None
+    if transfer_type in (3, 4, 5) or (pathway is None and transfer_type in (None, 0)):
+        return None
+    return max(
+        (rule.min_transfer_time_seconds or 0) if rule is not None else 0,
+        pathway.traversal_seconds if pathway is not None else 0,
+    )
 
 
 class _NoShape(Exception):
@@ -1405,15 +1435,9 @@ class LocalGtfsSchedulePlanner:
         for to_stop_id, rules, pathway in self._transfer_options_from(stop_id):
             if to_stop_id == stop_id or to_stop_id in destinations:
                 continue
-            # Without a trip on either side, only the rules for everyone apply.
-            general = [rule for rule in rules if rule.specificity == _GENERAL_TRANSFER]
-            transfer_type = general[0].transfer_type if general else None
-            if transfer_type in (3, 4, 5) or (pathway is None and transfer_type in (None, 0)):
+            seconds = _general_transfer_seconds(rules, pathway)
+            if seconds is None:
                 continue
-            seconds = max(
-                (general[0].min_transfer_time_seconds or 0) if general else 0,
-                pathway.traversal_seconds if pathway is not None else 0,
-            )
             departures_from[to_stop_id] = max(departures_from[stop_id], missed_seconds + seconds)
         journeys = self._search(
             dict(sorted(departures_from.items())),
@@ -2652,6 +2676,19 @@ class LocalGtfsSchedulePlanner:
         with self._index_lock:
             self._pathway_transfer_cache[from_stop_id] = paths
         return paths
+
+    def official_transfers_from(self, stop_id: str) -> Mapping[str, OfficialTransfer]:
+        """What the timetable says about each platform it links this one to."""
+        transfers: dict[str, OfficialTransfer] = {}
+        for to_stop_id, rules, pathway in self._transfer_options_from(stop_id):
+            seconds = _general_transfer_seconds(rules, pathway)
+            transfers[to_stop_id] = OfficialTransfer(
+                is_general=pathway is not None or _general_rule(rules) is not None,
+                is_possible=(pathway is not None and seconds is not None)
+                or any(rule.transfer_type in (1, 2) for rule in rules),
+                seconds=seconds or 0,
+            )
+        return transfers
 
     def _transfer_options_from(
         self,

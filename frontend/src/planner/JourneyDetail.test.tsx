@@ -45,6 +45,46 @@ describe('JourneyDetail', () => {
     expect(screen.getByText(text)).toBeTruthy()
   })
 
+  /** U2 and S1, from 08:02 to 08:20, with this estimate at the change; without one the field is absent. */
+  const changing = (estimated_transfer_seconds?: number | null): JourneyItem => {
+    const [transfer] = twoLegSuggestionFixture.transfers
+    const changed = estimated_transfer_seconds === undefined ? transfer : { ...transfer, estimated_transfer_seconds }
+    return { kind: 'transfer', suggestion: { ...twoLegSuggestionFixture, transfers: [changed] } }
+  }
+  const sentence = (item: JourneyItem, next: JourneyItem, locale: Locale = 'en') => {
+    cleanup()
+    const { container } = render(
+      <I18nProvider locale={locale}><JourneyDetail item={item} next={next} /></I18nProvider>,
+    )
+    return container.querySelector('.planner-missed')?.textContent
+  }
+  /** Arrives before the next one does, so that the sentence says how much later that is. */
+  const sooner: JourneyItem = { kind: 'direct', journey: { ...journey, arrival_time: '08:15:00' } }
+
+  it.each<[Locale, string]>([
+    ['en', 'If you miss it: U2 + S1 at 08:02, arrives 08:20 (5 min later) · estimated change'],
+    ['de', 'Falls du diese Verbindung verpasst: U2 + S1 um 08:02, Ankunft 08:20 (5 min später) · Umstieg geschätzt'],
+    ['pt', 'Se você perder esta viagem: U2 + S1, saída 08:02, chegada 08:20 (5 min depois) · troca estimada'],
+  ])('marks what comes next when one of its changes is estimated (%s)', (locale, text) => {
+    expect(sentence(sooner, changing(420), locale)).toBe(text)
+  })
+
+  it('marks it also when it arrives no later', () => {
+    const later: JourneyItem = { kind: 'direct', journey: { ...journey, arrival_time: '08:30:00' } }
+
+    expect(sentence(later, changing(420))).toBe('If you miss it: U2 + S1 at 08:02, arrives 08:20 · estimated change')
+  })
+
+  it.each([
+    ['its change is official', null],
+    ['an older planner says nothing of its change', undefined],
+  ])('does not mark what comes next when %s, also if the chosen journey has an estimate', (_, seconds) => {
+    const text = 'If you miss it: U2 + S1 at 08:02, arrives 08:20'
+
+    expect(sentence(sooner, changing(seconds))).toBe(`${text} (5 min later)`)
+    expect(sentence(changing(420), changing(seconds))).toBe(text)
+  })
+
   it.each([
     ['the day before the searched one', '23:22:00', '23:46:00', 'U2 at 23:50, arrives 00:06 +1 (20 min later)'],
     ['the searched day', '24:02:00', '24:05:00', 'U2 at 00:12, arrives 00:28 (23 min later)'],

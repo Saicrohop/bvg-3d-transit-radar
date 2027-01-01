@@ -60,6 +60,10 @@ export function estimatedMinutes(transfer: ScheduledTransfer | undefined): numbe
   return seconds == null ? null : seconds / 60
 }
 
+function hasEstimatedChange(transfers: ScheduledTransfer[]): boolean {
+  return transfers.some((transfer) => estimatedMinutes(transfer) !== null)
+}
+
 /**
  * "13 min, 1 change, about 4 min walk, Platform 2"; the walk only when the timetable has all of it.
  * A change that the planner estimated is said to be one.
@@ -75,7 +79,7 @@ function journeyFacts(item: JourneyItem, t: Translator, locale: Locale): string 
   return [
     t('durationMinutes', { minutes: displayedMinutes(departure_time, arrival_time, Math.round(duration_seconds / 60)) }),
     legs.length === 1 ? t('direct') : countText(t, locale, 'changes', legs.length - 1),
-    transfers.some((transfer) => estimatedMinutes(transfer) !== null) ? t('hasEstimatedChange') : null,
+    hasEstimatedChange(transfers) ? t('hasEstimatedChange') : null,
     walks.length > 0 ? t('walkMinutes', { minutes: walks.reduce((sum, minutes) => sum + minutes) }) : null,
     platformLabel(legs[0].stops[0].platform, legs[0].mode, t),
   ].filter(Boolean).join(', ')
@@ -106,18 +110,23 @@ export function cardText(item: JourneyItem, stop: string | null, now: Date, t: T
   }
 }
 
-/** "If you miss it: U2 + S2 at 20:02, arrives 20:15 (5 min later)", in scheduled times; days count as in those of `item`. */
+/**
+ * "If you miss it: U2 + S2 at 20:02, arrives 20:15 (5 min later) · estimated change", in scheduled times;
+ * days count as in those of `item`. The mark is for an estimated change of `next`, not of `item`.
+ */
 export function missedText(item: JourneyItem, next: JourneyItem, t: Translator): string {
   const { service_date, departure_time, arrival_time } = timesOf(next)
   const minuteOfArrival = (one: JourneyItem) =>
     Math.floor(gtfsTimeToEpochMs(timesOf(one).service_date, timesOf(one).arrival_time) / 60_000)
   const minutes = minuteOfArrival(next) - minuteOfArrival(item)
-  return t(minutes > 0 ? 'ifMissedLater' : 'ifMissed', {
-    lines: timelineOf(next).legs.map((leg) => lineLabel(leg.lineName, leg.mode, t)).join(' + '),
+  const { legs, transfers } = timelineOf(next)
+  const text = t(minutes > 0 ? 'ifMissedLater' : 'ifMissed', {
+    lines: legs.map((leg) => lineLabel(leg.lineName, leg.mode, t)).join(' + '),
     departure: formatGtfsTime(departure_time, service_date, countedFrom(item)),
     arrival: formatGtfsTime(arrival_time, service_date, countedFrom(item)),
     minutes,
   })
+  return [text, hasEstimatedChange(transfers) ? t('hasEstimatedChange') : null].filter(Boolean).join(' · ')
 }
 
 /**

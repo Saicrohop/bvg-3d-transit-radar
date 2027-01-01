@@ -16,7 +16,9 @@ nada é pedido à Carto.
   hora, ver viagens diretas e no máximo uma sugestão com troca, a linha do tempo
   das paradas e, depois de escolher uma viagem, um mapa 2D (mapa-base da Carto,
   segmentos retos entre paradas). O aviso de que a operação não está confirmada
-  fica sempre visível.
+  fica sempre visível. Onde a tabela não liga duas plataformas, a troca pode ter um
+  tempo estimado pela distância (até 500 m). O site sempre a marca em texto
+  ("estimated change"); ela não sabe de escadas, elevadores nem desvios.
 - **Live radar**: só é montado, e a conexão ao vivo só começa, na primeira
   abertura. Depois a conexão e os filtros continuam, e o mapa do radar é
   desligado enquanto a área está oculta, de modo que há no máximo um mapa. Os
@@ -115,6 +117,10 @@ Em outro terminal, na raiz (requer o GTFS estático em `data/gtfs-static/`):
 ```bash
 npm run planner:serve
 ```
+
+O planejador precisa ser da mesma versão do site: toda busca de viagem envia
+`estimated_transfers`, e um planejador antigo recusa esse campo. Depois de
+atualizar o código, reinicie-o; até lá nenhuma busca de viagem funciona.
 
 O serviço escuta em `127.0.0.1:8012` e leva cerca de 75 s para aceitar conexões.
 Enquanto não houver lista de estações, o site tenta de novo sozinho: após 2, 4, 8,

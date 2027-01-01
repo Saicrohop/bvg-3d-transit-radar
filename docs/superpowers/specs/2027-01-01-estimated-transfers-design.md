@@ -2,7 +2,8 @@
 
 - **Data:** 2027-01-01
 - **Estado:** **aprovado pelo usuário em 2027-01-01**, com os pontos do §9. Plano:
-  `docs/superpowers/plans/2027-01-01-estimated-transfers.md`.
+  `docs/superpowers/plans/2027-01-01-estimated-transfers.md`. **Construído** em 2027-01-01 (§10); falta olhar
+  em um celular de verdade e ouvir com um leitor de tela.
 - **Branch:** `feat/estimated-transfers`, criada a partir de `feat/planner-stage-2` (PR 5). Entra depois dele.
 - **Base:** `2026-12-31-planner-stage-2-design.md`. O que este documento não muda continua valendo.
 
@@ -190,3 +191,91 @@ troca proibida, regra só por linha, sentido único, estações vizinhas e plata
 4. **Viagem com troca estimada não vai para o fim da lista.** A ordem continua sendo pelo horário, e em
    empate de chegada e de trocas pode aparecer a estimada.
 5. **O app do celular fica como está** até voltarmos a ele.
+
+## 10. Construção e verificação
+
+Construída em 2027-01-01 na branch `feat/estimated-transfers`, só neste computador, com uma revisão por parte e uma
+do conjunto. No último commit de código, os 1 906 testes do site passam, com lint e build.
+
+**Tempo com a tabela real.** Os mesmos 20 trajetos e o mesmo dia da etapa 2 (terça-feira 2027-01-12), uma busca por
+vez, da pergunta à resposta pronta, já com trocas estimadas. Duas rodadas completas, com o computador livre. Em segundos:
+
+| Busca | Alvo (95%) | Lista, 95%: rodada 1 / 2 | Lista, a mais lenta: rodada 1 / 2 |
+|---|---|---|---|
+| Sair às 08:00 | 2 | 1,28 / 1,18 | 2,43 / 2,40 |
+| Menos trocas, 08:00 | 3 | 0,61 / 0,67 | 1,56 / 1,48 |
+| Sem ônibus, 08:00 | 3 | 0,54 / 0,57 | 0,62 / 0,66 |
+| Chegar até 09:00 | 3 | 1,53 / 1,58 | 3,95 / 3,95 |
+| Chegar até, menos trocas | 3 | 1,30 / 1,45 | 2,74 / 2,68 |
+| Chegar até, sem ônibus | 3 | 0,50 / 0,73 | 0,91 / 0,92 |
+| Sair às 23:50 | 3 | 2,26 / 2,59 | 3,21 / 3,29 |
+
+- Todas as buscas cumprem o alvo nas duas rodadas. Às 23:50 a folga é pequena: uma rodada anterior, ao lado de um
+  jogo, passou do alvo (3,21 s).
+- **Rodada 1: 35 de 36 verificações.** Falhou um quadro de partidas, o da Alexanderplatz às 23:50: 0,335 s, com alvo de
+  0,2 s. **Rodada 2: 36 de 36**, e esse quadro levou 0,046 s. O código do quadro não mudou aqui. A causa provável, não
+  provada, é a limpeza completa de memória do Python, que para tudo enquanto roda: foram 49 na rodada 2, a única em que
+  as contei, a maioria de 0,23 a 0,33 s.
+- As estimativas somam 0,44 s e cerca de 8 MB à abertura do planejador.
+- Para caber no alvo, a busca olha cada plataforma uma vez só, para quem chega primeiro, quando quem chega depois não
+  ganha nada com isso.
+
+**O que foi estimado**, ao lado das contas do §1 e do §4.1:
+
+| | No rascunho | Construído |
+|---|---|---|
+| Ligações entre trilho e rua | 8 481 | 8 481 |
+| Ligações entre pontos de ônibus e bonde | 4 308 | 4 308 |
+| Trocas na mesma plataforma | 1 056 | 1 047 |
+| Estações com algo a completar / em Berlim | 860 / 510 | 853 / 506 |
+| Pares de estações vizinhas | 253 | 253, dos quais 206 recebem estimativa |
+| Ligações na mesma estação, fora por mais de 500 m | 30 | 30 |
+
+- São 9 trocas a menos na mesma plataforma, e as 7 estações a menos provavelmente vêm daí. O rascunho não foi
+  guardado e não consegui repetir a conta dele. Vale a regra construída: pelo menos duas linhas de nomes diferentes.
+- Com 2 ligações entre trilhos e 3 430 entre estações vizinhas, são 17 268 estimativas. Delas, 110 não dão minutos
+  inteiros, porque o tempo oficial do sentido contrário é usado como está. O site arredonda para cima.
+
+**Respostas com a tabela real**
+- Alt-Kladow chega à Hauptbahnhof até 09:01, e toda troca é oficial ou estimada, nunca as duas coisas.
+- Ao sair às 08:00, 5 dos 20 trajetos chegam de 4 a 30 minutos antes. Ao chegar até 09:00, 5 saem de 10 a 40 minutos
+  depois. Nos dois casos nenhum piora. Às 23:50 só o rascunho foi comparado (§7).
+- **Sem o pedido**, 140 de 140 respostas são iguais às da etapa 2, fora os dois campos novos. O que o código garante é
+  um pouco menos: uma resposta igualmente boa. Em empate exato de saída, chegada e número de trocas, ela pode
+  indicar outras viagens.
+
+**Exceções ao §2.** Ele diz que nenhuma busca deve chegar mais tarde do que hoje. Isso não vale em dois casos:
+- **Menos trocas.** Uma estimativa pode dar uma viagem com menos trocas que chega depois da de hoje (ou, no "chegar
+  até", sai antes). E a margem de 30 minutos conta da viagem mais rápida: se uma estimativa torna a mais rápida ainda
+  mais rápida, uma viagem oficial com menos trocas pode ficar fora da margem e sair da lista.
+- **Busca comum à noite, a partir das 20:00.** Se hoje não há mais nada nesta noite, o site mostra as viagens diretas da
+  manhã. Com uma estimativa pode aparecer uma viagem com troca ainda nesta noite, e então as diretas da manhã não são
+  procuradas, mesmo que cheguem antes. A regra é da etapa 2; a estimativa só a aciona em mais casos. Vi isso em
+  uma tabela inventada. Não medi se acontece com a tabela real.
+
+Fora isso, pela leitura do código, as buscas comuns não chegam mais tarde (nem saem mais cedo, no "chegar até").
+
+**Decidido durante a construção**
+- **Mesma plataforma sem coordenadas:** também recebe estimativa, porque o tempo ali é fixo.
+- **"Se você perder":** a próxima linha ainda não é conhecida. Se a tabela só tem regras para certas linhas, vale o maior
+  tempo entre a estimativa e essas regras; se uma delas proíbe a troca, não há estimativa. Às vezes o site indica
+  uma linha mais tarde do que seria possível.
+- **A frase da próxima viagem** ("Se você perder esta viagem: …") também termina com "troca estimada" quando uma das
+  trocas dela é estimada.
+- **Minutos inteiros só na tela:** o planejador guarda o segundo exato e o site arredonda para cima. O número mostrado
+  nunca é menor que o tempo usado na busca.
+
+**Dois lugares que o plano acrescentou ao §5**, porque a estimativa deve aparecer sempre como estimativa:
+- a linha "Se você perder", dentro da viagem, para a qual a resposta ganhou o campo `has_estimated_transfer`;
+- o texto que "Copiar" e "Calendário" produzem.
+
+**Prints** só do site 2D, com a placa de vídeo desligada, em 320, 390 e 1280 px, em inglês e alemão (e em português em
+390 px), claro e escuro: resultados, detalhe e modo viagem. Nenhum texto cortado e nenhuma página mais larga que a tela.
+De Alt-Kladow à Hauptbahnhof, saindo às 07:55, aparecem X34 e S3, das 07:56 às 08:53, e 134 e RB14, das 08:02 às 09:01.
+
+**Em aberto**
+- Com o usuário: reiniciar o planejador na porta 8012, olhar em um celular de verdade e ouvir com um leitor de tela.
+- Estações sorteadas são mais lentas que os 20 trajetos medidos. Em 30 pares, ao lado de um jogo, algumas buscas passaram
+  de 10 s, com e sem estimativas. Nenhum alvo cobre esse caso.
+- A limpeza de memória, que pode atrasar qualquer resposta em cerca de 0,25 s.
+- A busca da noite descrita acima, em que as viagens diretas da manhã ficam escondidas.

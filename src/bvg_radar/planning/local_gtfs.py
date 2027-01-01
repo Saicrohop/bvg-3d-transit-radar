@@ -602,10 +602,10 @@ class _NoShape(Exception):
 class LocalGtfsSchedulePlanner:
     """Find schedule-only departures and journeys from selected platforms.
 
-    Transfers require a matching GTFS rule or a timed station pathway; searches
-    ``with_estimates`` also use the times of set_estimated_transfers where there
-    is neither. The prototype does not infer street walking or normal operation
-    and is not a passenger-facing production API.
+    Transfers require a matching GTFS rule, a timed station pathway or, only in
+    searches ``with_estimates``, an estimated time of set_estimated_transfers where
+    the timetable has neither. The prototype does not infer street walking or normal
+    operation and is not a passenger-facing production API.
     """
 
     def __init__(self, gtfs_directory: Path) -> None:
@@ -665,8 +665,9 @@ class LocalGtfsSchedulePlanner:
     def set_estimated_transfers(self, seconds: Mapping[str, Mapping[str, int]]) -> None:
         """Replace the estimated times, by from_stop_id and then to_stop_id.
 
-        Platforms without trips are left out. A search that is running goes on with
-        the estimates that it started with.
+        Platforms without trips are left out. Set them before searching: the public
+        methods read the estimates more than once, so one that is running may use the
+        old ones and the new ones. Only a single ``_search`` keeps those it started with.
         """
         stop_time_index, _ = self._ensure_stop_time_index()
         known = {
@@ -1518,9 +1519,11 @@ class LocalGtfsSchedulePlanner:
     ) -> ScheduledJourney | None:
         """The earliest arrival for someone at a platform whose trip has just left.
 
-        Leaving from another platform takes the time of its transfer rule or
-        pathway, or the estimated one. The usual arrival window counts from the
-        missed departure.
+        Leaving from another platform takes the time of its general transfer rule or
+        pathway. Without either, ``with_estimates`` allows the estimated one. The next
+        line is not known here: where the pair has rules for some lines only, the longest
+        of the estimate and those rules counts, and there is no such change where one of
+        them forbids it. The usual arrival window counts from the missed departure.
         """
         _require_stop_id(stop_id, "stop_id")
         destinations = _stop_id_tuple(destination_stop_ids, "destination_stop_ids")

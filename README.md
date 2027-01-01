@@ -55,8 +55,13 @@ npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 --strictPort
   página.
 - **Opções da busca:** sair às, chegar até, menos trocas e sem ônibus. O início
   mostra também as próximas partidas de uma parada, só com horários programados.
-- **Trocas só onde a tabela tem uma ligação.** Em muitas estações ela não liga o
-  trem ao ônibus e ao bonde, então uma viagem melhor pode faltar.
+- **Trocas com tempo estimado.** Em muitas estações a tabela não liga o trem ao
+  ônibus e ao bonde. Ali o planejador estima o tempo da troca pela distância, até
+  500 m em linha reta, e a tela sempre diz que é estimativa. Ela não sabe de
+  escadas, elevadores nem desvios. Um tempo da tabela nunca é trocado por ela.
+- **Site e planejador da mesma versão.** O site pede as trocas estimadas em toda
+  busca de viagem, e um planejador antigo recusa o pedido. Depois de atualizar o
+  código, reinicie o planejador; até lá nenhuma busca de viagem funciona.
 - **Inspeção visual:** as telas do planejador foram vistas em prints, com a placa
   de vídeo desligada, em 2026-12-31. O aceite do usuário, também em um celular de
   verdade, está pendente.

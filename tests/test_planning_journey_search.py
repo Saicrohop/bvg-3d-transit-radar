@@ -2074,3 +2074,72 @@ def test_a_withheld_journey_of_the_other_service_day_beats_one_too(tmp_path: Pat
     # ... and nothing is lost for who goes on from there.
     later = search.departing(TUESDAY, "00:01:00", direct_limit=5)
     assert _with_changes(later.changes)[0] == ("00:10", "01:33", 3)
+
+
+@pytest.mark.parametrize("fewer_changes", [False, True])
+@pytest.mark.parametrize("without_bus", [False, True])
+def test_every_search_uses_estimated_changes_only_when_asked_to(
+    tmp_path: Path, fewer_changes: bool, without_bus: bool
+) -> None:
+    trips = (
+        ("Z1", "monday", "A 08:12, Z 08:20"),
+        ("Z2", "monday", "Z 08:25, B 08:38"),
+        # Another way, and the next one from Y for who misses Z2. The timetable links
+        # Y to no other stop.
+        ("X1", "monday", "A 08:10, X 08:18"),
+        ("Y1", "monday", "Y 08:24, B 08:40"),
+        ("Y1", "monday", "Y 08:30, B 08:45"),
+        ("X2", "monday", "A 09:10, X 09:18"),
+        ("Y2", "monday", "Y 09:24, B 09:40"),
+    )
+    planner = _planner(
+        tmp_path, *trips, route_types={line: "900" for line, _, _ in trips}
+    )
+    planner.set_estimated_transfers({"X": {"Y": 300}, "Z": {"Y": 300}})
+
+    def estimates(journeys: Sequence[ScheduledJourney]) -> list[list[int | None]]:
+        return [[change.estimated_seconds for change in journey.transfers] for journey in journeys]
+
+    for is_asked in (False, True):
+        search = _search(
+            planner,
+            options=SearchOptions(
+                fewer_changes=fewer_changes,
+                without_bus=without_bus,
+                estimated_transfers=is_asked,
+            ),
+        )
+        departing = search.departing(MONDAY, "09:00:00", direct_limit=5)
+        assert estimates(departing.changes) == ([[300]] if is_asked else [])
+        arriving = search.arriving(MONDAY, "09:45:00", direct_limit=5)
+        assert estimates(arriving.changes) == ([[300], [None]] if is_asked else [[None]])
+        for found in (
+            search.departing(MONDAY, "08:00:00", direct_limit=5),
+            search.arriving(MONDAY, "08:50:00", direct_limit=5),
+        ):
+            assert found.changes[0].departure_time == "08:12:00"
+            other_ways = search.other_ways(found)
+            assert bool(other_ways) is is_asked
+            assert all(one == [300] for one in estimates(other_ways))
+            after = search.after_missed(found.changes[0], 1)
+            assert (after and after.departure_time) == ("08:30:00" if is_asked else None)
+
+
+def test_an_estimated_change_can_be_the_way_with_fewer_changes(tmp_path: Path) -> None:
+    planner = _planner(
+        tmp_path,
+        *_way("monday", "AUVB", "08:10", "08:40"),
+        ("N1", "monday", "A 08:05, X 08:15"),
+        ("N2", "monday", "Y 08:20, B 08:50"),
+    )
+    planner.set_estimated_transfers({"X": {"Y": 300}})
+
+    for is_asked, expected in ((False, ("08:10", "08:40", 2)), (True, ("08:05", "08:50", 1))):
+        search = _search(
+            planner, options=SearchOptions(fewer_changes=True, estimated_transfers=is_asked)
+        )
+        for found in (
+            search.departing(MONDAY, "08:00:00", direct_limit=5),
+            search.arriving(MONDAY, "09:00:00", direct_limit=5),
+        ):
+            assert _with_changes(found.changes) == [expected]

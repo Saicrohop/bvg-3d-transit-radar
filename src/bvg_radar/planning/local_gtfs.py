@@ -143,6 +143,8 @@ class ScheduledTransfer:
     pathway_stop_ids: tuple[str, ...] = ()
     pathway_ids: tuple[str, ...] = ()
     pathway_modes: tuple[int, ...] = ()
+    # Our own time, given only where the timetable has neither a rule nor a pathway.
+    estimated_seconds: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,6 +245,15 @@ class _PathwayPath:
 class _TransferInfo:
     rule: _TransferRule | None
     pathway: _PathwayPath | None
+    estimated_seconds: int | None
+
+
+# Compared by identity, so that a cached result belongs to one set of estimates.
+@dataclass(frozen=True, slots=True, eq=False)
+class _Estimates:
+    seconds: Mapping[str, Mapping[str, int]]  # by from_stop_id, then to_stop_id
+    # As _least_seconds_into of the planner, with these changes added.
+    least_seconds_into: tuple[tuple[tuple[int, int], ...], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -558,6 +569,19 @@ def _general_transfer_seconds(
     )
 
 
+def _estimate_without_a_trip(
+    rules: tuple[_TransferRule, ...], estimated_seconds: int | None
+) -> int | None:
+    """The time to use where _general_transfer_seconds has none, None without an estimate.
+
+    The lines are not known, so it is never shorter than a rule for some of them, and
+    there is none where any of them, or everyone, may not change.
+    """
+    if estimated_seconds is None or any(rule.transfer_type not in (1, 2) for rule in rules):
+        return None
+    return max([estimated_seconds, *(rule.min_transfer_time_seconds or 0 for rule in rules)])
+
+
 class _NoShape(Exception):
     """A shape without points; raised so that the cache does not keep the failure."""
 
@@ -565,9 +589,10 @@ class _NoShape(Exception):
 class LocalGtfsSchedulePlanner:
     """Find schedule-only departures and journeys from selected platforms.
 
-    Transfers require a matching GTFS rule or a timed station pathway. The
-    prototype does not infer street walking or normal operation and is not a
-    passenger-facing production API.
+    Transfers require a matching GTFS rule or a timed station pathway; searches
+    ``with_estimates`` also use the times of set_estimated_transfers where there
+    is neither. The prototype does not infer street walking or normal operation
+    and is not a passenger-facing production API.
     """
 
     def __init__(self, gtfs_directory: Path) -> None:
@@ -597,6 +622,7 @@ class LocalGtfsSchedulePlanner:
         self._stop_time_index: dict[str, _StopTimeColumns] | None = None
         self._trip_time_index: _TripTimeColumns | None = None
         self._least_seconds_into: tuple[tuple[tuple[int, int], ...], ...] = ()
+        self._estimates: _Estimates | None = None
         self._transfer_rules_by_pair = self._load_transfers()
         transfer_rules_by_from: dict[
             str, list[tuple[str, tuple[_TransferRule, ...]]]
@@ -622,6 +648,47 @@ class LocalGtfsSchedulePlanner:
         """Build the indexes now so the first query is not slow."""
         self._ensure_stop_time_index()
         self._shapes.warm_up()
+
+    def set_estimated_transfers(self, seconds: Mapping[str, Mapping[str, int]]) -> None:
+        """Replace the estimated times, by from_stop_id and then to_stop_id.
+
+        Platforms without trips are left out. A search that is running goes on with
+        the estimates that it started with.
+        """
+        stop_time_index, _ = self._ensure_stop_time_index()
+        known = {
+            from_stop_id: {
+                to_stop_id: estimated_seconds
+                for to_stop_id, estimated_seconds in targets.items()
+                if to_stop_id in stop_time_index
+            }
+            for from_stop_id, targets in seconds.items()
+            if from_stop_id in stop_time_index
+        }
+        changed: dict[int, dict[int, int]] = {}
+        for from_stop_id, targets in known.items():
+            from_stop_index = self._stop_index_by_id[from_stop_id]
+            for to_stop_id, estimated_seconds in targets.items():
+                to_stop_index = self._stop_index_by_id[to_stop_id]
+                into = changed.get(to_stop_index)
+                if into is None:
+                    into = changed[to_stop_index] = dict(self._least_seconds_into[to_stop_index])
+                into[from_stop_index] = min(
+                    estimated_seconds, into.get(from_stop_index, estimated_seconds)
+                )
+        self._estimates = _Estimates(
+            seconds=known,
+            least_seconds_into=tuple(
+                tuple(changed[stop_index].items()) if stop_index in changed else into
+                for stop_index, into in enumerate(self._least_seconds_into)
+            ),
+        )
+
+    def estimated_transfer_seconds(self, from_stop_id: str, to_stop_id: str) -> int | None:
+        estimates = self._estimates
+        if estimates is None:
+            return None
+        return estimates.seconds.get(from_stop_id, {}).get(to_stop_id)
 
     def route_details(self, route_id: str) -> RouteDetails:
         details = self._route_details.get(route_id)
@@ -1242,6 +1309,7 @@ class LocalGtfsSchedulePlanner:
         without_route_ids: frozenset[str] = frozenset(),
         first_arrival: str | None = None,
         with_variants: bool = False,
+        with_estimates: bool = False,
     ) -> tuple[ScheduledJourney, ...]:
         """The earliest-arrival route and the ones worth taking after it.
 
@@ -1274,6 +1342,7 @@ class LocalGtfsSchedulePlanner:
             most_transfers=most_transfers,
             without_route_ids=without_route_ids,
             first_arrival=first_arrival,
+            with_estimates=with_estimates,
         )
         if with_variants:
             return journeys
@@ -1296,6 +1365,7 @@ class LocalGtfsSchedulePlanner:
         most_transfers: int | None = None,
         without_route_ids: frozenset[str] = frozenset(),
         first_arrival: str | None = None,
+        with_estimates: bool = False,
     ) -> tuple[ScheduledJourney, ...]:
         departure_after_seconds = parse_gtfs_time(departure_after)
         whole_seconds = (
@@ -1306,7 +1376,9 @@ class LocalGtfsSchedulePlanner:
         # Several are found faster in one search, which ends with the last one.
         spans: Iterable[int] = (whole_seconds,)
         if limit == 1:
-            least_seconds = self._least_seconds_between(origin_stop_ids, destination_stop_ids)
+            least_seconds = self._least_seconds_between(
+                origin_stop_ids, destination_stop_ids, with_estimates
+            )
             if first_arrival is not None:
                 least_seconds = max(
                     least_seconds, parse_gtfs_time(first_arrival) - departure_after_seconds
@@ -1324,13 +1396,17 @@ class LocalGtfsSchedulePlanner:
                 least_transfers=least_transfers,
                 most_transfers=most_transfers,
                 without_route_ids=without_route_ids,
+                with_estimates=with_estimates,
             )
             if journeys:
                 break
         return journeys
 
     def _least_seconds_between(
-        self, origin_stop_ids: Sequence[str], destination_stop_ids: Sequence[str]
+        self,
+        origin_stop_ids: Sequence[str],
+        destination_stop_ids: Sequence[str],
+        with_estimates: bool,
     ) -> int:
         """No journey between these stops takes less, however good the connections."""
         self._ensure_stop_time_index()
@@ -1342,7 +1418,9 @@ class LocalGtfsSchedulePlanner:
         except KeyError:
             # The search itself refuses an unknown stop.
             return 0
-        least_seconds = self._least_seconds_to(destinations)
+        least_seconds = self._least_seconds_to(
+            destinations, self._estimates if with_estimates else None
+        )
         return min(
             least_seconds.get(origin, EARLIEST_JOURNEY_MAX_HORIZON_SECONDS) for origin in origins
         )
@@ -1359,6 +1437,7 @@ class LocalGtfsSchedulePlanner:
         most_transfers: int | None = None,
         without_route_ids: frozenset[str] = frozenset(),
         last_departure: str | None = None,
+        with_estimates: bool = False,
     ) -> tuple[ScheduledJourney, ...]:
         """Journeys that arrive by then, the latest departure first; each next one
         leaves and arrives earlier.
@@ -1379,7 +1458,7 @@ class LocalGtfsSchedulePlanner:
         )
         latest: list[ScheduledJourney] = []
         whole_seconds = arrive_by_seconds - earliest_start
-        least_seconds = self._least_seconds_between(origins, destinations)
+        least_seconds = self._least_seconds_between(origins, destinations, with_estimates)
         if last_departure is not None:
             least_seconds = max(
                 least_seconds, arrive_by_seconds - parse_gtfs_time(last_departure)
@@ -1400,6 +1479,7 @@ class LocalGtfsSchedulePlanner:
                 limit=None,
                 most_transfers=most_transfers,
                 without_route_ids=without_route_ids,
+                with_estimates=with_estimates,
             )
             # They leave later and later, two of them perhaps with the same arrival.
             latest = []
@@ -1421,21 +1501,27 @@ class LocalGtfsSchedulePlanner:
         service_date: date,
         most_legs: int,
         without_route_ids: frozenset[str] = frozenset(),
+        with_estimates: bool = False,
     ) -> ScheduledJourney | None:
         """The earliest arrival for someone at a platform whose trip has just left.
 
         Leaving from another platform takes the time of its transfer rule or
-        pathway. The usual arrival window counts from the missed departure.
+        pathway, or the estimated one. The usual arrival window counts from the
+        missed departure.
         """
         _require_stop_id(stop_id, "stop_id")
         destinations = _stop_id_tuple(destination_stop_ids, "destination_stop_ids")
         missed_seconds = parse_gtfs_time(missed_departure_time)
         # Times are shown in minutes: the next one leaves in a later minute.
         departures_from = {stop_id: (missed_seconds // 60 + 1) * 60}
-        for to_stop_id, rules, pathway in self._transfer_options_from(stop_id):
+        for to_stop_id, rules, pathway, estimated_seconds in self._transfer_options_from(
+            stop_id, self._estimates if with_estimates else None
+        ):
             if to_stop_id == stop_id or to_stop_id in destinations:
                 continue
             seconds = _general_transfer_seconds(rules, pathway)
+            if seconds is None:
+                seconds = _estimate_without_a_trip(rules, estimated_seconds)
             if seconds is None:
                 continue
             departures_from[to_stop_id] = max(departures_from[stop_id], missed_seconds + seconds)
@@ -1447,6 +1533,7 @@ class LocalGtfsSchedulePlanner:
             limit=1,
             most_transfers=most_legs - 1,
             without_route_ids=without_route_ids,
+            with_estimates=with_estimates,
             # They are there already: leaving later is no advantage.
             prefer_later_departure=False,
         )
@@ -1464,6 +1551,7 @@ class LocalGtfsSchedulePlanner:
         best: ScheduledJourney,
         most_transfers: int | None = None,
         without_route_ids: frozenset[str] = frozenset(),
+        with_estimates: bool = False,
     ) -> tuple[ScheduledJourney, ...]:
         """Journeys that do a part of ``best`` differently, by arrival.
 
@@ -1507,6 +1595,7 @@ class LocalGtfsSchedulePlanner:
                 most_transfers=most_transfers,
                 without_route_ids=without_route_ids
                 | self._route_ids_linking(leg.from_stop_id, leg.to_stop_id, service_date),
+                with_estimates=with_estimates,
             )[-1:]:
                 if journey not in ways:
                     ways.append(journey)
@@ -1577,6 +1666,7 @@ class LocalGtfsSchedulePlanner:
         most_transfers: int | None = None,
         least_transfers: int = 0,
         prefer_later_departure: bool = True,
+        with_estimates: bool = False,
     ) -> tuple[ScheduledJourney, ...]:
         """Journeys that board first at one of these stops, each from its own time on.
 
@@ -1625,7 +1715,8 @@ class LocalGtfsSchedulePlanner:
         # make at best. That is never later than the real one, so destinations
         # are popped in arrival order: the first is the earliest overall, and
         # going on finds the next ones.
-        least_seconds = self._least_seconds_to(destination_stop_indexes)
+        estimates = self._estimates if with_estimates else None
+        least_seconds = self._least_seconds_to(destination_stop_indexes, estimates)
         horizon_seconds = arrive_by_seconds
         # Per stop, the (transfers, origin departure) of the labels that
         # already changed there.
@@ -1633,7 +1724,9 @@ class LocalGtfsSchedulePlanner:
         changes_by_stop: dict[
             int,
             tuple[
-                tuple[tuple[str, tuple[_TransferRule, ...], _PathwayPath | None], ...],
+                tuple[
+                    tuple[str, tuple[_TransferRule, ...], _PathwayPath | None, int | None], ...
+                ],
                 bool,
                 bool,
             ],
@@ -1786,8 +1879,8 @@ class LocalGtfsSchedulePlanner:
             current_trip = self._trips_by_index[label.trip_index]
             changes = changes_by_stop.get(current_stop_index)
             if changes is None:
-                options = self._transfer_options_from(current_stop.stop_id)
-                rules_here = [rule for _, rules, _ in options for rule in rules]
+                options = self._transfer_options_from(current_stop.stop_id, estimates)
+                rules_here = [rule for _, rules, _, _ in options for rule in rules]
                 changes = (
                     options,
                     any(rule.from_trip_id for rule in rules_here),
@@ -1813,7 +1906,7 @@ class LocalGtfsSchedulePlanner:
             ):
                 continue
             earlier.append((label.transfer_count, label.origin_departure_seconds))
-            for to_stop_id, rules, pathway in transfer_options:
+            for to_stop_id, rules, pathway, estimated_seconds in transfer_options:
                 target_events = stop_time_index.get(to_stop_id)
                 if target_events is None:
                     continue
@@ -1837,7 +1930,9 @@ class LocalGtfsSchedulePlanner:
                         current_trip,
                         self._trips_by_index[lane[0][2]],
                     ) if rules else None
-                    if transfer_rule is None and pathway is None:
+                    # An estimate counts only where the timetable says nothing.
+                    is_official = transfer_rule is not None or pathway is not None
+                    if not is_official and estimated_seconds is None:
                         continue
                     if transfer_rule is not None and transfer_rule.transfer_type in (3, 4, 5):
                         continue
@@ -1854,7 +1949,9 @@ class LocalGtfsSchedulePlanner:
                     )
                     # The transfer minimum covers the connection as a whole;
                     # do not add the same in-station traversal a second time.
-                    minimum_seconds = max(rule_minimum, pathway_seconds)
+                    minimum_seconds = (
+                        max(rule_minimum, pathway_seconds) if is_official else estimated_seconds
+                    )
                     # Only the first trip to catch: later ones of the lane get
                     # nowhere sooner.
                     first = bisect_left(lane, (current_arrival + minimum_seconds,))
@@ -1869,7 +1966,11 @@ class LocalGtfsSchedulePlanner:
                             position=board_position + 1,
                             parent_label_id=label_id,
                             board_position=board_position,
-                            transfer_from_parent=_TransferInfo(transfer_rule, pathway),
+                            transfer_from_parent=_TransferInfo(
+                                transfer_rule,
+                                pathway,
+                                None if is_official else estimated_seconds,
+                            ),
                             transfer_count=label.transfer_count + 1,
                             origin_departure_seconds=label.origin_departure_seconds,
                         ),
@@ -2071,6 +2172,7 @@ class LocalGtfsSchedulePlanner:
                     pathway_stop_ids=(pathway.stop_ids if pathway is not None else ()),
                     pathway_ids=(pathway.pathway_ids if pathway is not None else ()),
                     pathway_modes=(pathway.pathway_modes if pathway is not None else ()),
+                    estimated_seconds=transfer_info.estimated_seconds,
                 )
             )
             current_trip_index = label.trip_index
@@ -2305,7 +2407,7 @@ class LocalGtfsSchedulePlanner:
                     into[from_stop_index] = max(seconds, 0)
         for from_stop_id in stop_time_index:
             from_stop_index = self._stop_index_by_id[from_stop_id]
-            for to_stop_id, rules, pathway in self._transfer_options_from(from_stop_id):
+            for to_stop_id, rules, pathway, _ in self._transfer_options_from(from_stop_id):
                 seconds = max(
                     min((rule.min_transfer_time_seconds or 0 for rule in rules), default=0),
                     pathway.traversal_seconds if pathway is not None else 0,
@@ -2315,18 +2417,23 @@ class LocalGtfsSchedulePlanner:
                     into[from_stop_index] = seconds
         return tuple(tuple(into.items()) for into in least)
 
-    def _load_least_seconds_to(self, destination_stop_indexes: frozenset[int]) -> dict[int, int]:
+    def _load_least_seconds_to(
+        self, destination_stop_indexes: frozenset[int], estimates: _Estimates | None
+    ) -> dict[int, int]:
         """Least time from each stop to a destination, however good the connections.
 
         Stops from which none can be reached within the search window are left out.
         """
+        least_seconds_into = (
+            self._least_seconds_into if estimates is None else estimates.least_seconds_into
+        )
         least = dict.fromkeys(destination_stop_indexes, 0)
         queue = [(0, stop_index) for stop_index in sorted(destination_stop_indexes)]
         while queue:
             seconds, stop_index = heappop(queue)
             if seconds > least[stop_index]:
                 continue
-            for from_stop_index, step_seconds in self._least_seconds_into[stop_index]:
+            for from_stop_index, step_seconds in least_seconds_into[stop_index]:
                 candidate = seconds + step_seconds
                 if (
                     candidate <= EARLIEST_JOURNEY_MAX_HORIZON_SECONDS
@@ -2680,7 +2787,7 @@ class LocalGtfsSchedulePlanner:
     def official_transfers_from(self, stop_id: str) -> Mapping[str, OfficialTransfer]:
         """What the timetable says about each platform it links this one to."""
         transfers: dict[str, OfficialTransfer] = {}
-        for to_stop_id, rules, pathway in self._transfer_options_from(stop_id):
+        for to_stop_id, rules, pathway, _ in self._transfer_options_from(stop_id):
             seconds = _general_transfer_seconds(rules, pathway)
             transfers[to_stop_id] = OfficialTransfer(
                 is_general=pathway is not None or _general_rule(rules) is not None,
@@ -2693,7 +2800,9 @@ class LocalGtfsSchedulePlanner:
     def _transfer_options_from(
         self,
         from_stop_id: str,
-    ) -> tuple[tuple[str, tuple[_TransferRule, ...], _PathwayPath | None], ...]:
+        estimates: _Estimates | None = None,
+    ) -> tuple[tuple[str, tuple[_TransferRule, ...], _PathwayPath | None, int | None], ...]:
+        """Where one can go from there: the rules, the pathway and the estimated time."""
         options = {
             to_stop_id: (rules, None)
             for to_stop_id, rules in self._transfer_rules_by_from.get(from_stop_id, ())
@@ -2701,8 +2810,11 @@ class LocalGtfsSchedulePlanner:
         for to_stop_id, path in self._pathway_paths_from(from_stop_id).items():
             rules, _ = options.get(to_stop_id, ((), None))
             options[to_stop_id] = (rules, path)
+        estimated = estimates.seconds.get(from_stop_id, {}) if estimates is not None else {}
+        for to_stop_id in estimated:
+            options.setdefault(to_stop_id, ((), None))
         return tuple(
-            (to_stop_id, rules, path)
+            (to_stop_id, rules, path, estimated.get(to_stop_id))
             for to_stop_id, (rules, path) in sorted(options.items())
         )
 

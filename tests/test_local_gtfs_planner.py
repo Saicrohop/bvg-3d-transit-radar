@@ -13,6 +13,7 @@ from bvg_radar.planning.local_gtfs import (
     OfficialTransfer,
     RouteDetails,
     ScheduledJourney,
+    ScheduledTransfer,
     StopRecord,
     UnsupportedStopLocation,
     UnsupportedFrequencyService,
@@ -1888,7 +1889,11 @@ def _write_lines(
 
 
 def _next_journeys(
-    planner: LocalGtfsSchedulePlanner, *, limit: int = 4, destination: str = "S3"
+    planner: LocalGtfsSchedulePlanner,
+    *,
+    limit: int = 4,
+    destination: str = "S3",
+    **options: object,
 ) -> list[tuple[str, str, list[str]]]:
     return [
         (journey.departure_time[:5], journey.arrival_time[:5], [leg.trip_id for leg in journey.legs])
@@ -1898,6 +1903,7 @@ def _next_journeys(
             service_date=SERVICE_DATE,
             departure_after="08:00:00",
             limit=limit,
+            **options,
         )
     ]
 
@@ -1993,7 +1999,10 @@ def test_next_journeys_stay_inside_the_arrival_window(tmp_path: Path) -> None:
 
 
 def _missed(
-    planner: LocalGtfsSchedulePlanner, departure_time: str, most_legs: int = 3
+    planner: LocalGtfsSchedulePlanner,
+    departure_time: str,
+    most_legs: int = 3,
+    **options: object,
 ) -> tuple[str, str, list[str]] | None:
     journey = planner.find_journey_after_missed_connection(
         stop_id="S2",
@@ -2001,6 +2010,7 @@ def _missed(
         destination_stop_ids=("S3",),
         service_date=SERVICE_DATE,
         most_legs=most_legs,
+        **options,
     )
     if journey is None:
         return None
@@ -2697,3 +2707,329 @@ def test_official_transfers_give_the_general_time_of_each_pair(tmp_path: Path) -
         "S3": OfficialTransfer(is_general=True, is_possible=True, seconds=45),
     }
     assert planner.official_transfers_from("S5") == {}
+
+
+# A train to S2 and the bus that leaves from S4 five minutes later.
+TRAIN_AND_BUS = {
+    "R1": [[("S1", "08:00"), ("S2", "08:10")]],
+    "R2": [[("S4", "08:15"), ("S3", "08:30")]],
+}
+
+
+def test_a_change_that_the_timetable_lacks_is_found_only_when_asked_for(tmp_path: Path) -> None:
+    planner = _write_lines(tmp_path / "GTFS", TRAIN_AND_BUS, [])
+    planner.set_estimated_transfers({"S2": {"S4": 300}})
+    search = {
+        "origin_stop_ids": ("S1",),
+        "destination_stop_ids": ("S3",),
+        "service_date": SERVICE_DATE,
+        "limit": 1,
+    }
+
+    assert planner.find_next_journeys_between(**search, departure_after="08:00:00") == ()
+    assert planner.find_latest_journeys_between(**search, arrive_by="09:00:00") == ()
+    [journey] = planner.find_next_journeys_between(
+        **search, departure_after="08:00:00", with_estimates=True
+    )
+    assert [leg.trip_id for leg in journey.legs] == ["R1-0", "R2-0"]
+    assert journey.transfers == (
+        ScheduledTransfer(
+            from_stop_id="S2",
+            from_stop_name="Destination Platform",
+            to_stop_id="S4",
+            to_stop_name=journey.legs[1].from_stop_name,
+            transfer_type=None,
+            min_transfer_time_seconds=None,
+            scheduled_gap_seconds=300,
+            pathway_traversal_seconds=None,
+            estimated_seconds=300,
+        ),
+    )
+    assert planner.find_latest_journeys_between(
+        **search, arrive_by="09:00:00", with_estimates=True
+    ) == (journey,)
+
+
+@pytest.mark.parametrize(("seconds", "is_caught"), [(300, True), (301, False)])
+def test_an_estimated_change_takes_all_of_its_time(
+    tmp_path: Path, seconds: int, is_caught: bool
+) -> None:
+    planner = _write_lines(tmp_path / "GTFS", TRAIN_AND_BUS, [])
+    planner.set_estimated_transfers({"S2": {"S4": seconds}})
+
+    assert bool(_next_journeys(planner, with_estimates=True)) is is_caught
+
+
+@pytest.mark.parametrize(
+    ("transfers", "pathways", "is_found"),
+    [
+        ([_transfer_row("S2", "S4", 2, 240)], [], True),
+        ([_transfer_row("S2", "S4", 2, 360)], [], False),
+        ([_transfer_row("S2", "S4", 1)], [], True),
+        ([_transfer_row("S2", "S4", 0)], [], False),
+        ([_transfer_row("S2", "S4", 3)], [], False),
+        ([], [_pathway_row("way", "S2", "S4", 200)], True),
+        ([], [_pathway_row("way", "S2", "S4", 400)], False),
+        ([_transfer_row("S2", "S4", 3)], [_pathway_row("way", "S2", "S4", 200)], False),
+    ],
+)
+def test_what_the_timetable_says_of_a_change_stands_alone(
+    tmp_path: Path,
+    transfers: list[dict[str, str]],
+    pathways: list[dict[str, str]],
+    is_found: bool,
+) -> None:
+    _write_lines(tmp_path / "GTFS", TRAIN_AND_BUS, transfers)
+    _write_pathways(tmp_path / "GTFS", pathways)
+    planner = LocalGtfsSchedulePlanner(tmp_path / "GTFS")
+    planner.set_estimated_transfers({"S2": {"S4": 60}})
+
+    official, estimated = (
+        planner.find_next_journeys_between(
+            origin_stop_ids=("S1",),
+            destination_stop_ids=("S3",),
+            service_date=SERVICE_DATE,
+            departure_after="08:00:00",
+            limit=4,
+            with_estimates=with_estimates,
+        )
+        for with_estimates in (False, True)
+    )
+
+    assert estimated == official
+    assert bool(official) is is_found
+    # Nor does it matter to who goes on from there after a missed connection.
+    assert _missed(planner, "08:10", with_estimates=True) == _missed(planner, "08:10")
+
+
+@pytest.mark.parametrize(
+    ("who", "other"), [({"from_route_id": "R1"}, "R3-0"), ({"from_trip_id": "R1-0"}, "R1-1")]
+)
+def test_a_rule_for_one_line_or_trip_leaves_the_estimate_to_the_others(
+    tmp_path: Path, who: dict[str, str], other: str
+) -> None:
+    # It is at the platform first, and so would hide the other one there.
+    trips = {"R1-0": [("S1", "08:02"), ("S2", "08:08")], other: [("S1", "08:01"), ("S2", "08:10")]}
+    lines: dict[str, list[list[tuple[str, str]]]] = {
+        "R2": [[("S4", "08:15"), ("S3", "08:30")], [("S4", "08:45"), ("S3", "09:00")]],
+    }
+    for trip_id, calls in trips.items():
+        lines.setdefault(trip_id[:2], []).append(calls)
+
+    def changes(name: str, rule: dict[str, str]) -> list[tuple[str, str, int | None, int | None]]:
+        planner = _write_lines(tmp_path / name, lines, [rule])
+        planner.set_estimated_transfers({"S2": {"S4": 300}})
+        return [
+            (
+                journey.legs[0].trip_id,
+                journey.arrival_time[:5],
+                journey.transfers[0].min_transfer_time_seconds,
+                journey.transfers[0].estimated_seconds,
+            )
+            for journey in planner.find_next_journeys_between(
+                origin_stop_ids=("S1",),
+                destination_stop_ids=("S3",),
+                service_date=SERVICE_DATE,
+                departure_after="08:00:00",
+                limit=4,
+                with_estimates=True,
+            )
+        ]
+
+    forbidden = _transfer_row("S2", "S4", 3, **who)
+    assert changes("forbidden", forbidden) == [(other, "08:30", None, 300)]
+    slower = _transfer_row("S2", "S4", 2, 600, **who)
+    assert changes("slower", slower) == [
+        (other, "08:30", None, 300),
+        ("R1-0", "09:00", 600, None),
+    ]
+
+
+def test_an_estimate_on_a_platform_is_no_change_into_the_same_trip(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        # It calls at S2 twice, and one could wait there for it.
+        {"R1": [[("S1", "08:00"), ("S2", "08:10"), ("S4", "08:15"), ("S2", "08:20"), ("S3", "08:30")]]},
+        [],
+    )
+    planner.set_estimated_transfers({"S2": {"S2": 180}})
+
+    assert _next_journeys(planner, with_estimates=True) == [("08:00", "08:30", ["R1-0"])]
+    assert _next_journeys(planner, with_estimates=True, least_transfers=1) == []
+
+
+def test_after_a_missed_connection_another_platform_takes_the_estimated_time(
+    tmp_path: Path,
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R2": [[("S2", "08:10"), ("S3", "08:20")], [("S2", "08:40"), ("S3", "08:50")]],
+            "R4": [[("S4", "08:14"), ("S3", "08:16")], [("S4", "08:15"), ("S3", "08:18")]],
+        },
+        [],
+    )
+    planner.set_estimated_transfers({"S2": {"S4": 300}})
+
+    assert _missed(planner, "08:10") == ("08:40", "08:50", ["R2-1"])
+    assert _missed(planner, "08:10", with_estimates=True) == ("08:15", "08:18", ["R4-1"])
+
+
+@pytest.mark.parametrize(
+    ("rule", "trip"),
+    [
+        (_transfer_row("S2", "S4", 2, 600, to_route_id="R4"), "R4-1"),
+        (_transfer_row("S2", "S4", 2, 60, to_route_id="R4"), "R4-0"),
+        (_transfer_row("S2", "S4", 3, to_route_id="R4"), "R2-1"),
+    ],
+)
+def test_after_a_missed_connection_the_rule_of_a_line_is_kept(
+    tmp_path: Path, rule: dict[str, str], trip: str
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R2": [[("S2", "08:10"), ("S3", "08:20")], [("S2", "08:40"), ("S3", "08:50")]],
+            "R4": [[("S4", "08:15"), ("S3", "08:18")], [("S4", "08:20"), ("S3", "08:25")]],
+        },
+        [rule],
+    )
+    planner.set_estimated_transfers({"S2": {"S4": 300}})
+
+    found = _missed(planner, "08:10", with_estimates=True)
+
+    assert found is not None and found[2] == [trip]
+
+
+def test_new_estimates_take_the_place_of_the_old_ones(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            **TRAIN_AND_BUS,
+            "R3": [[("S2", "08:30"), ("S3", "08:50")]],
+            "R4": [[("S5", "08:12"), ("S3", "08:13")]],
+        },
+        [_transfer_row("S2", "S2", 2, 120)],
+    )
+    official = [("08:00", "08:50", ["R1-0", "R3-0"])]
+
+    # Without any yet, the official changes are all there is.
+    assert _next_journeys(planner, with_estimates=True) == official
+    assert planner.estimated_transfer_seconds("S2", "S4") is None
+    planner.set_estimated_transfers({"S2": {"S4": 300}})
+    assert _next_journeys(planner, with_estimates=True) == [("08:00", "08:30", ["R1-0", "R2-0"])]
+    assert planner.estimated_transfer_seconds("S2", "S4") == 300
+    assert planner.estimated_transfer_seconds("S4", "S2") is None
+    # Faster than anything before: an old least time would hide it.
+    planner.set_estimated_transfers({"S2": {"S5": 120}})
+    assert _next_journeys(planner, with_estimates=True) == [("08:00", "08:13", ["R1-0", "R4-0"])]
+    assert planner.estimated_transfer_seconds("S2", "S4") is None
+    assert _next_journeys(planner) == official
+    planner.set_estimated_transfers({})
+    assert _next_journeys(planner, with_estimates=True) == official
+
+
+def test_estimates_for_platforms_without_trips_change_nothing(tmp_path: Path) -> None:
+    planner = _write_lines(tmp_path / "GTFS", TRAIN_AND_BUS, [])
+    planner.set_estimated_transfers(
+        {"S2": {"S4": 300, "S5": 60, "unknown": 60}, "S5": {"S4": 60}, "unknown": {"S4": 60}}
+    )
+
+    assert _next_journeys(planner, with_estimates=True) == [("08:00", "08:30", ["R1-0", "R2-0"])]
+    assert _missed(planner, "08:10", with_estimates=True) == ("08:15", "08:30", ["R2-0"])
+
+
+def test_random_estimates_give_the_journeys_of_equal_official_times(tmp_path: Path) -> None:
+    rng = random.Random(7)
+    stops = ["S1", "S2", "S3", "S4", "S5"]
+    routes = ["R1", "R2", "R3", "R4", "R5", "R6"]
+    with_an_estimate = 0
+    for number in range(15):
+        lines: dict[str, list[list[tuple[str, str]]]] = {}
+        for route_id in routes:
+            calls = rng.sample(stops, rng.randint(2, 4))
+            lines[route_id] = []
+            for _ in range(rng.randint(2, 10)):
+                minute = rng.randint(8 * 60, 11 * 60)
+                trip = []
+                for stop_id in calls:
+                    trip.append((stop_id, f"{minute // 60:02d}:{minute % 60:02d}"))
+                    minute += rng.choice([2, 5, 10, 25])
+                lines[route_id].append(trip)
+        kept: list[dict[str, str]] = []
+        replaced: list[dict[str, str]] = []
+        estimates: dict[str, dict[str, int]] = {}
+        for from_stop_id in stops:
+            for to_stop_id in stops:
+                seconds = rng.choice([60, 180, 300, 600])
+                row = _transfer_row(from_stop_id, to_stop_id, 2, seconds)
+                kind = rng.choice(["none", "official", "estimate", "estimate", "estimate"])
+                if kind == "official":
+                    kept.append(row)
+                elif kind == "estimate":
+                    replaced.append(row)
+                    estimates.setdefault(from_stop_id, {})[to_stop_id] = seconds
+                    if rng.random() < 0.5:
+                        route_id = rng.choice(routes)
+                        who = rng.choice(
+                            [
+                                {"from_route_id": route_id},
+                                {"to_route_id": route_id},
+                                {"from_trip_id": f"{route_id}-0"},
+                                {"to_trip_id": f"{route_id}-0"},
+                            ]
+                        )
+                        kept.append(
+                            _transfer_row(
+                                from_stop_id,
+                                to_stop_id,
+                                *rng.choice([(3, None), (2, 120), (2, 900)]),
+                                **who,
+                            )
+                        )
+        official = _write_lines(tmp_path / f"{number}-official", lines, kept + replaced)
+        estimated = _write_lines(tmp_path / f"{number}-estimated", lines, kept)
+        estimated.set_estimated_transfers(estimates)
+
+        def found(
+            planner: LocalGtfsSchedulePlanner, origin: str, destination: str, **options: object
+        ) -> list[tuple[ScheduledJourney, ...]]:
+            search = {
+                "origin_stop_ids": (origin,),
+                "destination_stop_ids": (destination,),
+                "service_date": SERVICE_DATE,
+                **options,
+            }
+            answers = [
+                planner.find_next_journeys_between(
+                    **search, departure_after="08:00:00", limit=limit, with_variants=True
+                )
+                for limit in (1, 4)
+            ]
+            answers.append(
+                planner.find_latest_journeys_between(**search, arrive_by="11:00:00", limit=4)
+            )
+            for best in answers[0]:
+                answers.append(
+                    planner.find_other_ways_between(
+                        **search, departure_after="08:00:00", best=best
+                    )
+                )
+            return answers
+
+        for origin in stops:
+            for destination in set(stops) - {origin}:
+                expected = found(official, origin, destination)
+                actual = found(estimated, origin, destination, with_estimates=True)
+
+                case = (number, origin, destination)
+                assert [[journey.legs for journey in answer] for answer in actual] == [
+                    [journey.legs for journey in answer] for answer in expected
+                ], case
+                for answer in actual:
+                    for journey in answer:
+                        for transfer in journey.transfers:
+                            is_estimate = transfer.estimated_seconds is not None
+                            assert is_estimate is (transfer.transfer_type is None), case
+                            with_an_estimate += is_estimate
+    assert with_an_estimate >= 200

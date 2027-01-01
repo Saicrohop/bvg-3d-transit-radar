@@ -47,6 +47,7 @@ class SearchOptions:
 
     fewer_changes: bool = False
     without_bus: bool = False
+    estimated_transfers: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,6 +356,7 @@ class JourneySearch:
                 least_transfers=least_transfers,
                 most_transfers=most_transfers,
                 without_route_ids=self._without_route_ids,
+                with_estimates=self._options.estimated_transfers,
                 first_arrival=_time_on(day, first_arrival) if first_arrival is not None else None,
                 with_variants=True,
             )
@@ -389,6 +391,7 @@ class JourneySearch:
                 limit=limit,
                 most_transfers=most_transfers,
                 without_route_ids=self._without_route_ids,
+                with_estimates=self._options.estimated_transfers,
                 last_departure=(
                     _time_on(day, last_departure) if last_departure is not None else None
                 ),
@@ -415,6 +418,7 @@ class JourneySearch:
             best=best,
             most_transfers=len(best.transfers) if self._options.fewer_changes else None,
             without_route_ids=self._without_route_ids,
+            with_estimates=self._options.estimated_transfers,
         )
         given = {_line_names(journey) for journey in found.changes}
         other_ways: list[ScheduledJourney] = []
@@ -454,6 +458,7 @@ class JourneySearch:
                     service_date=day,
                     most_legs=len(journey.legs) - missed_leg_index + _MORE_RIDES_AFTER_MISSED,
                     without_route_ids=self._without_route_ids,
+                    with_estimates=self._options.estimated_transfers,
                 )
             )
             is not None

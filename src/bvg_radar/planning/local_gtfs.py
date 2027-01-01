@@ -569,6 +569,19 @@ def _general_transfer_seconds(
     )
 
 
+def _seconds_for_everyone(
+    rules: tuple[_TransferRule, ...],
+    pathway: _PathwayPath | None,
+    estimated_seconds: int | None,
+) -> int | None:
+    """The time to change, whatever the trips; None where they matter or nobody may change."""
+    if not rules and pathway is None:
+        return estimated_seconds
+    if len(rules) > 1 or any(rule.specificity != _GENERAL_TRANSFER for rule in rules):
+        return None
+    return _general_transfer_seconds(rules, pathway)
+
+
 def _estimate_without_a_trip(
     rules: tuple[_TransferRule, ...], estimated_seconds: int | None
 ) -> int | None:
@@ -1724,13 +1737,19 @@ class LocalGtfsSchedulePlanner:
         changes_by_stop: dict[
             int,
             tuple[
-                tuple[
-                    tuple[str, tuple[_TransferRule, ...], _PathwayPath | None, int | None], ...
+                # The last one is the time for everyone.
+                list[
+                    tuple[
+                        str, tuple[_TransferRule, ...], _PathwayPath | None, int | None, int | None
+                    ]
                 ],
                 bool,
                 bool,
             ],
         ] = {}
+        # Per platform, who was there to board by a change that takes everyone the same
+        # time: (ready from, transfers, origin departure).
+        ready_at: dict[int, list[tuple[int, int, int]]] = {}
         lanes_by_stop: dict[int, tuple[list[tuple[int, int, int, int]], ...]] = {}
         found: list[ScheduledJourney] = []
         # Of the journey that the next one has to leave after, and the latest of its arrival.
@@ -1879,8 +1898,11 @@ class LocalGtfsSchedulePlanner:
             current_trip = self._trips_by_index[label.trip_index]
             changes = changes_by_stop.get(current_stop_index)
             if changes is None:
-                options = self._transfer_options_from(current_stop.stop_id, estimates)
-                rules_here = [rule for _, rules, _, _ in options for rule in rules]
+                options = [
+                    (*option, _seconds_for_everyone(*option[1:]))
+                    for option in self._transfer_options_from(current_stop.stop_id, estimates)
+                ]
+                rules_here = [rule for _, rules, *_ in options for rule in rules]
                 changes = (
                     options,
                     any(rule.from_trip_id for rule in rules_here),
@@ -1906,11 +1928,49 @@ class LocalGtfsSchedulePlanner:
             ):
                 continue
             earlier.append((label.transfer_count, label.origin_departure_seconds))
-            for to_stop_id, rules, pathway, estimated_seconds in transfer_options:
+            # By stop, the last departure of the trip that this one is in, and so cannot
+            # change into. It matters while staying in it would be too few changes: then
+            # this one does not hide those who change into it there.
+            own_departures: dict[int, int] = {}
+            if label.transfer_count < least_transfers:
+                own_events = slice(event_index, trip_events.trip_offsets[label.trip_index + 1])
+                own_departures = dict(
+                    zip(
+                        trip_events.stop_indexes[own_events],
+                        trip_events.departure_seconds[own_events],
+                    )
+                )
+            for to_stop_id, rules, pathway, estimated_seconds, seconds_for_everyone in (
+                transfer_options
+            ):
                 target_events = stop_time_index.get(to_stop_id)
                 if target_events is None:
                     continue
                 to_stop_index = self._stop_index_by_id[to_stop_id]
+                if seconds_for_everyone is not None:
+                    # Whoever was ready there no later, with no more changes and without
+                    # having left earlier, can board all that this one can. Of equally good
+                    # ways the last to leave is given, also without prefer_later_departure.
+                    ready_seconds = current_arrival + seconds_for_everyone
+                    ready_before = ready_at.setdefault(to_stop_index, [])
+                    if any(
+                        ready_from <= ready_seconds
+                        and transfer_count <= label.transfer_count
+                        and origin_departure >= label.origin_departure_seconds
+                        for ready_from, transfer_count, origin_departure in ready_before
+                    ):
+                        continue
+                    if (
+                        label.transfer_count + 1 >= least_transfers
+                        and own_departures.get(to_stop_index, -1) < ready_seconds
+                    ):
+                        ready_before.append(
+                            (
+                                ready_seconds,
+                                label.transfer_count,
+                                label.origin_departure_seconds,
+                            )
+                        )
                 lanes = lanes_by_stop.get(to_stop_index)
                 if lanes is None:
                     lanes = self._boardable_lanes(

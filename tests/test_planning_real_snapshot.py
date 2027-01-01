@@ -47,6 +47,7 @@ FEWER_CHANGES_MARGIN = timedelta(minutes=30)
 ARRIVAL_WINDOW = timedelta(hours=4)
 FARTHEST_TRACK_END_METRES = 150.0
 METRES_PER_DEGREE = 111_195.0
+FARTHEST_ESTIMATED_CHANGE_METRES = 500.0
 
 HAUPTBAHNHOF = "de:11000:900003201"
 ZOOLOGISCHER_GARTEN = "de:11000:900023201"
@@ -80,6 +81,7 @@ PAIRS = {
 Json = dict[str, Any]
 # As the site asks for 09:00: to the end of the minute.
 ARRIVE_BY_NINE = "09:00:59"
+AS_THE_SITE: Json = {"estimated_transfers": True}
 
 
 @dataclass(frozen=True)
@@ -87,16 +89,20 @@ class Kind:
     """One way of asking, the same for all pairs: what the request says besides them."""
 
     fields: Json
-    p95_budget_seconds: float = OPTIONS_P95_BUDGET_SECONDS
+    p95_budget_seconds: float | None = OPTIONS_P95_BUDGET_SECONDS
 
     @property
     def is_arrival(self) -> bool:
         return "arrival_by" in self.fields
 
     @property
+    def with_estimates(self) -> bool:
+        return "estimated_transfers" in self.fields
+
+    @property
     def is_ordinary(self) -> bool:
-        """Without any option."""
-        return len(self.fields) == 1
+        """As the site asks when no option is chosen."""
+        return self.with_estimates and len(self.fields) == 2
 
     @property
     def asked_time(self) -> str:
@@ -106,13 +112,20 @@ class Kind:
 
 
 KINDS = {
-    "departing": Kind({"departure_after": "08:00:00"}, P95_BUDGET_SECONDS),
-    "fewer changes": Kind({"departure_after": "08:00:00", "fewer_changes": True}),
-    "without buses": Kind({"departure_after": "08:00:00", "without_bus": True}),
-    "arriving": Kind({"arrival_by": ARRIVE_BY_NINE}),
-    "arriving, fewer changes": Kind({"arrival_by": ARRIVE_BY_NINE, "fewer_changes": True}),
-    "arriving, without buses": Kind({"arrival_by": ARRIVE_BY_NINE, "without_bus": True}),
-    "late evening": Kind({"departure_after": "23:50:00"}),
+    "departing": Kind({"departure_after": "08:00:00", **AS_THE_SITE}, P95_BUDGET_SECONDS),
+    "fewer changes": Kind({"departure_after": "08:00:00", "fewer_changes": True, **AS_THE_SITE}),
+    "without buses": Kind({"departure_after": "08:00:00", "without_bus": True, **AS_THE_SITE}),
+    "arriving": Kind({"arrival_by": ARRIVE_BY_NINE, **AS_THE_SITE}),
+    "arriving, fewer changes": Kind(
+        {"arrival_by": ARRIVE_BY_NINE, "fewer_changes": True, **AS_THE_SITE}
+    ),
+    "arriving, without buses": Kind(
+        {"arrival_by": ARRIVE_BY_NINE, "without_bus": True, **AS_THE_SITE}
+    ),
+    "late evening": Kind({"departure_after": "23:50:00", **AS_THE_SITE}),
+    # To compare with; the site does not ask so.
+    "departing, official only": Kind({"departure_after": "08:00:00"}, None),
+    "arriving, official only": Kind({"arrival_by": ARRIVE_BY_NINE}, None),
 }
 WITHOUT_BUSES = ("without buses", "arriving, without buses")
 
@@ -473,9 +486,10 @@ def test_twenty_pairs_answer_in_time(name: str, answers: Answers) -> None:
     alternatives = [answer.alternatives_seconds for answer in by_pair.values()]
     both = [answer.seconds + answer.alternatives_seconds for answer in by_pair.values()]
     budget = KINDS[name].p95_budget_seconds
+    target = f"target p95 <= {budget:.0f}s" if budget is not None else "no target"
     print(f"\n{name}, {KINDS[name].asked_time}, {len(by_pair)} pairs:")
     for label, values in (
-        (f"list (target p95 <= {budget:.0f}s)", seconds),
+        (f"list ({target})", seconds),
         ("alternatives (no target)", alternatives),
         ("both (no target)", both),
     ):
@@ -485,7 +499,7 @@ def test_twenty_pairs_answer_in_time(name: str, answers: Answers) -> None:
             f"median={sorted(values)[len(values) // 2]:.2f}s; slowest: "
             + ", ".join(f"{pair} {value:.2f}s" for value, pair in slowest)
         )
-    assert _p95(seconds) <= budget
+    assert budget is None or _p95(seconds) <= budget
 
 
 def test_the_pairs_have_answers(answers: Answers) -> None:
@@ -517,7 +531,9 @@ def test_the_ordinary_answers_have_alternatives(answers: Answers) -> None:
             assert min(counts[name]) >= 1, name
 
 
-@pytest.mark.parametrize("name", ["arriving", "arriving, without buses"])
+@pytest.mark.parametrize(
+    "name", ["arriving", "arriving, without buses", "arriving, official only"]
+)
 def test_nothing_leaves_after_the_latest_departure_and_arrives_in_time(
     name: str,
     planner: LocalGtfsSchedulePlanner,
@@ -554,6 +570,7 @@ def test_nothing_leaves_after_the_latest_departure_and_arrives_in_time(
                 arrive_by=gtfs_time_on(day, wanted),
                 limit=1,
                 without_route_ids=without_route_ids,
+                with_estimates=KINDS[name].with_estimates,
             )
         ]
     assert not any(later.values()), later
@@ -622,6 +639,87 @@ def test_fewer_changes_cost_at_most_half_an_hour(
         f"{len(fewer)} with fewer changes (before, after, minutes behind): {fewer}"
     )
     assert fewer
+
+
+def test_estimated_changes_make_no_pair_worse(answers: Answers) -> None:
+    def minutes_gained(name: str, best: Callable[[Json], datetime]) -> dict[str, float]:
+        """The pairs with another best time than without estimates, below 0 a worse one."""
+        sign = 1 if KINDS[name].is_arrival else -1
+        gained = {
+            pair: sign
+            * (best(answer.body) - best(answers[f"{name}, official only"][pair].body))
+            / timedelta(minutes=1)
+            for pair, answer in answers[name].items()
+        }
+        return {pair: minutes for pair, minutes in gained.items() if minutes}
+
+    gains = {
+        "departing": minutes_gained(
+            "departing", lambda body: min(map(_arrival, _journeys(body)))
+        ),
+        "arriving": minutes_gained(
+            "arriving", lambda body: max(map(_departure, _journeys(body)))
+        ),
+    }
+    print(f"\nminutes gained by estimated changes: {gains}")
+    for name, by_pair in gains.items():
+        assert by_pair and min(by_pair.values()) > 0, name
+
+
+def test_alt_kladow_reaches_hauptbahnhof_by_one_past_nine(answers: Answers) -> None:
+    body = answers["departing"]["Alt-Kladow - Hauptbahnhof"].body
+
+    assert min(map(_arrival, _journeys(body))) <= scheduled_instant(SERVICE_DATE, "09:01:00")
+
+
+@pytest.mark.parametrize("name", KINDS)
+def test_every_change_is_either_official_or_estimated(name: str, answers: Answers) -> None:
+    bodies = [answer.body for answer in answers[name].values()]
+    transfers = [
+        transfer
+        for body in bodies
+        for journey in (*_changes(body), *body["other_ways"])
+        for transfer in journey["transfers"]
+    ]
+    estimated = [
+        transfer for transfer in transfers if transfer["estimated_transfer_seconds"] is not None
+    ]
+    after_missed = [
+        connection["has_estimated_transfer"]
+        for body in bodies
+        for connection in _connections_after_missed(body)
+    ]
+    print(
+        f"\n{name}: {len(estimated)} of {len(transfers)} changes estimated, "
+        f"and {sum(after_missed)} of {len(after_missed)} ways after a missed one"
+    )
+    for transfer in transfers:
+        is_official = any(
+            transfer[field] is not None
+            for field in (
+                "transfer_type",
+                "min_transfer_time_seconds",
+                "pathway_traversal_seconds",
+            )
+        )
+        assert is_official is (transfer["estimated_transfer_seconds"] is None), transfer
+    if KINDS[name].with_estimates:
+        assert estimated
+    else:
+        assert not estimated and not any(after_missed)
+
+
+def test_no_estimated_change_is_far(planner: LocalGtfsSchedulePlanner, ask: Ask) -> None:
+    """Of all that there are; ``ask`` has them made, as at the start of the API."""
+    positions = {stop.stop_id: (stop.lat, stop.lon) for stop in planner.stop_records()}
+    metres = [
+        _metres_between(positions[from_stop_id], positions[to_stop_id])
+        for from_stop_id, targets in planner._estimates.seconds.items()
+        for to_stop_id in targets
+        if to_stop_id != from_stop_id
+    ]
+    print(f"\nestimated changes to another platform: {len(metres)}, farthest {max(metres):.0f} m")
+    assert max(metres) <= FARTHEST_ESTIMATED_CHANGE_METRES
 
 
 def test_every_ride_has_a_track_between_its_stops(answers: Answers) -> None:

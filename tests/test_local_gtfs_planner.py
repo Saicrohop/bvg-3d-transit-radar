@@ -1,6 +1,6 @@
 import csv
 import random
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import date
 from pathlib import Path
 
@@ -3033,3 +3033,267 @@ def test_random_estimates_give_the_journeys_of_equal_official_times(tmp_path: Pa
                             assert is_estimate is (transfer.transfer_type is None), case
                             with_an_estimate += is_estimate
     assert with_an_estimate >= 200
+
+
+class _CountedLanes(tuple):
+    """The lanes of a platform, which note each time that they are gone through."""
+
+    looks: list[str]
+    stop_id: str
+
+    def __iter__(self) -> Iterator[list[tuple[int, int, int, int]]]:
+        self.looks.append(self.stop_id)
+        return super().__iter__()
+
+
+def _record_looks_at_lanes(
+    monkeypatch: pytest.MonkeyPatch, planner: LocalGtfsSchedulePlanner
+) -> list[str]:
+    """The platform of every look for a trip to change to, from now on."""
+    looks: list[str] = []
+    boardable_lanes = planner._boardable_lanes
+    stop_id_by_events = {
+        id(events): stop_id for stop_id, events in planner._ensure_stop_time_index()[0].items()
+    }
+
+    def recorded(stop_events: object, *args: object) -> _CountedLanes:
+        lanes = _CountedLanes(boardable_lanes(stop_events, *args))
+        lanes.looks, lanes.stop_id = looks, stop_id_by_events[id(stop_events)]
+        return lanes
+
+    monkeypatch.setattr(planner, "_boardable_lanes", recorded)
+    return looks
+
+
+# Two lines to S2 and S5, from where one changes to the bus at S4.
+TWO_WAYS_TO_THE_BUS = {
+    "R1": [[("S1", "08:10"), ("S2", "08:15")]],
+    "R3": [[("S1", "08:05"), ("S5", "08:20")]],
+    "R2": [[("S4", "08:30"), ("S3", "08:40")]],
+}
+
+
+@pytest.mark.parametrize(
+    ("transfers", "pathways", "looks"),
+    [
+        # Whoever came by R1 is there first, and left later.
+        ([], [], 1),
+        ([_transfer_row("S5", "S4", 1)], [], 1),
+        ([_transfer_row("S5", "S4", 2, 60)], [], 1),
+        ([], [_pathway_row("way", "S5", "S4", 60)], 1),
+        ([_transfer_row("S5", "S4", 2, 60)], [_pathway_row("way", "S5", "S4", 120)], 1),
+        # With a rule for some lines the time is not the same for everyone.
+        ([_transfer_row("S5", "S4", 2, 60, to_route_id="R2")], [], 2),
+        ([_transfer_row("S2", "S4", 2, 60, from_route_id="R1")], [], 2),
+    ],
+)
+def test_a_platform_is_looked_at_once_for_whoever_is_there_first(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    transfers: list[dict[str, str]],
+    pathways: list[dict[str, str]],
+    looks: int,
+) -> None:
+    _write_lines(tmp_path / "GTFS", TWO_WAYS_TO_THE_BUS, transfers)
+    _write_pathways(tmp_path / "GTFS", pathways)
+    planner = LocalGtfsSchedulePlanner(tmp_path / "GTFS")
+    planner.set_estimated_transfers({"S2": {"S4": 300}, "S5": {"S4": 300}})
+    recorded = _record_looks_at_lanes(monkeypatch, planner)
+
+    assert _next_journeys(planner, with_estimates=True) == [("08:10", "08:40", ["R1-0", "R2-0"])]
+    assert recorded == ["S4"] * looks
+
+
+def test_whoever_is_at_a_platform_first_does_not_hide_a_later_departure(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {**TWO_WAYS_TO_THE_BUS, "R3": [[("S1", "08:12"), ("S5", "08:20")]]},
+        [],
+    )
+    planner.set_estimated_transfers({"S2": {"S4": 300}, "S5": {"S4": 300}})
+
+    assert _next_journeys(planner, with_estimates=True) == [("08:12", "08:40", ["R3-0", "R2-0"])]
+
+
+def test_whoever_is_at_a_platform_first_does_not_hide_fewer_changes(tmp_path: Path) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:05"), ("S5", "08:08")]],
+            "R5": [[("S5", "08:10"), ("S2", "08:12")]],
+            "R3": [[("S1", "08:05"), ("S2", "08:20")]],
+            "R2": TWO_WAYS_TO_THE_BUS["R2"],
+        },
+        [_transfer_row("S5", "S5", 2, 120)],
+    )
+    planner.set_estimated_transfers({"S2": {"S4": 300}})
+
+    assert _next_journeys(planner, with_estimates=True) == [("08:05", "08:40", ["R3-0", "R2-0"])]
+
+
+@pytest.mark.parametrize(
+    ("transfers", "pathways", "trips"),
+    [
+        # A faster change for who comes by R3, or goes on by R2.
+        ([_transfer_row("S5", "S4", 2, 60, from_route_id="R3")], [], ["R3-0", "R2-0"]),
+        ([_transfer_row("S5", "S4", 2, 60, to_route_id="R2")], [], ["R3-0", "R2-0"]),
+        # Whoever is there first may not go on by R2.
+        ([_transfer_row("S2", "S4", 3, from_route_id="R1")], [], ["R3-0", "R2-1"]),
+        ([_transfer_row("S2", "S4", 3, to_route_id="R2")], [], ["R3-0", "R2-1"]),
+        ([_transfer_row("S2", "S4", 3)], [], ["R3-0", "R2-1"]),
+        # The longer of the two times counts, so R3 is there first.
+        (
+            [_transfer_row("S2", "S4", 2, 60), _transfer_row("S5", "S4", 2, 120)],
+            [_pathway_row("way", "S2", "S4", 600)],
+            ["R3-0", "R2-0"],
+        ),
+        (
+            [_transfer_row("S2", "S4", 2, 600), _transfer_row("S5", "S4", 2, 120)],
+            [_pathway_row("way", "S2", "S4", 60)],
+            ["R3-0", "R2-0"],
+        ),
+    ],
+)
+def test_whoever_is_at_a_platform_first_does_not_hide_what_a_rule_changes(
+    tmp_path: Path,
+    transfers: list[dict[str, str]],
+    pathways: list[dict[str, str]],
+    trips: list[str],
+) -> None:
+    _write_lines(
+        tmp_path / "GTFS",
+        {
+            "R1": [[("S1", "08:01"), ("S2", "08:05")]],
+            "R3": [[("S1", "08:00"), ("S5", "08:08")]],
+            "R2": [[("S4", "08:12"), ("S3", "08:22")], [("S4", "08:40"), ("S3", "08:50")]],
+            # Too early for anyone, but it has the search go on from S2 before S5.
+            "R4": [[("S2", "07:00"), ("S3", "07:01")]],
+        },
+        transfers,
+    )
+    _write_pathways(tmp_path / "GTFS", pathways)
+    planner = LocalGtfsSchedulePlanner(tmp_path / "GTFS")
+    planner.set_estimated_transfers({"S2": {"S4": 600}, "S5": {"S4": 600}})
+
+    [(_, _, found), *_] = _next_journeys(planner, with_estimates=True)
+
+    assert found == trips
+
+
+def test_after_a_missed_connection_the_last_to_leave_of_equal_ways_is_given(
+    tmp_path: Path,
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            # Both catch the bus at S4, and by R1 one is there first.
+            "R1": [[("S2", "08:11"), ("S1", "08:15")]],
+            "R3": [[("S2", "08:13"), ("S5", "08:18")]],
+            "R2": TWO_WAYS_TO_THE_BUS["R2"],
+        },
+        [_transfer_row("S1", "S4", 2, 300), _transfer_row("S5", "S4", 2, 300)],
+    )
+
+    assert _missed(planner, "08:10") == ("08:13", "08:40", ["R3-0", "R2-0"])
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_a_direct_ride_by_way_of_a_platform_hides_no_change_to_it_there(
+    tmp_path: Path, limit: int
+) -> None:
+    planner = _write_lines(
+        tmp_path / "GTFS",
+        {
+            # Whoever gets off at S2 is at S4 before those of R3, but only they change into it.
+            "R1": [[("S1", "08:10"), ("S2", "08:12"), ("S4", "08:20"), ("S3", "09:00")]],
+            "R3": [[("S1", "08:00"), ("S5", "08:14")]],
+        },
+        [],
+    )
+    planner.set_estimated_transfers({"S2": {"S4": 180}, "S5": {"S4": 300}})
+
+    assert _next_journeys(planner, limit=limit, least_transfers=1, with_estimates=True) == [
+        ("08:00", "09:00", ["R3-0", "R1-0"])
+    ]
+
+
+def test_random_rules_for_everyone_give_the_journeys_of_the_same_rules_for_each_line(
+    tmp_path: Path,
+) -> None:
+    """Where every line has a rule of its own, each platform is looked at for everyone."""
+    rng = random.Random(8)
+    stops = ["S1", "S2", "S3", "S4", "S5"]
+    routes = ["R1", "R2", "R3", "R4", "R5", "R6"]
+    with_a_change = 0
+    for number in range(15):
+        lines: dict[str, list[list[tuple[str, str]]]] = {}
+        for route_id in routes:
+            calls = rng.sample(stops, rng.randint(2, 4))
+            lines[route_id] = []
+            for _ in range(rng.randint(2, 12)):
+                minute = rng.randint(8 * 60, 11 * 60)
+                trip = []
+                for stop_id in calls:
+                    trip.append((stop_id, f"{minute // 60:02d}:{minute % 60:02d}"))
+                    minute += rng.choice([2, 5, 10, 25])
+                lines[route_id].append(trip)
+        rules = [
+            (from_stop_id, to_stop_id, 2, rng.choice([60, 180, 300, 600]))
+            for from_stop_id in stops
+            for to_stop_id in stops
+            if rng.random() < 0.7
+        ]
+        for_everyone = _write_lines(
+            tmp_path / f"{number}-everyone", lines, [_transfer_row(*rule) for rule in rules]
+        )
+        for_each_line = _write_lines(
+            tmp_path / f"{number}-lines",
+            lines,
+            [
+                _transfer_row(*rule, from_route_id=route_id)
+                for rule in rules
+                for route_id in routes
+            ],
+        )
+
+        def found(
+            planner: LocalGtfsSchedulePlanner, origin: str, destination: str
+        ) -> list[list[tuple[str, str, int]]]:
+            search = {
+                "origin_stop_ids": (origin,),
+                "destination_stop_ids": (destination,),
+                "service_date": SERVICE_DATE,
+            }
+            answers = [
+                planner.find_next_journeys_between(
+                    **search,
+                    departure_after="08:00:00",
+                    limit=limit,
+                    most_transfers=most_transfers,
+                    with_variants=True,
+                )
+                for limit in (1, 4)
+                for most_transfers in (None, 1)
+            ]
+            answers.append(
+                planner.find_latest_journeys_between(**search, arrive_by="11:00:00", limit=4)
+            )
+            # Of equally good journeys either may be given.
+            return [
+                [
+                    (journey.departure_time, journey.arrival_time, len(journey.transfers))
+                    for journey in answer
+                ]
+                for answer in answers
+            ]
+
+        for origin in stops:
+            for destination in set(stops) - {origin}:
+                answers = found(for_everyone, origin, destination)
+                assert answers == found(for_each_line, origin, destination), (
+                    number,
+                    origin,
+                    destination,
+                )
+                with_a_change += any(changes for answer in answers for *_, changes in answer)
+    assert with_a_change >= 100

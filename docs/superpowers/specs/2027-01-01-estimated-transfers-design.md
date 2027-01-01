@@ -1,7 +1,8 @@
 # Planejador: baldeações que faltam na tabela, com tempo estimado
 
 - **Data:** 2027-01-01
-- **Estado:** a ideia foi aprovada pelo usuário em 2027-01-01; **este desenho aguarda aprovação**.
+- **Estado:** **aprovado pelo usuário em 2027-01-01**, com os pontos do §9. Plano:
+  `docs/superpowers/plans/2027-01-01-estimated-transfers.md`.
 - **Branch:** `feat/estimated-transfers`, criada a partir de `feat/planner-stage-2` (PR 5). Entra depois dele.
 - **Base:** `2026-12-31-planner-stage-2-design.md`. O que este documento não muda continua valendo.
 
